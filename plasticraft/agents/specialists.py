@@ -269,13 +269,20 @@ def r2_findings(v: BranchView) -> dict:
     for ref, rec in photos.items():
         latest_by_site[rec["site_id"]] = ref  # of_kind is time ordered
     for item in qc.get("items", []):
+        site = photos.get(item["ref"], {}).get("site_id")
+        latest = latest_by_site.get(site) == item["ref"]
         if not item.get("usable"):
-            site = photos.get(item["ref"], {}).get("site_id")
-            if latest_by_site.get(site) == item["ref"]:
+            if latest:
                 f["gaps"].append(_retake_gap("R2", item))
             f["limits"].append(_limit("R2", f"{item['ref']}: unusable "
                                             f"({', '.join(i['code'] for i in item.get('issues', []))}); "
                                             f"not measured.", item["ref"]))
+        elif latest and item.get("retake"):
+            # Usable for a contour, but a retake would make it measurable (for example, no scale): give precise
+            # instructions once. Declining keeps the contour and withholds area and percent healed.
+            g = _retake_gap("R2", item)
+            g["partial_use"] = "contour kept; area and percent healed withheld until a scaled retake"
+            f["gaps"].append(g)
     for s in (v.out("segment") or {}).get("segmentations", []):
         if s.get("status") != "ok":
             f["limits"].append(_limit("R2", f"{s['ref']}: segmentation failed ({s.get('status')}).", s["ref"]))
@@ -285,6 +292,12 @@ def r2_findings(v: BranchView) -> dict:
         site = series["site_id"]
         pts = series.get("points", [])
         if series.get("percent_change") is not None:
+            # Only calibrated points enter the claim; visits without a scale stay visible as limits.
+            unmeasured = [p for p in pts if p.get("area_cm2") is None]
+            pts = [p for p in pts if p.get("area_cm2") is not None]
+            for p in unmeasured:
+                f["limits"].append(_limit("R2", f"{site}: {p['ref']} on {day(p['event_at'])} has no calibrated area; "
+                                                f"it is shown for visual comparison only.", p["ref"]))
             first, last = pts[0], pts[-1]
             days = (parse_ts(last["event_at"]) - parse_ts(first["event_at"])).total_seconds() / 86400
             text = (f"{site}: projected wound area {fmt(first['area_cm2'], 'cm2')} on {day(first['event_at'])} → "
@@ -593,7 +606,8 @@ def r7_findings(v: BranchView) -> dict:
                           f"{r['protected_max_dev_px']} px); visibly labelled '{var.get('label')}'."),
                     sources=[gen["ref"], r["variant_id"]], concepts=["preview"], audience="both",
                     details={"variant": var, "review": r, "patient_text": gen.get("patient_text"),
-                             "visible_label": gen.get("visible_label")}, revision=v.revision))
+                             "visible_label": gen.get("visible_label"),
+                             "region": (gen.get("region") or {}).get("name")}, revision=v.revision))
             else:
                 f["limits"].append(_limit("R7", f"Preview {r['variant_id']} suppressed by the independent "
                                                 f"pixel-protection review: {'; '.join(r.get('reasons', []))}.",

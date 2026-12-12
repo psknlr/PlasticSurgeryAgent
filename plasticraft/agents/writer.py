@@ -104,9 +104,21 @@ class ReportWriter:
             d = c.get("details") or {}
             if c.get("audience") not in ("both", "patient"):
                 continue
-            if c["kind"] in ("change", "preview", "evidence") and d.get("patient_text"):
+            if c["kind"] in ("change", "evidence") and d.get("patient_text"):
                 paragraphs.append({"claim_id": c["claim_id"], "route": c["route"], "text": d["patient_text"]})
                 used.append(c["claim_id"])
+        # Previews that passed the independent pixel-protection review are shown together, each with its
+        # visible label; the R7 limit sentence (always included) says what they cannot show.
+        previews = [c for c in supported if c["kind"] == "preview" and c.get("audience") in ("both", "patient")]
+        if previews:
+            n = len(previews)
+            region = (previews[0].get("details") or {}).get("region") or "selected"
+            paragraphs.append({"claim_id": previews[0]["claim_id"], "claim_ids": [c["claim_id"] for c in previews],
+                               "route": "R7", "previews": [((c.get("details") or {}).get("variant") or {}).get(
+                                   "variant_id") for c in previews],
+                               "text": f"Your care team prepared {n} labelled preview image{'s' if n != 1 else ''} "
+                                       f"of a possible change to the {region} area."})
+            used += [c["claim_id"] for c in previews]
         routes = [r for r in run["routes"] if r in PATIENT_ROUTES]
         contributing = {p["route"] for p in paragraphs}
         # Pathway limits apply where that pathway contributed; the R1, R6 and R7 sentences always apply.

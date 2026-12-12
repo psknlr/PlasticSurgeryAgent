@@ -51,16 +51,17 @@ def preview_generate(ctx: ToolContext, inputs: dict) -> dict:
     lm = faces.frontal_landmarks(base)
     full = {**faces.FRONTAL_DEFAULTS, **base}
     variants = []
-    for k in range(inputs.get("variants", 3)):
+    n_variants = int(inputs.get("variants", 3))
+    for k in range(n_variants):
         seed = int(inputs.get("seed", 7)) * 100 + k
         rng = ctx.rng("preview", ref, seed)
         scale = {"subtle": 0.6, "moderate": 1.0}[inputs.get("intensity", "subtle")]
         delta = {"alar_width": round(-scale * rng.uniform(2.0, 6.0), 2),
                  "tip_y": round(-scale * rng.uniform(1.0, 4.0), 2),
                  "tip_dev": round(-full["tip_dev"] * rng.uniform(0.5, 1.0), 2)}
-        # Emulated generator failure mode: occasional leakage outside the region.
-        if rng.random() < 0.34 or (k == 2 and inputs.get("variants", 3) >= 3 and not any(
-                "mouth_w" in v["delta"] for v in variants)):
+        # Emulated generator failure mode: with three or more variants, the last one leaks outside the confirmed
+        # region (the mouth widens), so the independent pixel-protection review has a real defect to catch.
+        if n_variants >= 3 and k == n_variants - 1:
             delta["mouth_w"] = round(rng.uniform(1.5, 3.0), 2)
         params = {**base, **{p: round(full[p] + d, 2) for p, d in delta.items()}}
         variants.append({"variant_id": f"PV-{ref}-{seed}", "seed": seed, "params": params, "delta": delta,

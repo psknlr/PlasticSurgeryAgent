@@ -533,7 +533,8 @@ class Supervisor:
             result = self.gateway.execute(token=job["token"], task=job["task"], tool=st.tool, inputs=inputs,
                                           ctx=ctx, actor=f"agent:{ROUTES[route]['agent']}")
             rid = f"RES-{run_id}-{self.store.next_counter(f'res:{run_id}')}"
-            self.store.kv_set(f"result:{rid}", {**result, "result_id": rid, "inputs": inputs, "partial": partial})
+            self.store.kv_set(f"result:{rid}", {**result, "result_id": rid, "route": route, "inputs": inputs,
+                                                "partial": partial})
             out["calls"].append({"result_id": rid, "tool": st.tool, "stage": st.name, "ok": result["ok"],
                                  "duration_ms": result["duration_ms"], "partial": partial, "route": route,
                                  "error": result.get("error"), "at": result["executed_at"],
@@ -1012,8 +1013,9 @@ class Supervisor:
                "view": payload.get("view"), "phase": payload.get("phase"), "site_id": payload.get("site_id"),
                "event_at": payload.get("event_at") or now, "first_seen_at": now, "recorded_at": now,
                "submitted_at": now, "version": 1, "identifiable": True,
-               "source": {"type": "upload", "by": principal.user_id, "verified": principal.role != Role.PATIENT.value
-                          or True}, "meta": payload.get("meta") or {}, "payload": payload.get("payload") or {}}
+               "source": {"type": "upload", "by": principal.user_id,
+                          "verified": principal.role not in (Role.PATIENT.value, Role.PROXY.value)},
+               "meta": payload.get("meta") or {}, "payload": payload.get("payload") or {}}
         if not rec["ref"].startswith(run["case_ref"] + "-"):
             rec["ref"] = f"{run['case_ref']}-{rec['ref']}"
         self.store.put_case_record(rec)
@@ -1036,11 +1038,41 @@ class Supervisor:
             for t in run["tasks"].values():
                 if t["route"] == "R7" and t["status"] == "active":
                     t["status"] = "cancelled"
+            purged = self._purge_route(run, "R7", "consent for image generation withdrawn")
+            rec["purged"] = purged
+            self.store.audit(action="consent.withdrawn", actor=principal.user_id, tenant_id=run["tenant_id"],
+                             run_id=run["run_id"], case_ref=run["case_ref"], detail={"scope": scope, "purged": purged})
             if not run["routes"]:
                 self._transition(run, S.CANCELLED, "consent for image generation withdrawn")
             elif run["state"] in (S.PENDING_APPROVAL.value, S.REVIEW_REQUIRED.value):
                 self._transition(run, S.RUNNING, "consent withdrawn; draft rebuilt without previews")
+            return f"withdrawal recorded ({scope}); {purged} stored preview item(s) deleted"
         return f"withdrawal recorded ({scope})"
+
+    def _purge_route(self, run: dict, route: str, reason: str) -> int:
+        """Delete a route's stored outputs, tool results and artifacts, leaving tombstones for the audit trail."""
+        rid, n = run["run_id"], 0
+        tomb = {"purged": True, "purge_reason": reason, "purged_at": self.clock.now_str(), "route": route,
+                "run_id": rid}
+        for k in self.store.kv_keys(f"out:{rid}:{route}:"):
+            self.store.kv_set(k, {**tomb, "revision": run["revision"], "output": None})
+            n += 1
+        for k in self.store.kv_keys(f"artifact:ART-{rid}-"):
+            a = self.store.kv_get(k) or {}
+            if a.get("route") == route and not a.get("purged"):
+                keep = {x: a.get(x) for x in ("artifact_id", "kind", "tenant_id", "case_ref", "revision")}
+                self.store.kv_set(k, {**keep, **tomb, "data": None})
+                n += 1
+        for k in self.store.kv_keys(f"result:RES-{rid}-"):
+            r = self.store.kv_get(k) or {}
+            if not r.get("purged") and r.get("route") == route:
+                keep = {x: r.get(x) for x in ("result_id", "tool", "version", "task_id", "executed_at", "ok")}
+                self.store.kv_set(k, {**keep, **tomb, "output": None})
+                n += 1
+        f = run["findings"].get(route)
+        if f:
+            run["findings"][route] = {"suppressed": True, "purged": True, "claims": []}
+        return n
 
     def _resolve_issue(self, run: dict, principal: Principal, payload: dict) -> str:
         reason = str(payload.get("reason", "")).strip()
@@ -1062,11 +1094,30 @@ class Supervisor:
         snap = {r["ref"] for r in run["snapshot"]["records"] if r.get("kind") in kinds}
         return {r["ref"]: r for r in self.records_for(run["case_ref"]) if r["ref"] in snap}
 
+    @staticmethod
+    def _affected_by(sd: Any, view: BranchView, new_data: dict[str, Optional[str]]) -> set[str]:
+        """New records a stage would read: those its rebuilt inputs reference (falling back to record kinds)."""
+        try:
+            inputs = sd.build(view)
+        except Exception:
+            inputs = None
+        if inputs:
+            refs = set(referenced_artifacts(inputs))
+            if refs:
+                return {ref for ref in new_data if ref in refs}
+        return {ref for ref, kind in new_data.items() if not sd.reads or kind in sd.reads}
+
     def _new_revision(self, run: dict, touched: list[tuple[str, Optional[str], Optional[str]]]) -> None:
         """New material or a correction: new snapshot revision; recompute only what it affects."""
         old = run["revision"]
+        before = {r["ref"]: digest(r) for r in run["snapshot"]["records"]}
         run["revision"] = old + 1
         run["snapshot"] = self._snapshot(run, self._creator(run), self.cases(run["case_ref"]))
+        # New material = records uploaded with the events, plus records that became visible or changed at the
+        # new cutoff (late arrivals, corrections).
+        new_records = {r["ref"]: r.get("kind") for r in run["snapshot"]["records"]
+                       if before.get(r["ref"]) != digest(r)}
+        new_records.update({ref: kind for (et, ref, kind) in touched if et == "data" and ref})
         summary: dict[str, list[str]] = {}
         retained: list[str] = []
         for r in run["routes"]:
@@ -1076,7 +1127,7 @@ class Supervisor:
             kinds = ROUTE_ARTIFACT_KINDS.get(r, set())
             view = self._branch_view(run, r, self._route_records(run, r))
             defs = stages_for(view)
-            new_data = {ref for (et, ref, kind) in touched if et == "data" and kind in kinds and ref}
+            new_data = {ref: kind for ref, kind in new_records.items() if kind in kinds}
             reconfirm = any(et == "reconfirm" for et, _, _ in touched)
             stale: dict[str, set[str]] = {}
             route_touched = bool(new_data) or reconfirm
@@ -1091,7 +1142,7 @@ class Supervisor:
                     if et in sd.stale_on:
                         direct.add(ref or "*")
                 if new_data:
-                    direct |= new_data
+                    direct |= self._affected_by(sd, view, new_data)
                 if reconfirm:
                     direct.add("*")
                 upstream = set().union(*(stale[d] for d in sd.depends if d in stale)) if \
@@ -1131,9 +1182,14 @@ class Supervisor:
     # =========================================================================================
     def submit_task(self, principal: Principal, envelope: dict) -> tuple[int, dict]:
         """POST /v1/tasks: effective tools = user rights ∩ institutional policy ∩ task ∩ resource grants."""
+        # The tenant named in the envelope must match the caller's (taken from the identity service, never from
+        # the client); role, admin and permission claims are removed and recorded.
+        claimed_tenant = envelope.get("tenant_id")
         envelope, stripped = strip_claimed_privileges(dict(envelope))
+        stripped = [k for k in stripped if k != "tenant_id"]
         run = self.store.get_run(str(envelope.get("run_id", "")))
-        if run is None or run["tenant_id"] != principal.tenant_id or envelope.get("tenant_id") != principal.tenant_id:
+        if run is None or run["tenant_id"] != principal.tenant_id or \
+                (claimed_tenant is not None and claimed_tenant != principal.tenant_id):
             return 404, {"error": "run_not_found"}
         if envelope.get("case_ref") != run["case_ref"] or envelope.get("purpose") != run["purpose"]:
             return 409, {"error": "envelope_mismatch", "detail": "case and purpose must match the run"}

@@ -75,6 +75,12 @@ class Stage:
     # Partial recomputation for affected artifacts, and how to merge with the retained output.
     partial: Optional[Callable[[BranchView, set[str]], Inputs]] = None
     merge: Optional[Callable[[dict, dict, set[str]], dict]] = None
+    # Record kinds the stage reads; new material of another kind leaves it untouched (empty = every kind).
+    reads: tuple[str, ...] = ()
+
+
+PHOTO = ("photo",)
+QUESTIONNAIRE = ("questionnaire",)
 
 
 # -- shared helpers ------------------------------------------------------------------------------
@@ -184,11 +190,14 @@ def r1_stages(v: BranchView) -> list[Stage]:
         return {"artifact_refs": qs, "expect": expect}
 
     return [
-        Stage("qc", "photo.qc", qc, partial=qc_partial, merge=qc_merge),
-        Stage("landmarks", "rhino.landmarks", landmarks, ("qc",), partial=landmarks_partial, merge=landmarks_merge),
-        Stage("measure", "rhino.measure", measure, ("qc", "landmarks"), partial=measure_partial, merge=measure_merge),
-        Stage("align", "rhino.align", align, ("qc", "landmarks", "measure"), partial=align_partial, merge=align_merge),
-        Stage("prom", "questionnaire.score", prom),
+        Stage("qc", "photo.qc", qc, partial=qc_partial, merge=qc_merge, reads=PHOTO),
+        Stage("landmarks", "rhino.landmarks", landmarks, ("qc",), partial=landmarks_partial, merge=landmarks_merge,
+              reads=PHOTO),
+        Stage("measure", "rhino.measure", measure, ("qc", "landmarks"), partial=measure_partial, merge=measure_merge,
+              reads=PHOTO),
+        Stage("align", "rhino.align", align, ("qc", "landmarks", "measure"), partial=align_partial, merge=align_merge,
+              reads=PHOTO),
+        Stage("prom", "questionnaire.score", prom, reads=QUESTIONNAIRE),
     ]
 
 
@@ -227,14 +236,14 @@ def r2_stages(v: BranchView) -> list[Stage]:
 
     stages = [Stage("timeline", "timeline.build", timeline)]
     if monitored:
-        stages.append(Stage("monitor", "flap.monitor", monitor))
+        stages.append(Stage("monitor", "flap.monitor", monitor, reads=("observation", "doppler", "photo")))
     if wound_photos:
-        stages += [Stage("qc", "photo.qc", qc),
-                   Stage("segment", "wound.segment", segment, ("qc",)),
-                   Stage("measure", "wound.measure", measure, ("qc", "segment")),
-                   Stage("compare", "wound.compare", compare, ("measure",))]
+        stages += [Stage("qc", "photo.qc", qc, reads=PHOTO),
+                   Stage("segment", "wound.segment", segment, ("qc",), reads=PHOTO),
+                   Stage("measure", "wound.measure", measure, ("qc", "segment"), reads=PHOTO),
+                   Stage("compare", "wound.compare", compare, ("measure",), reads=PHOTO)]
     if own_domain:
-        stages.append(Stage("prom", "questionnaire.score", prom))
+        stages.append(Stage("prom", "questionnaire.score", prom, reads=QUESTIONNAIRE))
     return stages
 
 
@@ -329,9 +338,9 @@ def r5_stages(v: BranchView) -> list[Stage]:
         qs = v.refs("questionnaire")
         return {"artifact_refs": qs} if qs else None
 
-    return [Stage("surface", "breast.surface", surface),
-            Stage("simulate", "breast.simulate", simulate, ("surface",)),
-            Stage("prom", "questionnaire.score", prom)]
+    return [Stage("surface", "breast.surface", surface, reads=("mesh",)),
+            Stage("simulate", "breast.simulate", simulate, ("surface",), reads=("mesh",)),
+            Stage("prom", "questionnaire.score", prom, reads=QUESTIONNAIRE)]
 
 
 # -- R6 knowledge and education --------------------------------------------------------------------------
@@ -417,10 +426,10 @@ def r7_stages(v: BranchView) -> list[Stage]:
         return {"artifact_ref": gen["ref"], "region": (gen.get("region") or {}).get("name", region),
                 "variants": gen["variants"]}
 
-    return [Stage("qc", "photo.qc", qc),
+    return [Stage("qc", "photo.qc", qc, reads=PHOTO),
             Stage("generate", "preview.generate", generate, ("qc",), blocking_gap=region_gap,
-                  stale_on=("region_confirm",)),
-            Stage("review", "preview.review", review, ("generate",))]
+                  stale_on=("region_confirm",), reads=PHOTO),
+            Stage("review", "preview.review", review, ("generate",), reads=PHOTO)]
 
 
 STAGE_FACTORIES: dict[str, Callable[[BranchView], list[Stage]]] = {

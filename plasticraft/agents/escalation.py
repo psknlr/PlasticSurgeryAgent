@@ -67,13 +67,22 @@ class EscalationService:
                                                        "description")}, details=f.get("details") or {})
                 for f in fl]
         severity = highest_severity(objs) or "urgent"
-        key = digest({"tenant": tenant_id, "case": case_ref, "run": run_id, "rules": sorted(f["rule_id"] for f in fl)})
+        # One open alert per case and rule set: repeat reports (another message, another run on the same
+        # case) join the open escalation instead of paging the on-call clinician again.
+        key = digest({"tenant": tenant_id, "case": case_ref, "rules": sorted(f["rule_id"] for f in fl)})
         with self._lock:
             for e in self.store.list_escalations(tenant_id, open_only=True):
                 if e.get("dedupe_key") == key:
+                    if run_id and run_id not in e["run_ids"]:
+                        e["run_ids"].append(run_id)
+                    e["repeats"] = int(e.get("repeats", 0)) + 1
+                    e["history"].append({"at": self.clock.now_str(), "event": "repeat report", "by": "system:policy",
+                                         "detail": source + (f" on {run_id}" if run_id else "")})
+                    self.store.put_escalation(e)
+                    self._publish(e, "escalation.updated")
                     return e
             now = self.clock.now()
-            n = self.store.next_counter(f"esc:{tenant_id}")
+            n = self.store.next_counter(f"esc:{tenant_id}:{case_ref}")
             primary, backup = self._roster(tenant_id)
             esc = {
                 "escalation_id": f"ESC-{case_ref}-{n:03d}", "dedupe_key": key, "tenant_id": tenant_id,

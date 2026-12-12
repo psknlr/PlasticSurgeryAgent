@@ -15,6 +15,7 @@ from .agents.approvals import ApprovalService
 from .agents.bus import EventBus
 from .agents.escalation import EscalationService, Notifier
 from .agents.supervisor import Supervisor
+from .conversation import ConversationAgent
 from .domain import ROUTE_ORDER, Principal
 from .identity import IdentityService, ScopedTokenSigner
 from .policy import PolicyService
@@ -56,6 +57,7 @@ class PlastiCraft:
                                      kg=self.kg, escalations=self.escalations, approvals=self.approvals,
                                      clock=self.clock, bus=self.bus, cases=self.case, records=self.case_records,
                                      planner=planner, draft_model=draft_model)
+        self.conversations = ConversationAgent(self)
 
     # -- cases and records ---------------------------------------------------------------------
     def case(self, case_ref: str) -> Optional[dict]:

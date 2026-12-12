@@ -339,6 +339,10 @@ class Store:
     def kv_set(self, k: str, v: Any) -> None:
         self._x("INSERT OR REPLACE INTO kv (k, v) VALUES (?,?)", (k, dumps(v)))
 
+    def kv_keys(self, prefix: str) -> list[str]:
+        like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        return [r["k"] for r in self._q("SELECT k FROM kv WHERE k LIKE ? ESCAPE '\\' ORDER BY k", (like,))]
+
     def next_counter(self, name: str) -> int:
         with self.transaction():
             n = int(self.kv_get(f"counter:{name}", 0)) + 1

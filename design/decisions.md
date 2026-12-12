@@ -23,9 +23,10 @@ Page numbers refer to the design document (version 1.0, December 2026).
 |---|---|---|
 | Free-text risk | "The demo skips free-text risk detection and sends no alerts." | Rule-based risk scan of every chat message (English and Chinese), mock paging with essentials only, backup on missed deadlines or failed delivery. A validated classifier is still required (IT-22). |
 | Image processing | None | Deterministic synthetic fixtures (faces, wounds, flaps, meshes, motion clips) with real geometry: landmark detection on rendered images, calibrated areas, rigid alignment, phase segmentation, mesh distances. |
-| Scenarios and tests | 12 scenarios, 16 unit tests | 23 scenarios with 144 named checks; 39 unit tests in `demo/`, run on Python 3.10 and 3.13 (the 7 API tests skip without the API extra). |
+| Scenarios and tests | 12 scenarios, 16 unit tests | 23 scenarios with 144 named checks; 46 unit tests in `demo/`, plus Node tests of the 3D maths and the sign-in gateway. CI (`.github/workflows/ci.yml`) runs them on Python 3.11 and 3.13 with the API, and on 3.10 with the standard library alone, where the 14 API tests skip. It also builds and starts the container image. |
 | Interfaces | Proposed endpoints | Working FastAPI service (`/v1/...`), server-sent events, a task API for external workers, and a web workspace. |
 | Conversation | Not specified as a component | A risk-first chat front door that makes the same calls as the API for patients, proxies, clinicians, trainees and quality staff. |
+| Sign-in and hosting | Not specified | https://plasti.impf.ai: a Cloudflare Worker signs people in with impf.ai accounts through the TaoChronos console, using the console's own flows and cookies, as chat.impf.ai does. It gates everything except the sign-in page and static files, and forwards signed-in calls to the API in a container. The container answers the Worker's token alone (`deploy/cloudflare`). |
 | Language models | On-premises instruction model (p. 18) | Rule planner by default; optional on-premises endpoint or Claude, both validated by the policy service and opt-in. Claude additionally needs `PLASTICRAFT_ALLOW_EXTERNAL_LLM=1` and receives only de-identified planning facts. |
 
 ## Deliberate substitutions for an offline prototype
@@ -36,7 +37,7 @@ Page numbers refer to the design document (version 1.0, December 2026).
 | Multilingual embeddings and a cross-encoder reranker (p. 18) | BM25 + hashed character n-gram vectors, reciprocal rank fusion (k = 60), concept-aware rerank, bilingual glossary rewrite | Offline and deterministic. The `KnowledgeBase.search` result shape stays the same when embeddings are swapped in. |
 | Graph database "only if testing shows material gains" (p. 18) | In-memory knowledge graph with six relation types and passage-level provenance | Matches the design's own advice. |
 | Hospital signatures | HMAC with a demo key (`PLASTICRAFT_SIGNING_SECRET`) | Replace `ApprovalService.sign` with the institution's signing service. |
-| Hospital identity service | Synthetic token directory | Replace `IdentityService.resolve`; the API already ignores privileges claimed in request bodies. |
+| Hospital identity service | Synthetic token directory; behind the sign-in gateway, the impf.ai account decides, through `PLASTICRAFT_ACCOUNTS` (outside demo mode) | Replace `IdentityService.resolve`, or map accounts to users. The API already ignores privileges claimed in request bodies. |
 | Paging and record write-back | Mock destinations with failure injection | Replace `MockDestination` and `Notifier`; receipts are only written after acknowledgment. |
 | Wall-clock time | Simulated clock for scenarios and tests | Makes cutoffs, acknowledgment deadlines and token expiry reproducible. |
 
@@ -68,5 +69,7 @@ there is a table view for every chart, and dark mode has its own palette.
 
 - No clinical accuracy is claimed. All data are synthetic and every tool is a stand-in for a validated model.
 - The risk rules are illustrative and must not be used for triage.
+- At plasti.impf.ai, one container serves everyone who signs in. They share the demo's state, which lives in memory
+  and returns to the seeded demo after 20 idle minutes.
 - Retention, consent and cross-border rules (p. 21) are modelled only as far as the workflow needs them (withdrawal,
   purging previews, keeping data on site by default).

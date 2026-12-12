@@ -15,6 +15,16 @@ export class ApiError extends Error {
   }
 }
 
+// Behind the sign-in gateway (plasti.impf.ai) a call without a signed-in session is answered 401 {"error": "sign_in"}:
+// the page goes to the sign-in page, which brings the reader back here. The promise it returns never settles, so
+// nothing behind it shows an error while the page leaves.
+export function goSignIn() {
+  const here = location.pathname + location.search + location.hash;
+  location.assign(`/signin?next=${encodeURIComponent(here)}`);
+  return new Promise(() => {});
+}
+const signInAsked = (status, data) => status === 401 && data && data.error === "sign_in";
+
 export const api = {
   token: localStorage.getItem("pc.token") || "syn-surgeon-lin",
   log: [],
@@ -44,6 +54,7 @@ export const api = {
     try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
     this.log.unshift({ method, path, status: res.status, ms: Math.round(performance.now() - t0), body, at: new Date() });
     this.log.length = Math.min(this.log.length, 60);
+    if (signInAsked(res.status, data)) return goSignIn();
     if (!res.ok) throw new ApiError(res.status, data);
     return data;
   },
@@ -72,6 +83,7 @@ export const api = {
           const h = this.headers();
           if (lastId) h["Last-Event-ID"] = String(lastId);
           const res = await fetch(path, { headers: h, signal: ctrl.signal });
+          if (res.status === 401 && signInAsked(401, await res.json().catch(() => null))) return goSignIn();
           if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
           onState && onState("live");
           const reader = res.body.getReader();

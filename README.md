@@ -10,6 +10,9 @@ leaves the system. You can work with it three ways:
 - **in a visual clinical workspace**: landmark overlays, wound series, flap monitoring, lit 3D surface maps,
   motion trajectories, evidence graphs and labelled previews, plus a 3D studio that renders skin realistically.
 
+It deploys to **https://plasti.impf.ai**, where people sign in with their impf.ai account (the TaoChronos console's
+accounts); see [Sign-in and deployment](#sign-in-and-deployment).
+
 > **Research prototype.** Every case, person, image, record and passage in this repository is synthetic. Nothing
 > here establishes clinical accuracy or safety, and it is not a medical device. Outputs require clinician review.
 
@@ -218,6 +221,27 @@ ant auth login   # or set ANTHROPIC_API_KEY
 
 If a provider is unavailable or refuses, the system falls back to the rules and records the reason.
 
+## Sign-in and deployment
+
+At https://plasti.impf.ai a Cloudflare Worker ([`deploy/cloudflare`](deploy/cloudflare/README.md)) serves the
+workspace. Sign-in uses TaoChronos's console, which is also how chat.impf.ai signs people in:
+
+- **One account.** You sign in with the same impf.ai account as at console.impf.ai and chat.impf.ai. The sign-in page
+  (`/signin`) offers a password, an emailed code, a passkey, recovery codes and password reset, using the console's
+  own steps. The Worker passes `/auth/…` and `/account/…` on to the console.
+- **Signed in only.** Nothing else answers without a session: pages go to `/signin` and API calls get
+  `401 {"error": "sign_in"}`.
+- **The API server trusts the Worker alone.** It runs in a container that answers only requests carrying the
+  Worker's token (`PLASTICRAFT_GATEWAY_TOKEN`). Each request also names the signed-in account (`X-PC-Account`),
+  which the Worker takes from the console and never from the browser.
+- **Who you are inside.** In demo mode, a signed-in person picks one of the synthetic identities. Otherwise
+  `PLASTICRAFT_ACCOUNTS` decides which PlastiCraft user each account is.
+
+`.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs two repository secrets:
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the account the console runs in. The console must also list
+`https://plasti.impf.ai` in its `CONSOLE_ORIGIN`, and its Turnstile widget must list the hostname. The deployment
+README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thing locally with a stand-in console.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -228,6 +252,8 @@ If a provider is unavailable or refuses, the system falls back to the rules and 
 | `PLASTICRAFT_TOKEN_SECRET` | random per process | HMAC key for scoped tool tokens |
 | `PLASTICRAFT_DEV_UNLOCKED` | off | Development only: skip the tool lockfile check. Tools without a passing self-test stay disabled. |
 | `PLASTICRAFT_PLANNER`, `PLASTICRAFT_DRAFT_MODEL` | `rules`, `offline` | Model providers (see above) |
+| `PLASTICRAFT_GATEWAY_TOKEN` | off | Behind the sign-in gateway: answer only requests with this token in `X-PC-Gateway` and a signed-in account in `X-PC-Account` (32+ characters; the Worker sets it) |
+| `PLASTICRAFT_ACCOUNTS` | none | Outside demo mode behind the gateway: a JSON object mapping each impf.ai account to a PlastiCraft user, `{"usr_…": "U-SURG-01"}`; other accounts are refused |
 
 `plasticraft serve` accepts `--host`, `--port`, `--db`, `--time` (simulated clock start) and `--no-seed`.
 
@@ -243,6 +269,7 @@ If a provider is unavailable or refuses, the system falls back to the rules and 
 | Claimed privileges are stripped; tools are the intersection of rights, policy, task and resource grants | `demo/test_access.py`, `demo/test_api.py` |
 | Tools without a self-test, or whose code differs from the approved lockfile, are disabled | `demo/test_tools.py` |
 | Retrieval reports contrary evidence and exceptions, and refuses out-of-scope, superseded and injected passages | `demo/test_retrieval.py` |
+| Only signed-in impf.ai accounts reach the workspace and API; the server answers its gateway alone, and a browser cannot name the account | `demo/test_signin.py`, `deploy/cloudflare/test/gate.test.mjs` |
 
 ## Repository layout
 
@@ -253,8 +280,11 @@ plasticraft/            the package (engine: standard library only)
   retrieval/            BM25 + hashed n-gram vectors, rank fusion, rerank, exceptions, knowledge graph
   synthetic/            synthetic cases, images, meshes and motion clips with real geometry
   llm/                  rules, on-premises and Claude providers
-  api/                  FastAPI service and the web workspace (static/)
+  api/                  FastAPI service, the web workspace and its sign-in page (static/)
 demo/  contracts/  design/  figures/    the engineering kit (see above)
+deploy/                 hashed lockfiles; cloudflare/: the plasti.impf.ai Worker, its tests and deploy script
+Dockerfile              the API server's image, as the Worker runs it
+.github/workflows/      ci.yml (tests, the image), deploy.yml (Cloudflare, from main)
 ```
 
 Development checks:
@@ -265,7 +295,7 @@ python3 -m pyflakes plasticraft demo contracts
 ```
 
 ```bash
-node --test demo/js/*.test.mjs
+node --test demo/js/*.test.mjs deploy/cloudflare/test/*.test.mjs
 ```
 
 The Node tests (Node 20 or later) cover the 3D maths: weld counts, landmarks, the skin tables, ambient occlusion

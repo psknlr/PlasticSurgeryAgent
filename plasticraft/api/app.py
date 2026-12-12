@@ -6,6 +6,12 @@ Authentication: ``Authorization: Bearer <token>``. Tokens are resolved by the id
 decides role, tenant and case grants; role or tenant claims sent by a client are ignored and recorded.
 The bundled directory has synthetic demo tokens (``GET /v1/directory`` while demo mode is on).
 
+Behind a sign-in gateway (``PLASTICRAFT_GATEWAY_TOKEN`` set; deploy/cloudflare): every request must carry the
+gateway's token (``X-PC-Gateway``) and every call that acts for someone the signed-in impf.ai account
+(``X-PC-Account: usr_…``), which the gateway alone sets after asking the TaoChronos console who the session's cookie
+belongs to. In demo mode a signed-in person still picks a synthetic identity; otherwise the account decides it, through
+``PLASTICRAFT_ACCOUNTS`` (a JSON object, account → PlastiCraft user id), and the demo tokens are refused.
+
 Everything a client can do goes through the supervisor's own checks: authorization and consent at creation and
 before every round, budgets, the independent reviewer and the approval digest. The API adds no shortcuts.
 """
@@ -13,11 +19,14 @@ before every round, budgets, the independent reviewer and the approval digest. T
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import queue
+import re
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any, Optional
 
 from fastapi import Body, Depends, FastAPI, Header, Query, Request
@@ -47,13 +56,58 @@ def _demo_mode() -> bool:
     return os.environ.get("PLASTICRAFT_DEMO", "1") not in ("0", "false", "no")
 
 
+ACCOUNT_RE = re.compile(r"usr_[0-9a-z]{26}")  # a TaoChronos account id, as the console's /auth/me gives it
+
+
+def gateway_settings(token: Optional[str] = None,
+                     accounts: Optional[dict[str, str]] = None) -> tuple[Optional[str], dict[str, str]]:
+    """The sign-in gateway's token and the accounts' identities, from the arguments or the environment.
+
+    No token: no gateway (the API's own bearer tokens, as in development). A token too short to be secret, or an
+    accounts map that is not ``{"usr_…": "<user id>"}``, stops the server from starting rather than run half-guarded."""
+    if token is None:
+        token = os.environ.get("PLASTICRAFT_GATEWAY_TOKEN", "").strip() or None
+    if token is not None and len(token) < 32:
+        raise ValueError("PLASTICRAFT_GATEWAY_TOKEN must be at least 32 characters")
+    if accounts is None:
+        raw = os.environ.get("PLASTICRAFT_ACCOUNTS", "").strip()
+        accounts = json.loads(raw) if raw else {}
+    if not isinstance(accounts, dict) or not all(
+            isinstance(k, str) and ACCOUNT_RE.fullmatch(k) and isinstance(v, str) and v for k, v in accounts.items()):
+        raise ValueError('PLASTICRAFT_ACCOUNTS must be a JSON object {"usr_…": "<PlastiCraft user id>"}')
+    return token, dict(accounts)
+
+
+class GatewayOnly:
+    """ASGI middleware: answer only requests that carry the gateway's token (``X-PC-Gateway``), compared in constant
+    time. The gateway (deploy/cloudflare) starts this server with the token and is the only thing that can reach it; the
+    check keeps it so if the server is ever exposed by mistake."""
+
+    def __init__(self, app: Any, token: str):
+        self.app, self.token = app, token.encode()
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            got = next((v for k, v in scope.get("headers") or [] if k == b"x-pc-gateway"), b"")
+            if not hmac.compare_digest(got, self.token):
+                body = json.dumps({"error": "gateway", "reason": "this server answers its sign-in gateway only"}).encode()
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [(b"content-type", b"application/json"), (b"cache-control", b"no-store"),
+                                        (b"content-length", str(len(body)).encode())]})
+                await send({"type": "http.response.body", "body": body})
+                return
+        await self.app(scope, receive, send)
+
+
 class ApiError(Exception):
     def __init__(self, status: int, error: str, reason: str = "", **extra: Any):
         self.status, self.body = status, {"error": error, **({"reason": reason} if reason else {}), **extra}
 
 
 def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None, seed: bool = True,
-               system: Optional[PlastiCraft] = None) -> FastAPI:
+               system: Optional[PlastiCraft] = None, gateway_token: Optional[str] = None,
+               accounts: Optional[dict[str, str]] = None) -> FastAPI:
+    gateway, account_users = gateway_settings(gateway_token, accounts)
     owns_system = system is None
     if system is None:
         clock: SimClock = LiveClock(sim_time or DEMO_END)
@@ -82,13 +136,28 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
     app = FastAPI(title="PlastiCraft API", version=__version__, lifespan=lifespan,
                   description="Supervised multimodal agents for plastic and reconstructive surgery. " + DISCLAIMER)
     app.state.system = sysm
+    app.state.gateway = bool(gateway)
+    if gateway:
+        app.add_middleware(GatewayOnly, token=gateway)
 
     # -- errors and auth ---------------------------------------------------------------------------------------
     @app.exception_handler(ApiError)
     async def _api_error(_req: Request, exc: ApiError):
         return JSONResponse(exc.body, status_code=exc.status)
 
-    def principal(authorization: Optional[str] = Header(default=None)) -> Principal:
+    def principal(request: Request, authorization: Optional[str] = Header(default=None),
+                  x_pc_account: Optional[str] = Header(default=None)) -> Principal:
+        if gateway:
+            account = x_pc_account if x_pc_account and ACCOUNT_RE.fullmatch(x_pc_account) else None
+            if account is None:
+                raise ApiError(401, "sign_in", "sign in with your impf.ai account")
+            request.state.account = account
+            if not _demo_mode():  # the account decides who this is; demo tokens mean nothing here
+                user_id = account_users.get(account)
+                p = sysm.identity.user(user_id) if user_id else None
+                if p is None or not sysm.identity.is_active(p.user_id):
+                    raise ApiError(403, "no_role", "this account has no PlastiCraft role here; ask an administrator")
+                return replace(p, purposes=list(p.purposes), case_grants=list(p.case_grants))
         if not authorization or not authorization.lower().startswith("bearer "):
             raise ApiError(401, "unauthenticated", "send Authorization: Bearer <token>")
         try:
@@ -127,11 +196,12 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
                           "lockfile_problems": problems},
                 "planner": getattr(sysm.supervisor.planner, "name", "rules"),
                 "draft_model": getattr(sysm.supervisor.draft_model, "name", "offline"),
-                "demo_mode": _demo_mode(), "disclaimer": DISCLAIMER}
+                "demo_mode": _demo_mode(), "sign_in": "impf.ai" if gateway else None, "disclaimer": DISCLAIMER}
 
     @app.get("/v1/whoami", tags=["service"])
-    def whoami(p: Principal = Depends(principal)):
-        return {**p.to_public(), "case_grants": p.case_grants, "environment": sysm.identity.environment(p.tenant_id)}
+    def whoami(request: Request, p: Principal = Depends(principal)):
+        return {**p.to_public(), "case_grants": p.case_grants, "environment": sysm.identity.environment(p.tenant_id),
+                "account": getattr(request.state, "account", None)}
 
     @app.get("/v1/directory", tags=["service"])
     def directory():
@@ -571,6 +641,10 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
         @app.get("/", include_in_schema=False)
         def index():
             return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-store"})
+
+        @app.get("/signin", include_in_schema=False)
+        def signin_page():  # the account pages' /auth/… calls are the gateway's (deploy/cloudflare); here none answer
+            return FileResponse(os.path.join(STATIC, "signin.html"), headers={"Cache-Control": "no-store"})
 
     return app
 

@@ -130,10 +130,13 @@ function renderTopbar() {
       ["#/studio", "3D studio", "cube"], ["#/tools", "Tools", "grid"], ["#/scenarios", "Scenarios", "flask"], ["#/api", "API", "bolt"]];
   const groups = {};
   for (const u of S.users) (groups[u.tenant_id] = groups[u.tenant_id] || []).push(u);
-  const sel = h("select", { class: "user-pick", "aria-label": "Signed-in user (synthetic demo identities)",
-    onchange: (e) => signIn(e.target.value).catch((err) => toast(errorText(err), "critical")) },
-  Object.entries(groups).map(([t, us]) => h("optgroup", { label: t },
-    us.map((u) => h("option", { value: u.dev_token, selected: u.user_id === me.user_id ? "" : null }, `${u.display_name} — ${ROLE_NAMES[u.role] || u.role}`)))));
+  // Demo identities to switch between (demo mode); without them, the one identity the server gave this account.
+  const sel = S.users.length
+    ? h("select", { class: "user-pick", "aria-label": me.account ? "Acting as (synthetic demo identity)" : "Signed-in user (synthetic demo identities)",
+      onchange: (e) => signIn(e.target.value).catch((err) => toast(errorText(err), "critical")) },
+    Object.entries(groups).map(([t, us]) => h("optgroup", { label: t },
+      us.map((u) => h("option", { value: u.dev_token, selected: u.user_id === me.user_id ? "" : null }, `${u.display_name} — ${ROLE_NAMES[u.role] || u.role}`)))))
+    : h("span", { class: "user-static" }, `${me.display_name} — ${ROLE_NAMES[me.role] || me.role}`);
   const env = me.environment || "";
   mount($("topbar"),
     h("a", { class: "brand", href: isPatient() ? "#/portal" : "#/" }, brandMark(), h("span", { class: "brand-name" }, "PlastiCraft"),
@@ -144,12 +147,34 @@ function renderTopbar() {
     h("div", { id: "clock", class: "clock" }),
     h("span", { id: "live", class: "live" }),
     h("label", { class: "user-wrap" }, icon("user", 14), sel),
+    me.account ? accountChip() : null,
     h("button", { type: "button", class: "icon-btn", title: "Toggle dark mode", "aria-label": "Toggle dark mode",
       onclick: () => { applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); route(); } },
     icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon", 16)));
   renderClock();
   renderLive();
   markNav();
+}
+
+// The impf.ai account this browser is signed in with (TaoChronos accounts, through the gateway's /auth/… pass-through):
+// its address, and signing out — which ends the session for this site only.
+function accountChip() {
+  const addr = h("span", { class: "acct-addr" }, "impf.ai account");
+  fetch("/auth/me", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((acct) => { if (acct && acct.address) { addr.textContent = acct.address; addr.title = `Signed in as ${acct.address}`; } })
+    .catch(() => {});
+  return h("div", { class: "acct" }, icon("shield", 13), addr,
+    h("button", { type: "button", class: "tiny", onclick: signOut }, "Sign out"));
+}
+
+async function signOut() {
+  try {
+    await fetch("/auth/signout", { method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json", Accept: "application/json" }, body: "{}" });
+  } catch { /* the sign-in page asks again whether a session is left */ }
+  if (S.stopStream) S.stopStream();
+  location.assign("/signin");
 }
 
 function markNav() {

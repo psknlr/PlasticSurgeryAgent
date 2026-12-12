@@ -8,3 +8,9 @@ dist/
 build/
 *.egg-info/
 var/
+# deploy/cloudflare: its packages, the files it builds for Cloudflare, and wrangler's own state
+deploy/cloudflare/node_modules/
+deploy/cloudflare/_site/
+deploy/cloudflare/wrangler.deploy.toml
+deploy/cloudflare/.wrangler/
+deploy/cloudflare/wrangler.dev.toml

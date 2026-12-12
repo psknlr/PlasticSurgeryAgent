@@ -1282,7 +1282,8 @@ class Supervisor:
                 self._trace(run, "check_results", f"late {body.get('tool')} result for revision {rev} quarantined")
                 self._save(run, "quarantine")
                 return 409, {"error": "stale_revision", "quarantined": True, "current_revision": run["revision"]}
-            rid = f"RES-{run['run_id']}-{self.store.next_counter(f'res:{run['run_id']}')}"
+            counter_key = "res:" + run["run_id"]
+            rid = f"RES-{run['run_id']}-{self.store.next_counter(counter_key)}"
             self.store.kv_set(f"result:{rid}", {"external": True, "task_id": task_id, "body": body})
             task.setdefault("external_results", []).append(rid)
             self._save(run, "external_result")

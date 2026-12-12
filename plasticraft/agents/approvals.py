@@ -21,6 +21,9 @@ from ..domain import DataLabel, Principal, RunState
 from ..util import Clock, digest, fmt_ts, try_parse_ts
 
 MAX_ATTEMPTS = 5
+# A signature is valid for 15 minutes unless the signer asks for less; never for more than 30.
+SIGNATURE_DEFAULT_MINUTES = 15
+SIGNATURE_MAX_MINUTES = 30
 
 
 def approval_binding(run: dict) -> dict:
@@ -93,7 +96,8 @@ class ApprovalService:
                                                   "recomputed", "counts", "order", "inputs_digest")},
             "decisions": run.get("decisions", []),
             "signature_requirements": {"roles": ["surgeon"], "purpose": "release_clinical_output",
-                                       "max_validity_minutes": 30},
+                                       "default_validity_minutes": SIGNATURE_DEFAULT_MINUTES,
+                                       "max_validity_minutes": SIGNATURE_MAX_MINUTES},
         }
 
     # -- decisions --------------------------------------------------------------------------------------
@@ -131,13 +135,21 @@ class ApprovalService:
         purpose = sig.get("purpose", "release_clinical_output")
         if purpose != "release_clinical_output":
             return 400, {"error": "wrong_signature_purpose"}, False
-        exp = try_parse_ts(sig.get("expires_at"))
-        if exp is None:
-            exp_str = fmt_ts(self.clock.now() + timedelta(minutes=15))
+        now = self.clock.now()
+        if sig.get("expires_at") is None:
+            exp_str = fmt_ts(now + timedelta(minutes=SIGNATURE_DEFAULT_MINUTES))
         else:
-            if exp < self.clock.now():
+            exp = try_parse_ts(sig["expires_at"])
+            if exp is None:
+                return 400, {"error": "invalid_expires_at",
+                             "detail": "expires_at must be an ISO-8601 time with a UTC offset."}, False
+            if exp < now:
                 return 409, {"error": "signature_expired"}, False
-            exp_str = sig["expires_at"]
+            if exp > now + timedelta(minutes=SIGNATURE_MAX_MINUTES):
+                return 400, {"error": "signature_validity_too_long", "max_validity_minutes": SIGNATURE_MAX_MINUTES,
+                             "detail": "A signature may be valid for at most "
+                                       f"{SIGNATURE_MAX_MINUTES} minutes."}, False
+            exp_str = fmt_ts(exp)
         record = {"decision": decision, "revision": run["revision"], "digest": expected, "signer": principal.user_id,
                   "at": self.clock.now_str(), "reason": body.get("reason", ""),
                   "signature": self.sign(principal, expected, purpose, exp_str)}
@@ -188,7 +200,10 @@ class ApprovalService:
                      "quality_improvement": "research_registry"}.get(run["purpose"], "ehr_writeback")
         main_payload = {"run_id": run["run_id"], "case_ref": run["case_ref"], "revision": run["revision"],
                         "snapshot_id": run["snapshot"]["snapshot_id"], "snapshot_digest": run["snapshot"]["digest"],
+                        # The versions below are the drafts exactly as reviewed and signed (their own
+                        # "status" line still reads "draft"); the release status lives on the wrapper.
                         "document": {"type": "signed_clinical_review", "label": DataLabel.SIGNED_OPINION.value,
+                                     "status": "released", "signed_at": record["signature"]["signed_at"],
                                      "clinician_version": draft["clinician"], "signed_by": principal.user_id,
                                      "signature": record["signature"]},
                         "measurements_admitted": [{k: v for k, v in a.items() if k != "reason"} for a in admitted],
@@ -198,6 +213,7 @@ class ApprovalService:
         if draft.get("patient") and dest_main == "ehr_writeback":
             entries.append(self._entry(run, "patient_portal", {
                 "run_id": run["run_id"], "case_ref": run["case_ref"], "revision": run["revision"],
+                "status": "released", "signed_at": record["signature"]["signed_at"],
                 "patient_version": draft["patient"], "signed_by": principal.user_id,
                 "visible_labels": sorted({c["label"] for c in supported
                                           if c["label"] in (DataLabel.GENERATED_PREVIEW.value,)})}))

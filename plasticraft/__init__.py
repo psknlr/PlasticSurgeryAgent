@@ -5,8 +5,7 @@ Nothing in this package establishes clinical accuracy or safety.
 
 The core package uses only the Python standard library (3.10+). Optional extras:
 ``fastapi``/``uvicorn`` for the REST API and web workspace, ``jsonschema`` for the
-contract checks, ``anthropic`` for the Claude planner/narrator, ``numpy`` to speed up
-the digital-twin solver.
+contract checks, ``anthropic`` for the Claude planner and narrator.
 """
 
 __version__ = "1.0.0"

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.plasticraft.example/contracts/v1/evidence_card.schema.json",
+  "title": "EvidenceCard",
+  "description": "How well one source supports one claim, as rated by the independent reviewer (design p. 17). The orchestrator acts on the stance: a critical claim without sufficient support is suppressed or sent to review, never reported. Synthetic identifiers only.",
+  "type": "object",
+  "required": ["card_id", "run_id", "revision", "claim_id", "claim", "critical", "route", "source_ref", "locator",
+               "source_family", "version", "stance", "applicability", "event_at", "visible_at", "as_of",
+               "review_status", "action"],
+  "additionalProperties": false,
+  "properties": {
+    "card_id": {"type": "string", "pattern": "^EC-[A-Za-z0-9-]+$"},
+    "run_id": {"$ref": "task_envelope.schema.json#/$defs/runId"},
+    "revision": {"$ref": "task_envelope.schema.json#/$defs/revision"},
+    "claim_id": {"type": "string", "pattern": "^CLM-[A-Za-z0-9-]+$"},
+    "claim": {"type": "string", "minLength": 1, "maxLength": 500},
+    "critical": {"type": "boolean"},
+    "route": {"$ref": "task_envelope.schema.json#/$defs/route"},
+    "source_ref": {"type": "string", "minLength": 1},
+    "locator": {
+      "description": "Exact location within the source: document and section, or tool output path.",
+      "type": "string",
+      "minLength": 1
+    },
+    "source_family": {
+      "enum": ["record", "tool_output", "patient_report", "literature", "policy", "approved_cases", "teaching"]
+    },
+    "version": {
+      "description": "Version of the source: tool@semver for tool outputs, otherwise the document version.",
+      "type": "string",
+      "pattern": "^([a-z]+\\.[a-z_]+@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)|v[1-9]\\d*(\\.\\d+)*|\\d{4}-\\d{2}-\\d{2})$"
+    },
+    "stance": {"enum": ["supports", "contradicts", "insufficient"]},
+    "applicability": {"type": "string", "minLength": 1},
+    "event_at": {
+      "description": "When the underlying event happened (capture, measurement, publication); null if unknown.",
+      "oneOf": [{"$ref": "task_envelope.schema.json#/$defs/timestamp"}, {"type": "null"}]
+    },
+    "visible_at": {
+      "description": "When the source first became visible to the system; must not be after as_of.",
+      "$ref": "task_envelope.schema.json#/$defs/timestamp"
+    },
+    "as_of": {"$ref": "task_envelope.schema.json#/$defs/timestamp"},
+    "review_status": {"enum": ["pending", "reviewed", "disputed", "resolved"]},
+    "reviewer": {"type": "string", "minLength": 1},
+    "quality_issues": {"type": "array", "items": {"type": "string", "pattern": "^[a-z_]+$"}, "uniqueItems": true},
+    "action": {
+      "description": "What the orchestrator does with the claim.",
+      "enum": ["report", "suppress", "review"]
+    },
+    "suppresses": {
+      "description": "Values withheld because of this card.",
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"stance": {"const": "insufficient"}, "critical": {"const": true}}},
+      "then": {"properties": {"action": {"enum": ["suppress", "review"]}}}
+    },
+    {
+      "if": {"properties": {"stance": {"const": "contradicts"}, "critical": {"const": true}}},
+      "then": {"properties": {"action": {"enum": ["suppress", "review"]}}}
+    },
+    {
+      "if": {"properties": {"review_status": {"enum": ["pending", "disputed"]}}},
+      "then": {"properties": {"action": {"const": "review"}}}
+    },
+    {
+      "if": {"properties": {"action": {"const": "suppress"}}},
+      "then": {"required": ["suppresses"], "properties": {"suppresses": {"minItems": 1}}}
+    }
+  ]
+}

@@ -412,6 +412,13 @@ function promBars(prom, { scaleMax = 100, worse = "higher" } = {}) {
 // =============================================================================================
 // R2 · Longitudinal follow-up (wounds and free flaps)
 // =============================================================================================
+// The ±1 SD whiskers are often smaller than the markers, so the subtitle states their size.
+function areaSub(series) {
+  const sds = series.flatMap((se) => se.points.map((p) => p.area_sd_cm2)).filter((v) => v !== null && v !== undefined);
+  const base = "Calibrated photographs only";
+  return sds.length ? `${base}; whiskers show ±1 SD from contour uncertainty (at most ${fmtNum(Math.max(...sds), 2)} cm²)` : base;
+}
+
 export function renderR2(ctx) {
   const out = (ctx.results.outputs || {}).R2 || {};
   const blocks = [];
@@ -458,10 +465,19 @@ function flapPanel(ctx, mon, timeline) {
     height: 190, aria: "capillary refill over time",
   });
   const photos = ((timeline || {}).events || []).filter((e) => e.kind === "photo");
+  // The tool reports the alert as it fired; the escalation service holds its current state.
+  const live = (ctx.escalations || []).find((e) => String(e.source || "").includes("flap.monitor"));
+  const alertStatus = (a) => {
+    if (!live) return `Status: ${a.status} — clearable by ${a.clearable_by}.`;
+    const now = live.state === "resolved" ? `resolved by ${live.resolved_by} at ${fmtTime(live.resolved_at)}`
+      : live.state === "acknowledged" ? `acknowledged by ${live.acknowledged_by} at ${fmtTime(live.acknowledged_at)}, not yet resolved`
+        : live.state === "backup_notified" ? "not acknowledged in time; backup clinician paged" : "open, awaiting acknowledgement";
+    return `${live.escalation_id}: ${now} — clearable by ${a.clearable_by}.`;
+  };
   const alertBoxes = alerts.map((a) => h("div", { class: "callout tone-critical" }, icon("alert", 16),
     h("div", {}, h("strong", `${humanize(a.severity)} · ${a.rule_id} · ${fmtTime(a.event_at)}`),
       h("p", a.reasons.join("; ")),
-      h("p", { class: "small" }, `Status: ${a.status} — clearable by ${a.clearable_by}.`))));
+      h("p", { class: "small" }, alertStatus(a)))));
   const doppler = (mon.doppler || []).map((d) => h("div", { class: "doppler" },
     labelChip(d.label), h("strong", `${d.model_output.class}`), h("span", { class: "muted" }, ` confidence ${fmtNum(d.model_output.confidence, 2)} · ${d.model_output.model} · ${fmtTime(d.event_at)}`),
     h("p", { class: "small" }, d.limit)));
@@ -491,7 +507,7 @@ function woundPanel(ctx, out) {
   }));
   const unscaled = series.flatMap((se) => se.points.filter((p) => p.area_cm2 === null).map((p) => ({ x: tsMs(p.event_at), label: "no scale: area withheld" })));
   const chart = chartSeries.some((c) => c.points.length) ? chartBlock({
-    title: "Wound area", sub: "Calibrated photographs only; bars show ±1 SD from contour uncertainty",
+    title: "Wound area", sub: areaSub(series),
     chart: lineChart({ series: chartSeries, x: { type: "time" }, y: { unit: "cm²", zero: true }, marks: unscaled, height: 220, aria: "wound area over time" }),
     legendItems: chartSeries.length > 1 ? chartSeries.map((c) => ({ slot: c.slot, label: c.name })) : null,
     tableCols: [{ label: "Site", key: "site" }, { label: "Photograph", key: "ref" }, { label: "Date", get: (r) => fmtDate(r.event_at) }, { label: "Area (cm²)", get: (r) => (r.area_cm2 === null ? "withheld" : fmtNum(r.area_cm2, 2)), num: true }, { label: "SD", get: (r) => (r.area_sd_cm2 === null ? "—" : fmtNum(r.area_sd_cm2, 2)), num: true }],

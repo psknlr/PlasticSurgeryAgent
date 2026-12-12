@@ -54,6 +54,7 @@ class ApiError(Exception):
 
 def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None, seed: bool = True,
                system: Optional[PlastiCraft] = None) -> FastAPI:
+    owns_system = system is None
     if system is None:
         clock: SimClock = LiveClock(sim_time or DEMO_END)
         system = PlastiCraft(db_path=db_path or os.environ.get("PLASTICRAFT_DB", ":memory:"), clock=clock)
@@ -75,6 +76,8 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
             yield
         finally:
             task.cancel()
+            if owns_system:  # a system passed in by the caller stays the caller's to close
+                sysm.close()
 
     app = FastAPI(title="PlastiCraft API", version=__version__, lifespan=lifespan,
                   description="Supervised multimodal agents for plastic and reconstructive surgery. " + DISCLAIMER)
@@ -321,14 +324,15 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
 
     @app.get("/v1/runs/{run_id}/stream", tags=["runs"])
     async def run_stream(run_id: str, request: Request, p: Principal = Depends(principal),
-                         last_event_id: Optional[str] = Header(default=None)):
+                         last_event_id: Optional[str] = Header(default=None), follow: bool = True):
+        """Server-sent events for one run. ``follow=false`` replays the backlog and closes (for polling clients)."""
         run_or_404(p, run_id)
-        return _sse(request, run_id, int(last_event_id or 0), p)
+        return _sse(request, run_id, int(last_event_id or 0), p, follow)
 
     @app.get("/v1/stream", tags=["runs"])
-    async def tenant_stream(request: Request, p: Principal = Depends(principal)):
+    async def tenant_stream(request: Request, p: Principal = Depends(principal), follow: bool = True):
         need_role(p, STAFF, "the live event stream")
-        return _sse(request, None, 0, p)
+        return _sse(request, None, 0, p, follow)
 
     def _visible_event(ev: dict, p: Principal, cache: dict) -> bool:
         rid = ev.get("run_id")
@@ -339,22 +343,27 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
             cache[rid] = bool(r and r["tenant_id"] == p.tenant_id and views.can_see_case(p, sysm.case(r["case_ref"])))
         return cache[rid]
 
-    def _sse(request: Request, run_id: Optional[str], after: int, p: Principal) -> StreamingResponse:
+    def _sse(request: Request, run_id: Optional[str], after: int, p: Principal,
+             follow: bool = True) -> StreamingResponse:
         q = sysm.bus.subscribe(run_id)
         patient = views.is_patient(p)
         cache: dict = {}
 
         def fmt(ev: dict) -> str:
             data = ev if not patient else {"seq": ev["seq"], "run_id": ev["run_id"], "type": ev["type"],
-                                           "data": {"state": ev["data"].get("state")}}
+                                           "data": {"state": ev["data"].get("state") or ev["data"].get("to")}}
             return f"id: {ev['seq']}\nevent: {ev['type']}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
         async def gen():
             try:
                 yield "retry: 2000\n\n"
                 for ev in sysm.bus.recent(run_id, after=after):
+                    if patient and ev["type"] not in ("run.state", "run.saved"):
+                        continue
                     if _visible_event(ev, p, cache):
                         yield fmt(ev)
+                if not follow:
+                    return
                 last = time.monotonic()
                 while True:
                     if await request.is_disconnected():

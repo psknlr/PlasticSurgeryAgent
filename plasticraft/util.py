@@ -24,6 +24,8 @@ CN_TZ = timezone(timedelta(hours=8))  # synthetic cases use +08:00 like the desi
 _TS_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})$"
 )
+_OFFSET_RE = re.compile(r"Z$|([+-])(\d{2}):?(\d{2})$")
+_FRACTION_RE = re.compile(r"\.(\d{1,6})(?=[+-])")
 
 
 class TimestampError(ValueError):
@@ -45,15 +47,26 @@ def parse_ts(value: Any, *, field: str = "timestamp") -> datetime:
     text = value.strip()
     if not _TS_RE.match(text):
         raise TimestampError(f"{field} is not ISO-8601 with an offset: {value!r}")
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
     try:
-        dt = datetime.fromisoformat(text)
+        dt = datetime.fromisoformat(_iso_for_stdlib(text))
     except ValueError as exc:  # pragma: no cover - regex already filters most cases
         raise TimestampError(f"{field} could not be parsed: {value!r}") from exc
     if dt.tzinfo is None:
         raise TimestampError(f"{field} is naive (no UTC offset)")
     return dt
+
+
+def _iso_for_stdlib(text: str) -> str:
+    """Rewrite an accepted timestamp into the form every supported Python parses.
+
+    Before 3.11, ``datetime.fromisoformat`` reads only what ``isoformat`` writes:
+    an offset with a colon, never ``Z``, and three or six fractional digits.
+    """
+    m = _OFFSET_RE.search(text)
+    if m:
+        offset = "+00:00" if m.group(0) == "Z" else f"{m.group(1)}{m.group(2)}:{m.group(3)}"
+        text = text[:m.start()] + offset
+    return _FRACTION_RE.sub(lambda f: "." + f.group(1).ljust(6, "0"), text)
 
 
 def try_parse_ts(value: Any) -> Optional[datetime]:

@@ -1,1 +1,251 @@
-# PlasticSurgeryAgent
+# PlastiCraft
+
+Supervised multimodal agents for plastic and reconstructive surgery. One supervisor coordinates seven clinical
+pathways: rhinoplasty, wound and flap follow-up, digital twins, facial motion, breast reconstruction, evidence and
+teaching, and aesthetic previews. Every result passes an independent review and a surgeon's signature before it
+leaves the system. You can work with it three ways:
+
+- **in conversation**: patients, proxies, clinicians, trainees and quality staff, in the terminal or the browser;
+- **through a REST API**: server-sent events, plus a task API for external workers;
+- **in a visual clinical workspace**: landmark overlays, wound series, flap monitoring, surface-strain maps,
+  motion trajectories, evidence graphs and labelled previews.
+
+> **Research prototype.** Every case, person, image, record and passage in this repository is synthetic. Nothing
+> here establishes clinical accuracy or safety, and it is not a medical device. Outputs require clinician review.
+
+![Architecture](figures/architecture.svg)
+
+The implementation follows the design document *PlastiCraft: A Multimodal Agent Workflow for Plastic and
+Reconstructive Surgery* (v1.0, December 2026). [`design/decisions.md`](design/decisions.md) records what was kept,
+what goes further than the design's offline demo, and what a production deployment would replace.
+
+## Pathways
+
+| Route | Agent | What it analyses | Clinical environment (`SYN-CLINIC`) |
+|---|---|---|---|
+| R1 | RhinoAgent | Standardised photographs: landmarks, nasal ratios and angles, change since surgery, SCHNOS | enabled |
+| R2 | ReconAgent | Calibrated wound series per site, free-flap monitoring with escalation, symptom check-ins | enabled |
+| R3 | TwinAgent | Mesh-based closure simulation: scenario comparison, sensitivity, calibration against the observed scan | research only |
+| R4 | MotionAgent | Facial motion clips: phase segmentation, displacement trajectories, asymmetry | pilot |
+| R5 | BreastAgent | Surface scans: volumes, constrained simulation, BREAST-Q | research only |
+| R6 | EvidenceAgent | Cited answers from literature, institutional policy and teaching cases; staged teaching | enabled |
+| R7 | PreviewAgent | Labelled aesthetic previews after region confirmation and consent | research only |
+
+In the research environment (`SYN-LAB`) every pathway is enabled. Quality staff can suspend any pathway at runtime.
+
+## Quick start
+
+The engine, agents, tools, retrieval and terminal chat use only the Python standard library (3.10 or later). The
+REST API and web workspace need the `api` extra.
+
+```bash
+python3 -m pip install -e ".[api]"
+```
+
+```bash
+plasticraft serve
+```
+
+Open <http://127.0.0.1:8000> and choose a synthetic user. `plasticraft tokens` lists them all: surgeons, follow-up
+staff, patients, a proxy, a researcher, a quality lead, a trainee, an external surgeon and an unverified account.
+Interactive API documentation is at <http://127.0.0.1:8000/docs>.
+
+With nothing installed, run the chat or the scenarios straight from a checkout:
+
+```bash
+python3 -m plasticraft chat --as syn-surgeon-lin --time 2026-12-01T09:00:00+08:00
+```
+
+```bash
+python3 -m plasticraft scenarios --all
+```
+
+## Engineering kit
+
+These are the design's commands (p. 26). Each directory stands on its own.
+
+```bash
+cd demo
+python3 -B engine.py --all
+python3 -B engine.py --scenario risk_preview
+python3 -B -m unittest -v
+cd ../contracts
+python3 -B verify.py
+```
+
+| Directory | Contents | Result |
+|---|---|---|
+| [`demo/`](demo) | Scenario engine (`engine.py --list` shows all 23) and 39 unit tests. They cover the review gate on all seven routine pathways, risk priority, one receipt for duplicate approvals, revisions, access, tools, retrieval, the API and this kit. | 23 scenarios, 144 checks; 39 tests pass on Python 3.10 and 3.13. The 7 API tests skip if FastAPI is absent. |
+| [`contracts/`](contracts) | Two JSON Schemas (task envelope, evidence card), the design's two synthetic samples, and `verify.py` with 22 checks of timing, scope, versions and evidence status. Needs `jsonschema` 4.18 or later. | 22/22 |
+| [`design/`](design) | Candidate tools and stop conditions for the seven pathways, role instructions, 30 proposed integration tests, and an index of 43 candidate projects with access and licence notes. | — |
+| [`figures/`](figures) | Editable SVGs: architecture, agent loop, retrieval. | — |
+
+## Conversation
+
+The same conversation agent serves the browser and the terminal, and makes the same calls as the API. It checks
+every message for risk before anything else. This terminal session runs Case A from the design: the surgeon starts
+a review, answers its one question, then signs. Afterwards the patient sees only the signed summary.
+
+```text
+surgeon> review SYN-01 R1 R2 R6 follow-up question: what changed after rhinoplasty?
+  Started RUN-SYN-01-001 (R1, R2, R6, followup).
+  ▸ RUN-SYN-01-001 NEED_INPUT · revision 1 · rounds 2 · calls 7
+  ? [GAP-MIRROR-SYN-01-PHOTO-POST-PROFILE] Was the side photo mirrored?  (Not mirrored, right side; …)
+
+surgeon> right side, not mirrored
+  Recorded (answered GAP-MIRROR-SYN-01-PHOTO-POST-PROFILE). RUN-SYN-01-001 is now PENDING_APPROVAL, revision 2.
+
+surgeon> approve
+  RUN-SYN-01-001 revision 2: 17 supported, 0 removed by the reviewer, 0 flag(s). The signature
+  covers this version only. To sign, reply: sign 36c1d607
+
+surgeon> sign 36c1d607
+  Signed and released RUN-SYN-01-001 (revision 2). Outbox: ehr_writeback, patient_portal.
+
+surgeon> /as syn-patient-01
+patient> Show me my results
+  Summary signed by Dr. Lin (synthetic surgeon) on 2026-12-01:
+  • Measured on your photographs, the width of the base of your nose is narrower than before surgery
+    (about 3 mm).
+  …
+  • Measured on your photographs, the angle between your nose and upper lip is larger than before
+    surgery (about 12 degrees).
+  …
+  • Photographs show the shape of your nose. They cannot show how well you breathe; your care team
+    may ask you to complete a short breathing questionnaire.
+```
+
+If a patient writes that they suddenly feel worse, safety guidance comes first, the care team is paged with the
+essentials only, and no tool runs. A backup clinician is paged when the deadline passes. Only a clinician can clear
+an alert.
+
+## REST API
+
+Identity comes only from the bearer token. Privileges claimed in a request body are ignored. These examples use the
+demo server and `jq`.
+
+```bash
+B=http://127.0.0.1:8000
+AUTH="Authorization: Bearer syn-surgeon-lin"
+RUN=$(curl -s -X POST $B/v1/runs -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"case_ref":"SYN-03","purpose":"followup","routes":["R2"]}' | jq -r .run.run_id)
+curl -s $B/v1/runs/$RUN/review -H "$AUTH" > review.json   # draft, claims, revision, approval_digest
+curl -s -X POST $B/v1/runs/$RUN/decisions -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "$(jq -c '{decision: "approve", revision, digest: .approval_digest}' review.json)" | jq -c '{state: .run.state, dispatch}'
+```
+
+```json
+{"state":"RELEASED","dispatch":[{"outbox_id":"OUT-RUN-SYN-03-002-r1-ehr_writeback","status":"delivered","receipt":"RCPT-OUT-RUN-SYN-03-002-r1-ehr_writeback"}]}
+```
+
+A decision is bound to the revision and digest of the draft the surgeon reviewed. A stale revision or a changed
+draft returns `409`, and a repeated approval returns `idempotent_replay` without a second receipt. A signature is
+valid for 15 minutes unless the signer asks for less; an `expires_at` more than 30 minutes ahead is refused. Write-backs go
+through a transactional outbox keyed by institution, task, revision, action, payload digest and destination.
+
+| Group | Endpoints |
+|---|---|
+| Runs | `POST /v1/runs`, `GET /v1/runs`, `GET /v1/runs/{id}`, `POST /v1/runs/{id}/events` (answers, edits, retakes; `event_id` deduplicates, `expected_revision` or `If-Match` refuses stale writes), `POST /v1/runs/{id}/advance`, `GET /v1/runs/{id}/results`, `/audit`, `/outbox` |
+| Review | `GET /v1/runs/{id}/review`, `POST /v1/runs/{id}/decisions` |
+| Streams | `GET /v1/runs/{id}/stream`, `GET /v1/stream` (server-sent events; `follow=false` replays and closes; patients receive state changes only) |
+| Conversation | `POST /v1/conversations`, `POST /v1/conversations/{id}/messages`, `GET /v1/conversations/{id}` |
+| External workers | `POST /v1/tasks` (a task envelope), `POST /v1/tasks/{id}/calls` (scoped tool calls), `POST /v1/tasks/{id}/results` |
+| Knowledge | `GET /v1/knowledge/search`, `GET /v1/knowledge/graph` |
+| Safety and governance | `GET /v1/escalations`, `POST /v1/escalations/{id}/acknowledge`, `/resolve`, `GET /v1/pathways`, `PUT /v1/pathways/{route}`, `GET /v1/tools`, `GET /v1/tools/{name}` |
+| Cases and media | `GET /v1/cases`, `GET /v1/cases/{ref}`, `GET /v1/records/{ref}`, `GET /v1/artifacts/{id}`, `GET /v1/assets/{ref}.svg`, `GET /v1/runs/{id}/previews/{variant}.svg` |
+| Service | `GET /v1/healthz`, `/v1/meta`, `/v1/metrics`, `/v1/whoami`, `/v1/clock`, `/v1/scenarios`; demo only: `/v1/directory`, `POST /v1/clock`, `POST /v1/scenarios/{name}/run`, `POST /v1/demo/capture` |
+
+External workers receive a task envelope (see [`contracts/task_envelope.schema.json`](contracts/task_envelope.schema.json))
+and a signed token. The token grants only the tools that remain after intersecting user rights, policy, the task
+and resource grants. With the design's sample envelope, `photo.qc` 1.2.0 reports `no_scale` and the ruler retake
+instruction, while any other tool is refused:
+
+```json
+{"tool":"wound.measure","ok":false,"error":{"code":"scope_denied","message":"tool_not_in_scope"}}
+```
+
+## Clinical workspace
+
+The browser workspace at `/` shows one view per run. Every view has the agent loop, evidence cut-off and audit
+trail, and the patient sees a separate portal. The pathway panels:
+
+- **R1** photographs with detected landmarks, photo quality and calibration, change since surgery, SCHNOS.
+- **R2** wound timeline with the evidence cut-off, calibrated areas per site, free-flap monitoring, patient reports.
+- **R3** surface-strain maps for each closure scenario, sensitivity, assumptions, prediction error against the observed scan.
+- **R4** displacement trajectories synchronised with the video frame, peaks per side, asymmetry index.
+- **R5** volumes, constrained simulation, BREAST-Q.
+- **R6** cited evidence with contrary passages and exceptions, the knowledge graph, staged teaching cases.
+- **R7** preview outline with protected features, pre-generation checks, labelled previews.
+
+The report view shows each claim with its label (*measured*, *patient-reported*, *simulation*, *generated preview*
+and so on), its sources and the reviewer's verdict. It also has the signing control. The workspace has light and
+dark themes, and its measurement charts can switch to a data table.
+
+## Language models
+
+Planning and drafting are deterministic and run offline by default. Two optional providers fit behind the same
+interfaces. Whichever one is used, the policy service validates every plan it proposes, and the independent
+reviewer checks every statement it drafts.
+
+| Provider | Enable with | Notes |
+|---|---|---|
+| Rules (default) | — | Offline and deterministic. |
+| On-premises endpoint | `PLASTICRAFT_PLANNER=local`, `PLASTICRAFT_DRAFT_MODEL=local`, `PLASTICRAFT_LOCAL_LLM_URL`, `PLASTICRAFT_LOCAL_LLM_MODEL`, optional `PLASTICRAFT_LOCAL_LLM_KEY` | Any chat-completions endpoint inside the institution; standard library only. |
+| Claude | `pip install ".[claude]"`, `PLASTICRAFT_ALLOW_EXTERNAL_LLM=1`, `PLASTICRAFT_PLANNER=claude` and/or `PLASTICRAFT_DRAFT_MODEL=claude` | Model `claude-opus-5-5` (override with `PLASTICRAFT_CLAUDE_MODEL`). Uses structured outputs, adaptive thinking and server-side refusal fallbacks. Receives only de-identified planning facts and coded claim summaries, never images, names or record text. |
+
+Credentials for Claude:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY
+```
+
+If a provider is unavailable or refuses, the system falls back to the rules and records the reason.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PLASTICRAFT_DB` | in memory | SQLite file for runs, audit, outbox and receipts |
+| `PLASTICRAFT_DEMO` | `1` | Demo endpoints: token directory, clock control, scenarios, synthetic capture |
+| `PLASTICRAFT_SIGNING_SECRET` | random per process | HMAC key for approval signatures (a stand-in for the hospital's signing service) |
+| `PLASTICRAFT_TOKEN_SECRET` | random per process | HMAC key for scoped tool tokens |
+| `PLASTICRAFT_DEV_UNLOCKED` | off | Development only: skip the tool lockfile check. Tools without a passing self-test stay disabled. |
+| `PLASTICRAFT_PLANNER`, `PLASTICRAFT_DRAFT_MODEL` | `rules`, `offline` | Model providers (see above) |
+
+`plasticraft serve` accepts `--host`, `--port`, `--db`, `--time` (simulated clock start) and `--no-seed`.
+
+## Safety properties and where they are tested
+
+| Property | Tests |
+|---|---|
+| Every routine pathway stops for review; nothing is written back without a signature on the current draft | `demo/test_review_gate.py`, scenario `duplicate_approval` |
+| Risk takes priority: a preset flag means zero tool calls; free-text risk puts guidance first and pages with essentials only | `demo/test_safety.py`, scenarios `risk_preview`, `case_b_free_text`, `r2_flap_alert` |
+| A model cannot clear an escalation; a missed deadline reaches the backup; a resolved run never resumes on its own | `demo/test_safety.py` |
+| Duplicate approvals and retried deliveries produce one receipt per destination | `demo/test_approvals.py` |
+| Late, stale and duplicate events are quarantined or refused; records visible after the cutoff are excluded | `demo/test_revisions.py`, scenario `temporal_cutoff` |
+| Claimed privileges are stripped; tools are the intersection of rights, policy, task and resource grants | `demo/test_access.py`, `demo/test_api.py` |
+| Tools without a self-test, or whose code differs from the approved lockfile, are disabled | `demo/test_tools.py` |
+| Retrieval reports contrary evidence and exceptions, and refuses out-of-scope, superseded and injected passages | `demo/test_retrieval.py` |
+
+## Repository layout
+
+```text
+plasticraft/            the package (engine: standard library only)
+  agents/               supervisor, intake, specialists R1–R7, reviewer, writer, approvals, escalation, conversation
+  tools/                25 versioned tools, gateway, registry and its lockfile (registry.lock.json)
+  retrieval/            BM25 + hashed n-gram vectors, rank fusion, rerank, exceptions, knowledge graph
+  synthetic/            synthetic cases, images, meshes and motion clips with real geometry
+  llm/                  rules, on-premises and Claude providers
+  api/                  FastAPI service and the web workspace (static/)
+demo/  contracts/  design/  figures/    the engineering kit (see above)
+```
+
+Development checks:
+
+```bash
+python3 -m pip install -e ".[dev]"
+python3 -m pyflakes plasticraft demo contracts
+```
+
+After an intentional change to a tool, re-approve its version with `plasticraft tools --lock` and commit the updated
+lockfile.

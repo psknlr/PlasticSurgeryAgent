@@ -158,7 +158,8 @@ export function lineChart(opts) {
   const { series, x: xo = {}, y: yo = {}, bands = [], xbands = [], refs = [], marks = [], height = 220,
     onHover, markers = true } = opts;
   return responsive((W) => {
-    const M = { l: 48, r: 16, t: 14, b: xo.label ? 40 : 28 };
+    const yCaption = yo.label ?? yo.unit;  // what the y values are, shown above the axis
+    const M = { l: 48, r: 16, t: yCaption ? 24 : 14, b: xo.label ? 40 : 28 };
     const H = height;
     const pts = series.flatMap((se) => se.points.filter((p) => p.y !== null && p.y !== undefined));
     const xs = series.flatMap((se) => se.points.map((p) => p.x)).concat(xbands.flatMap((b) => [b.x0, b.x1]));
@@ -201,7 +202,7 @@ export function lineChart(opts) {
       g.appendChild(s("text", { class: "ch-tick", x: x(t), y: H - M.b + 16, "text-anchor": "middle" }, xfmt(t)));
     }
     if (xo.label) g.appendChild(s("text", { class: "ch-title", x: (M.l + W - M.r) / 2, y: H - 6, "text-anchor": "middle" }, xo.label));
-    if (yo.label) g.appendChild(s("text", { class: "ch-title", x: M.l, y: M.t - 2 > 8 ? M.t - 2 : 10, "text-anchor": "start" }, ""));
+    if (yCaption) g.appendChild(s("text", { class: "ch-title", x: 4, y: 12, "text-anchor": "start" }, yCaption));
     for (const r of refs) {
       g.appendChild(s("line", { class: "ch-ref", x1: M.l, x2: W - M.r, y1: y(r.y), y2: y(r.y) }));
       if (r.label) g.appendChild(s("text", { class: "ch-ref-label", x: M.l + 4, y: y(r.y) - 4 }, r.label));
@@ -334,6 +335,7 @@ export function hbars(rows, { max, unit = "", ref, refLabel, labelW, barH = 18, 
     const step = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
     const tf = (t) => fmtNum(t, tickDecimals(t, step));
     const svg = s("svg", { class: "chart", width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "bar chart" });
+    const above = [];  // stacked labels, drawn after the reference line so it passes behind them
     for (const t of ticks) {
       svg.appendChild(s("line", { class: "ch-grid", x1: x(t), x2: x(t), y1: M.t - 4, y2: H - M.b }));
       svg.appendChild(s("text", { class: "ch-tick", x: x(t), y: H - M.b + 15, "text-anchor": "middle" }, tf(t)));
@@ -343,10 +345,11 @@ export function hbars(rows, { max, unit = "", ref, refLabel, labelW, barH = 18, 
       const g = s("g", { class: "ch-row" });
       const shown = stacked ? String(r.label) : fitLabel(r.label);
       const lab = stacked
-        ? s("text", { class: "ch-rowlabel", x: M.l, y: y0 - 5, "text-anchor": "start" }, shown)
+        ? s("text", { class: "ch-rowlabel halo", x: M.l, y: y0 - 5, "text-anchor": "start" }, shown)
         : s("text", { class: "ch-rowlabel", x: M.l - 10, y: y0 + barH / 2 + 4, "text-anchor": "end" }, shown);
       if (shown !== String(r.label)) lab.appendChild(s("title", {}, String(r.label)));
-      g.appendChild(lab);
+      if (stacked) above.push(lab);
+      else g.appendChild(lab);
       if (r.withheld) {
         g.appendChild(s("rect", { class: "ch-bar withheld", x: M.l, y: y0, width: Math.max(0, x(top) - M.l), height: barH, rx: 4 }));
         g.appendChild(s("text", { class: "ch-val", x: M.l + 8, y: y0 + barH / 2 + 4 }, r.text || "withheld"));
@@ -369,6 +372,7 @@ export function hbars(rows, { max, unit = "", ref, refLabel, labelW, barH = 18, 
       svg.appendChild(s("line", { class: "ch-ref", x1: x(ref), x2: x(ref), y1: M.t - lead - 8, y2: H - M.b }));
       svg.appendChild(s("text", { class: "ch-ref-label", x: x(ref), y: M.t - lead - 11, "text-anchor": "middle" }, refLabel || ""));
     }
+    above.forEach((lab) => svg.appendChild(lab));
     return svg;
   });
 }

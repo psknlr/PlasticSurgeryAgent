@@ -305,8 +305,14 @@ function runTabs(run) {
 function ctxFor() {
   return {
     run: S.run, results: S.results, meta: S.meta, me: S.me, isClinician: isClinician(),
+    escalations: runEscalations(S.run),
     postEvents: (events) => postEvents(S.run, events),
   };
+}
+
+function runEscalations(run) {
+  if (!run) return [];
+  return S.escalations.filter((e) => (run.escalations || []).includes(e.escalation_id) || (e.run_ids || []).includes(run.run_id));
 }
 
 async function postEvents(run, events) {
@@ -372,7 +378,7 @@ function stateBanner(run) {
 }
 
 function escalationBox(run) {
-  const escs = S.escalations.filter((e) => (run.escalations || []).includes(e.escalation_id) || (e.run_ids || []).includes(run.run_id));
+  const escs = runEscalations(run);
   const g = run.guidance || {};
   return h("div", { class: "esc-box" },
     (g.lines || []).length ? h("div", { class: "guidance" }, h("h4", "Guidance shown to the patient"), h("ul", g.lines.map((l) => h("li", l))),
@@ -656,6 +662,12 @@ function evidenceMini(c) {
     c.stance ? h("p", { class: "small muted" }, `stance: ${c.stance}${c.version ? ` · v${c.version}` : ""}${c.as_of ? ` · as of ${fmtDate(c.as_of)}` : ""}`) : null);
 }
 
+function validityText(req) {
+  if (req.max_validity_minutes === undefined) return "—";
+  const dflt = req.default_validity_minutes ?? req.max_validity_minutes;
+  return dflt === req.max_validity_minutes ? `${dflt} min` : `${dflt} min (at most ${req.max_validity_minutes})`;
+}
+
 function signPanel(run, pkt, canSign) {
   const b = pkt.binding || {};
   const rows = kv([
@@ -664,7 +676,7 @@ function signPanel(run, pkt, canSign) {
     ["Snapshot", h("code", { title: b.snapshot_digest }, shortDigest(b.snapshot_digest))],
     ["Draft", h("code", { title: b.draft_digest }, shortDigest(b.draft_digest))],
     ["Signer roles", ((pkt.signature_requirements || {}).roles || []).join(", ")],
-    ["Signature validity", `${(pkt.signature_requirements || {}).max_validity_minutes ?? "—"} min`],
+    ["Signature validity", validityText(pkt.signature_requirements || {})],
   ]);
   const decisions = (pkt.decisions || run.decisions || []).map((d) => h("li", {}, h("b", humanize(d.decision)), ` by ${d.signer} · ${fmtTime(d.at)} · digest ${shortDigest(d.digest)}${d.new_digest ? ` → ${shortDigest(d.new_digest)}` : ""}${d.reason ? ` · “${d.reason}”` : ""}`));
   const outbox = h("div", { class: "outbox" });

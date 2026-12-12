@@ -430,6 +430,7 @@ figure { margin: 0; }
 .ch-row:hover .ch-rowhit, .ch-row:focus .ch-rowhit { fill: var(--ink); opacity: 0.04; }
 .ch-row { cursor: default; outline: none; }
 .ch-rowlabel { fill: var(--ink); font-size: 12px !important; }
+.ch-rowlabel.halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
 .ch-val { fill: var(--ink); font-variant-numeric: tabular-nums; }
 .ch-stem { stroke: var(--axis); stroke-width: 2; }
 .ch-stem.on { stroke: var(--s1); }

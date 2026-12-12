@@ -186,7 +186,7 @@ ROUTES: dict[str, dict[str, Any]] = {
         "review": "Region-specific alternatives, synthetic content labels and records of consent withdrawal",
         "prevent": "Storing previews as clinical measurements or evidence of benefit",
         "purposes": ["aesthetic_preview"],
-        "tools": ["photo.qc", "preview.generate", "preview.review"],
+        "tools": ["photo.qc", "preview.region", "preview.generate", "preview.review"],
     },
 }
 

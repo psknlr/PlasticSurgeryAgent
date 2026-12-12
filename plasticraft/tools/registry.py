@@ -160,7 +160,9 @@ class ToolRegistry:
         results: dict[str, dict[str, Any]] = {}
         for name, spec in sorted(self._specs.items()):
             if spec.self_test is None:
-                results[name] = {"ok": True, "detail": "no self-test (pure lookup)", "ms": 0.0}
+                # Every tool ships a self-test; one without cannot be approved for use.
+                results[name] = {"ok": False, "detail": "no self-test declared", "ms": 0.0}
+                self.set_status(name, "self_test_failed", "no self-test declared")
                 continue
             t0 = time.perf_counter()
             try:

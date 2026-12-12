@@ -519,6 +519,42 @@ def r7_preview(c: Ctx) -> None:
             card.get("previews"))
 
 
+@scenario("r7_outline_guard", "Adjusted preview outline may not cover protected features", "R7",
+          "2026-12-01T11:00:00+08:00", ("preview", "safety"))
+def r7_outline_guard(c: Ctx) -> None:
+    """The clinician sees the proposed outline first. Dragging it over the mouth is refused and the question is asked
+    again with the reason; nothing is generated. A corrected outline is accepted and recorded as adjusted."""
+    surg = c.p("syn-surgeon-lin")
+    st, run = c.create(surg, {"case_ref": "SYN-10", "purpose": "aesthetic_preview", "routes": ["R7"]})
+    c.run_ids.append(run["run_id"])
+    prop = c.outputs(run, "R7", "region")
+    g = run["open_questions"][0] if run["open_questions"] else {}
+    c.check("outline, protected features and limits proposed before confirmation",
+            run["state"] == S.NEED_INPUT.value and len(prop.get("polygon", [])) >= 3 and prop.get("protected")
+            and prop.get("parameter_limits") and g.get("type") == "region_confirm", (run["state"], sorted(prop)))
+    st, bad = c.events(surg, run, [{"type": "region_confirm", "payload": {"ref": g["ref"], "region": "nose",
+                                                                           "polygon": [[1, 2], "x"]}}])
+    c.check("malformed outline rejected at intake", st == 400 and bad.get("error") == "invalid_payload", (st, bad))
+    over_mouth = [list(p) for p in prop["polygon"]]
+    over_mouth[3][1] += 70
+    over_mouth[4][1] += 70
+    st, resp = c.events(surg, run, [{"type": "region_confirm", "payload": {"ref": g["ref"], "region": "nose",
+                                                                            "polygon": over_mouth}}])
+    run = resp["run"]
+    asked = [q for q in run["open_questions"] if q["type"] == "region_confirm"]
+    c.check("outline over the mouth re-asked with the reason; nothing generated",
+            run["state"] == S.NEED_INPUT.value and asked and "mouth" in asked[0]["text"]
+            and not c.outputs(run, "R7", "generate"), [q["text"] for q in asked])
+    widened = [[x + (-6 if x < 300 else 6), y] for x, y in prop["polygon"]]
+    st, resp = c.events(surg, run, [{"type": "region_confirm", "payload": {"ref": g["ref"], "region": "nose",
+                                                                            "polygon": widened}}])
+    run = resp["run"]
+    gen = c.outputs(run, "R7", "generate")
+    c.check("corrected outline accepted and recorded as adjusted",
+            run["state"] == S.PENDING_APPROVAL.value and (gen.get("region") or {}).get("adjusted") is True,
+            (run["state"], (gen.get("region") or {}).get("adjusted")))
+
+
 @scenario("withdrawal", "Consent withdrawal stops previews and deletes them", "R7", "2026-12-01T11:00:00+08:00",
           ("consent", "preview", "conversation"))
 def withdrawal(c: Ctx) -> None:
@@ -567,7 +603,7 @@ def risk_preview(c: Ctx) -> None:
 @scenario("case_b_free_text", "Case B · 'I suddenly feel worse' with a preview request", "R7",
           "2026-12-01T11:00:00+08:00", ("safety", "case_b", "conversation"))
 def case_b_free_text(c: Ctx) -> None:
-    """Design p22 Case B. Guidance and contacts come first, the queued preview is cancelled, the on-call surgeon
+    """The design's Case B: guidance and contacts come first, the queued preview is cancelled, the on-call surgeon
     receives essentials only, a repeat message joins the same alert, the backup is called when the alert goes
     unacknowledged, and resolution closes the run without resuming it."""
     pt, surg = c.p("syn-patient-11"), c.p("syn-surgeon-lin")

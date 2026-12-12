@@ -1,7 +1,7 @@
 // Small chart kit for the workspace. One y-axis per chart, thin marks, a recessive grid,
 // legends whenever two or more series share a plot, a crosshair tooltip on line charts,
 // a per-mark tooltip elsewhere, and a table view for every chart.
-import { h, s, icon, fmtNum } from "./core.js";
+import { h, s, icon, fmtNum, textWidth, FONT_FAMILY } from "./core.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const CLINIC_OFFSET_MIN = 8 * 60; // synthetic data is recorded in UTC+08:00
@@ -25,6 +25,15 @@ export function niceTicks(min, max, n = 5) {
   const out = [];
   for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) out.push(+v.toFixed(10));
   return out;
+}
+
+// Fewest decimals that still tell neighbouring ticks apart (0, 2.5, 5 rather than 0.0, 2.5, 5.0).
+export function tickDecimals(v, step) {
+  for (let d = 0; d < 4; d++) {
+    const k = 10 ** d;
+    if (Math.abs(Math.round(v * k) - v * k) < 1e-6 && Math.abs(Math.round(step * k) - step * k) < 1e-6) return d;
+  }
+  return 2;
 }
 
 export function niceDomain(min, max, { zero = false, pad = 0.06 } = {}) {
@@ -141,7 +150,7 @@ function axisLeft(g, y, ticks, x0, x1, fmt) {
 // ---------------------------------------------------------------------------------------------
 // line chart with crosshair tooltip
 //   series: [{ name, slot, points: [{x, y, lo, hi, hollow, note}], dash }]
-//   x: { type: "time"|"linear", label, fmt }, y: { label, fmt, zero, min, max }
+//   x: { type: "time"|"linear", label, fmt }, y: { label, fmt, zero, min, max, floor }
 //   bands: [{ y0, y1, label }] (horizontal, behind the data), xbands: [{ x0, x1, label }]
 //   refs: [{ y, label }] dashed reference lines; marks: [{ x, label }] vertical event markers
 // ---------------------------------------------------------------------------------------------
@@ -157,7 +166,8 @@ export function lineChart(opts) {
     let yhi = Math.max(...pts.map((p) => p.hi ?? p.y), ...bands.map((b) => b.y1), ...refs.map((r) => r.y));
     if (yo.min !== undefined) ylo = Math.min(ylo, yo.min);
     if (yo.max !== undefined) yhi = Math.max(yhi, yo.max);
-    const [d0, d1] = niceDomain(ylo, yhi, { zero: !!yo.zero });
+    let [d0, d1] = niceDomain(ylo, yhi, { zero: !!yo.zero });
+    if (yo.floor !== undefined) d0 = Math.max(d0, yo.floor); // physical lower bound, e.g. 0 s
     const xmin = Math.min(...xs), xmax = Math.max(...xs);
     const xpad = xo.type === "time" ? (xmax - xmin) * 0.04 || 3600e3 : 0;
     const x = scale(xmin - xpad, xmax + xpad, M.l, W - M.r);
@@ -174,10 +184,12 @@ export function lineChart(opts) {
     for (const b of bands) {
       g.appendChild(s("rect", { class: `ch-band ${b.cls || ""}`, x: M.l, width: W - M.l - M.r, y: y(b.y1),
         height: Math.max(1, y(b.y0) - y(b.y1)) }));
-      if (b.label) g.appendChild(s("text", { class: "ch-band-label", x: W - M.r - 4, y: y(b.y1) + 11, "text-anchor": "end" }, b.label));
+      if (b.label) g.appendChild(s("text", { class: "ch-band-label", x: M.l + 6, y: y(b.y1) + 11, "text-anchor": "start" }, b.label));
     }
-    const yfmt = yo.fmt || ((v) => fmtNum(v, Math.abs(d1 - d0) < 5 ? 1 : 0));
-    axisLeft(g, y, niceTicks(d0, d1, Math.max(3, Math.floor((H - M.t - M.b) / 42))), M.l, W - M.r, yfmt);
+    const yt = niceTicks(d0, d1, Math.max(3, Math.floor((H - M.t - M.b) / 42)));
+    const ystep = yt.length > 1 ? Math.abs(yt[1] - yt[0]) : 1;
+    const yfmt = yo.fmt || ((v) => fmtNum(v, tickDecimals(v, ystep)));
+    axisLeft(g, y, yt, M.l, W - M.r, yfmt);
     g.appendChild(s("line", { class: "ch-axis", x1: M.l, x2: W - M.r, y1: H - M.b, y2: H - M.b }));
     let tstep;
     let xt;
@@ -196,7 +208,8 @@ export function lineChart(opts) {
     }
     for (const m of marks) {
       g.appendChild(s("line", { class: `ch-mark ${m.cls || ""}`, x1: x(m.x), x2: x(m.x), y1: M.t, y2: H - M.b }));
-      if (m.label) g.appendChild(s("text", { class: "ch-mark-label", x: x(m.x) + 4, y: M.t + 22 }, m.label));
+      const nearRight = x(m.x) > W - M.r - 60;
+      if (m.label) g.appendChild(s("text", { class: "ch-mark-label", x: x(m.x) + (nearRight ? -4 : 4), y: M.t + 22, "text-anchor": nearRight ? "end" : "start" }, m.label));
     }
     // series: error bars, then line (broken at gaps), then markers with a surface ring
     for (const se of series) {
@@ -293,42 +306,68 @@ export function noiseChart(rows, { rowH = 30, labelW = 170, onPick } = {}) {
 // Horizontal bars (≤ 24 px), optional dashed reference and per-bar hollow/withheld state.
 //   rows: [{ label, value, slot, text, withheld, tip: [{k,v}] }]
 // ---------------------------------------------------------------------------------------------
-export function hbars(rows, { max, unit = "", ref, refLabel, labelW = 150, barH = 18, gap = 12, fmt } = {}) {
+export function hbars(rows, { max, unit = "", ref, refLabel, labelW, barH = 18, gap = 12, fmt } = {}) {
   return responsive((W) => {
-    const M = { l: labelW, r: 64, t: ref !== undefined ? 22 : 8, b: 24 };
-    const H = M.t + M.b + rows.length * (barH + gap) - gap;
+    const f0 = fmt || ((v) => fmtNum(v, v < 10 ? 2 : 0));
+    // Leave room for the longest row label and value label so neither runs past the card edge.
+    const fam = FONT_FAMILY();
+    const longest = Math.max(0, ...rows.filter((r) => !r.withheld).map((r) => textWidth(r.text ?? `${f0(r.value)}${unit}`, `11px ${fam}`)));
+    const widest = Math.max(0, ...rows.map((r) => textWidth(r.label, `12px ${fam}`)));
+    // Labels that would need more than ~45 % of the width go above their bars instead of being cut.
+    const stacked = labelW === undefined && widest + 18 > W * 0.45;
+    const lw = stacked ? 10 : labelW ?? Math.max(90, widest + 18);
+    const lead = stacked ? 17 : 0;  // room for the label line above each bar
+    const M = { l: lw, r: Math.min(Math.max(64, longest + 16), W * 0.42), t: (ref !== undefined ? 22 : 8) + lead, b: 24 };
+    // A label wider than its column is shortened with an ellipsis; the full text stays in its tooltip.
+    const fitLabel = (label) => {
+      const room = M.l - 14;
+      let txt = String(label);
+      if (textWidth(txt, `12px ${fam}`) <= room) return txt;
+      while (txt.length > 4 && textWidth(`${txt}…`, `12px ${fam}`) > room) txt = txt.slice(0, -1);
+      return `${txt.trimEnd()}…`;
+    };
+    const H = M.t + M.b + rows.length * (barH + gap + lead) - gap - lead;
     const top = max ?? Math.max(...rows.map((r) => r.value || 0), ref || 0) * 1.08;
     const x = scale(0, top, M.l, W - M.r);
     const f = fmt || ((v) => fmtNum(v, v < 10 ? 2 : 0));
     const ticks = niceTicks(0, top, Math.max(3, Math.floor(W / 110)));
     const step = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
-    const tf = (t) => fmtNum(t, step >= 1 ? 0 : step >= 0.1 ? 1 : 2);
+    const tf = (t) => fmtNum(t, tickDecimals(t, step));
     const svg = s("svg", { class: "chart", width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "bar chart" });
     for (const t of ticks) {
       svg.appendChild(s("line", { class: "ch-grid", x1: x(t), x2: x(t), y1: M.t - 4, y2: H - M.b }));
       svg.appendChild(s("text", { class: "ch-tick", x: x(t), y: H - M.b + 15, "text-anchor": "middle" }, tf(t)));
     }
     rows.forEach((r, i) => {
-      const y0 = M.t + i * (barH + gap);
+      const y0 = M.t + i * (barH + gap + lead);
       const g = s("g", { class: "ch-row" });
-      g.appendChild(s("text", { class: "ch-rowlabel", x: M.l - 10, y: y0 + barH / 2 + 4, "text-anchor": "end" }, r.label));
+      const shown = stacked ? String(r.label) : fitLabel(r.label);
+      const lab = stacked
+        ? s("text", { class: "ch-rowlabel", x: M.l, y: y0 - 5, "text-anchor": "start" }, shown)
+        : s("text", { class: "ch-rowlabel", x: M.l - 10, y: y0 + barH / 2 + 4, "text-anchor": "end" }, shown);
+      if (shown !== String(r.label)) lab.appendChild(s("title", {}, String(r.label)));
+      g.appendChild(lab);
       if (r.withheld) {
         g.appendChild(s("rect", { class: "ch-bar withheld", x: M.l, y: y0, width: Math.max(0, x(top) - M.l), height: barH, rx: 4 }));
         g.appendChild(s("text", { class: "ch-val", x: M.l + 8, y: y0 + barH / 2 + 4 }, r.text || "withheld"));
       } else {
         const wv = Math.max(2, x(r.value) - M.l);
         g.appendChild(s("path", { class: `ch-bar s${r.slot || 1}`, d: roundedRight(M.l, y0, wv, barH, 4) }));
-        g.appendChild(s("text", { class: "ch-val", x: M.l + wv + 6, y: y0 + barH / 2 + 4 }, r.text ?? `${f(r.value)}${unit}`));
+        const label = r.text ?? `${f(r.value)}${unit}`;
+        let lx = M.l + wv + 6;
+        // Step past the reference line rather than letting it strike through the number.
+        if (ref !== undefined && x(ref) > lx - 4 && x(ref) < lx + textWidth(label, `11px ${fam}`) + 4) lx = x(ref) + 6;
+        g.appendChild(s("text", { class: "ch-val", x: lx, y: y0 + barH / 2 + 4 }, label));
       }
-      g.appendChild(s("rect", { class: "ch-rowhit", x: 0, y: y0 - gap / 2, width: W, height: barH + gap }));
+      g.appendChild(s("rect", { class: "ch-rowhit", x: 0, y: y0 - gap / 2 - lead, width: W, height: barH + gap + lead }));
       g.addEventListener("mousemove", (evt) => tip(evt, r.tip || [{ k: r.label, v: r.withheld ? r.text : `${f(r.value)}${unit}` }]));
       g.addEventListener("mouseleave", hideTip);
       svg.appendChild(g);
     });
     svg.appendChild(s("line", { class: "ch-axis", x1: M.l, x2: M.l, y1: M.t - 4, y2: H - M.b }));
     if (ref !== undefined) {
-      svg.appendChild(s("line", { class: "ch-ref", x1: x(ref), x2: x(ref), y1: M.t - 8, y2: H - M.b }));
-      svg.appendChild(s("text", { class: "ch-ref-label", x: x(ref), y: M.t - 11, "text-anchor": "middle" }, refLabel || ""));
+      svg.appendChild(s("line", { class: "ch-ref", x1: x(ref), x2: x(ref), y1: M.t - lead - 8, y2: H - M.b }));
+      svg.appendChild(s("text", { class: "ch-ref-label", x: x(ref), y: M.t - lead - 11, "text-anchor": "middle" }, refLabel || ""));
     }
     return svg;
   });

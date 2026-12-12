@@ -91,6 +91,21 @@ def make_specs(kb: KnowledgeBase, kg: KnowledgeGraph) -> list[ToolSpec]:
         exc = evidence_exceptions(ctx, {"query": "tranexamic acid rhinoplasty", "claim_key": "txa.reduces_bleeding"})
         assert any(i["passage_id"] in ("LIT-001-S", "POL-TXA-008") for i in exc["contrary"]), exc
 
+    def _exceptions_self_test() -> None:
+        ctx = make_test_context([], case={"case_ref": "SYN-08", "tenant_id": "SYN-LAB"}, purpose="research")
+        exc = evidence_exceptions(ctx, {"query": "tranexamic acid rhinoplasty", "claim_key": "txa.reduces_bleeding"})
+        ids = {i["passage_id"] for i in exc["contrary"]}
+        assert {"LIT-001-S", "POL-TXA-008"} <= ids, ids
+        # Sharing only the procedure does not make a passage a caution about the drug.
+        assert not any(i.startswith("APP-") for i in ids), ids
+
+    def _kg_self_test() -> None:
+        ctx = make_test_context([], case={"case_ref": "SYN-08", "tenant_id": "SYN-LAB"}, purpose="research")
+        res = kg_query(ctx, {"concept": "nasal_function"})
+        assert {"schnos_o", "rhinomanometry"} <= set(res["assessed_by"]), res["assessed_by"]
+        assert all(e.get("passage_id") for e in res["edges"]), "every relation cites its source passage"
+        assert any(e["source"] == "photograph" and e["relation"] == "conflicts_with" for e in res["edges"]), res["edges"]
+
     def _tutor_self_test() -> None:
         ctx = make_test_context([], case={"case_ref": "SYN-09", "tenant_id": "SYN-LAB"}, purpose="teaching")
         r = tutor_stage(ctx, {"case_ref": "SYN-09", "stage": 2, "completed_stages": []})
@@ -117,14 +132,14 @@ def make_specs(kb: KnowledgeBase, kg: KnowledgeGraph) -> list[ToolSpec]:
                                    ["supporting", "contrary", "missing", "rewrites", "untrusted"]),
                  permitted_uses=R6_PURPOSES, artifact_kinds=[], output_label="literature", self_test=_search_self_test,
                  stop_conditions=["insufficient after two rewrites -> report missing evidence"]),
-        ToolSpec(name="evidence.exceptions", version="2.0.0", routes=["R6"],
+        ToolSpec(name="evidence.exceptions", version="2.0.2", routes=["R6"],
                  description="Separate search for exceptions, contraindications and contrary findings on high-impact "
                              "claims.",
                  func=evidence_exceptions,
                  input_schema=obj({"query": q, "indexes": idx, "claim_key": STR, "procedure": STR}, ["query"]),
                  output_schema=obj({"query": STR, "contrary": item, "searched": {"type": "integer"}}, ["contrary"]),
-                 permitted_uses=R6_PURPOSES, artifact_kinds=[], output_label="literature"),
-        ToolSpec(name="kg.query", version="1.0.0", routes=["R6"],
+                 permitted_uses=R6_PURPOSES, artifact_kinds=[], output_label="literature", self_test=_exceptions_self_test),
+        ToolSpec(name="kg.query", version="1.0.1", routes=["R6"],
                  description="Knowledge-graph neighbourhood of a concept with relation, conditions and source passage.",
                  func=kg_query,
                  input_schema=obj({"concept": {"type": "string", "pattern": "^[a-z0-9_]{2,60}$"},
@@ -133,7 +148,7 @@ def make_specs(kb: KnowledgeBase, kg: KnowledgeGraph) -> list[ToolSpec]:
                                                                                           "supersedes"))}},
                                    "depth": {"type": "integer", "minimum": 1, "maximum": 2}}, ["concept"]),
                  output_schema=obj({"concept": STR, "edges": item, "nodes": item, "assessed_by": item}, ["edges", "nodes"]),
-                 permitted_uses=R6_PURPOSES, artifact_kinds=[], output_label="literature"),
+                 permitted_uses=R6_PURPOSES, artifact_kinds=[], output_label="literature", self_test=_kg_self_test),
         ToolSpec(name="tutor.stage", version="1.1.0", routes=["R6"],
                  description="Staged teaching: release only the requested stage, cite it, give feedback with one retry, "
                              "record gaps.",

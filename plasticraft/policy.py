@@ -45,7 +45,7 @@ ROLE_TOOLS: dict[str, Optional[set[str]]] = {
                                 "wound.measure", "wound.compare", "flap.monitor", "rhino.landmarks",
                                 "rhino.measure", "rhino.align", "motion.segment", "motion.measure",
                                 "evidence.search", "evidence.exceptions", "kg.query"},
-    Role.PATIENT.value: {"photo.qc", "preview.generate", "preview.review", "evidence.search",
+    Role.PATIENT.value: {"photo.qc", "preview.region", "preview.generate", "preview.review", "evidence.search",
                          "evidence.exceptions", "kg.query"},
     Role.PROXY.value: {"evidence.search", "evidence.exceptions", "kg.query"},
     Role.RESEARCHER.value: {"twin.geometry", "twin.simulate", "twin.sensitivity", "twin.calibrate",

@@ -79,6 +79,7 @@ def patient_view(run: dict, lang: Optional[str] = None) -> dict:
     if run["state"] == S.RELEASED.value and (run.get("draft") or {}).get("patient"):
         doc = run["draft"]["patient"]
         out["summary"] = {"paragraphs": doc["paragraphs"], "limits": doc["limits"], "intro": doc.get("intro"),
+                          "body_note": doc.get("body_note"),
                           "signed_by": (run.get("release") or {}).get("signed_by"),
                           "released_at": run.get("released_at"), "revision": run["revision"]}
     if run["state"] == S.ESCALATE.value or run.get("guidance"):

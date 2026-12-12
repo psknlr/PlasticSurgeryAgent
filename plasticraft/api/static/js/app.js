@@ -1,7 +1,7 @@
 // PlastiCraft clinical workspace — application shell.
 import {
   h, s, api, ApiError, icon, mount, clear, card, statTile, empty, segmented, table, kv, stateChip, labelChip, routeChip,
-  STATES, LABELS, ROUTE_HUE, ROUTE_SHORT, fmtTime, fmtDate, fmtNum, humanize, shortDigest, uid, toast, errorText,
+  STATES, LABELS, ROUTE_HUE, ROUTE_SHORT, fmtTime, fmtDate, fmtNum, humanize, shortDigest, uid, toast, errorText, textWidth,
   debounce, copyText, authImg,
 } from "./core.js";
 import { meter, tip, hideTip } from "./charts.js";
@@ -165,8 +165,8 @@ function renderClock() {
   const el = $("clock");
   if (!el || !S.clock) return;
   const canMove = S.me && ["surgeon", "quality_ops"].includes(S.me.role) && S.clock.simulated;
-  mount(el, icon("clock", 13), h("span", { title: "Clinic time (UTC+08:00)" }, fmtTime(S.clock.now, { date: true })),
-    S.clock.simulated ? h("em", "simulated") : null,
+  mount(el, icon("clock", 13), h("span", { title: `${S.clock.simulated ? "Simulated clinic time" : "Clinic time"} (UTC+08:00)` }, fmtTime(S.clock.now, { date: true })),
+    S.clock.simulated ? h("em", { title: "The demo clock only moves when you advance it" }, "simulated") : null,
     canMove ? h("button", { type: "button", class: "ghost tiny", title: "Advance the simulated clock by 15 minutes (escalation timers run)", onclick: () => advanceClock(15) }, "+15 min") : null);
 }
 
@@ -211,6 +211,7 @@ function renderBanner() {
 // ---------------------------------------------------------------------------------------------
 function renderSidebar() {
   const el = $("sidebar");
+  $("main").classList.toggle("no-side", isPatient());
   if (isPatient()) { el.hidden = true; return; }
   el.hidden = false;
   const q = S.filter.toLowerCase();
@@ -349,13 +350,14 @@ function renderRun() {
     console.error(e);
     body = empty(`Could not draw this view: ${e.message}`, "alert");
   }
-  mount($("content"), head, stateBanner(run), h("div", { class: "loop-row" }, loopCard(run), budgetCard(run)),
+  mount($("content"), head, stateBanner(run), loopCard(run),
     questionsPanel(run), tabBar, h("div", { class: "tab-body" }, body));
 }
 
 function stateBanner(run) {
   const st = STATES[run.state] || {};
   const info = run.state_info || {};
+  const resume = /^[\s\-–—]*$/.test(info.resume || "") ? "" : info.resume;
   const actions = [];
   if (run.state === "BLOCKED_AUTH" && isClinician()) actions.push(h("button", { type: "button", class: "small", onclick: () => postEvents(run, [{ type: "reconfirm", payload: {} }]).catch((e) => toast(errorText(e), "critical")) }, icon("lock", 13), "Re-verify access and resume"));
   if (run.state === "BUDGET_STOP" && isClinician()) actions.push(h("button", { type: "button", class: "small", onclick: () => postEvents(run, [{ type: "rescope", payload: { extra_rounds: 2, extra_calls: 6 } }]).catch((e) => toast(errorText(e), "critical")) }, icon("gauge", 13), "Extend budget (+2 rounds, +6 calls)"));
@@ -363,9 +365,9 @@ function stateBanner(run) {
   const esc = run.state === "ESCALATE" ? escalationBox(run) : null;
   return h("div", { class: `state-banner tone-${st.tone || "neutral"}` },
     h("div", { class: "sb-main" }, icon(st.icon || "info", 18),
-      h("div", {}, h("strong", st.text || run.state), run.state_reason ? h("span", { class: "sb-reason" }, ` — ${run.state_reason}`) : null,
-        info.trigger || info.resume ? h("p", { class: "sb-info" }, [info.trigger, info.resume ? `Resumes: ${info.resume}` : ""].filter(Boolean).join(" ")) : null),
-      h("div", { class: "spacer" }), actions),
+      h("div", { class: "sb-body" }, h("strong", st.text || run.state), run.state_reason ? h("span", { class: "sb-reason" }, ` — ${run.state_reason}`) : null,
+        info.trigger || resume ? h("p", { class: "sb-info" }, [info.trigger, resume ? `Resumes: ${resume}` : ""].filter(Boolean).join(" ")) : null),
+      actions.length ? h("div", { class: "sb-actions" }, actions) : null),
     esc);
 }
 
@@ -378,10 +380,10 @@ function escalationBox(run) {
     escs.map((e) => escalationRow(e)));
 }
 
-function escalationRow(e) {
+function escalationRow(e, { titled = true } = {}) {
   const canAct = isClinician();
   return h("div", { class: "esc-row" },
-    h("div", {}, h("strong", e.escalation_id), ` · ${humanize(e.severity)} · ${humanize(e.state)}`,
+    h("div", {}, titled ? [h("strong", e.escalation_id), ` · ${humanize(e.severity)} · ${humanize(e.state)}`] : null,
       h("p", { class: "small" }, `Created ${fmtTime(e.created_at, { date: true })} · acknowledge by ${fmtTime(e.ack_deadline)} · primary ${e.primary} · backup ${e.backup}${e.repeats ? ` · ${e.repeats} repeat report(s)` : ""}`),
       e.acknowledged_at ? h("p", { class: "small" }, `Acknowledged by ${e.acknowledged_by} at ${fmtTime(e.acknowledged_at)}`) : null),
     h("div", { class: "spacer" }),
@@ -414,18 +416,13 @@ const LOOP = [
   { id: "release", label: "Release", sub: "outbox" },
 ];
 
-const _measureCtx = document.createElement("canvas").getContext("2d");
-function textWidth(text, font) {
-  _measureCtx.font = font;
-  return _measureCtx.measureText(String(text)).width;
-}
 
 function loopCard(run) {
   const host = h("div", { class: "loop-host" });
   const draw = () => mount(host, loopSvg(run, host.clientWidth || 900));
   new ResizeObserver(debounce(draw, 60)).observe(host);
   requestAnimationFrame(draw);
-  return card("Agent loop", { icon: "route", sub: `${(run.trace || []).length} steps · round ${(run.budget_summary || {}).used?.rounds ?? 0}`, class: "loop-card" }, host);
+  return card("Agent loop", { icon: "route", sub: `${(run.trace || []).length} steps · round ${(run.budget_summary || {}).used?.rounds ?? 0}`, class: "loop-card" }, host, budgetStrip(run));
 }
 
 // Column widths follow the measured labels, so nothing overflows its box; spare width is shared out.
@@ -460,7 +457,7 @@ function loopSvg(run, hostW) {
   const bh = 44;
   const brH = 38, brGap = 6;
   const brTotal = routes.length * brH + Math.max(0, routes.length - 1) * brGap;
-  const top = 30;
+  const top = 38;
   const cy = top + Math.max(bh, brTotal) / 2;
   const H = top + Math.max(bh, brTotal) + 50;
   const svg = s("svg", { class: "loop-svg", width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Agent loop progress" });
@@ -483,8 +480,11 @@ function loopSvg(run, hostW) {
   });
   // loop-back arc verify → plan
   const rounds = (run.budget_summary || {}).used?.rounds ?? 0;
-  svg.appendChild(s("path", { class: `loop-back ${rounds > 1 ? "on" : ""}`, d: `M${cx(5)},${cy - bh / 2 - 2} C${cx(5)},${8} ${cx(1)},${8} ${cx(1)},${cy - bh / 2 - 4}`, "marker-end": "url(#loop-arrow)" }));
-  svg.appendChild(s("text", { class: "loop-label", x: (cx(1) + cx(5)) / 2, y: 18, "text-anchor": "middle" }, `next round · ${rounds} of ${(run.budget_summary || {}).limits?.max_rounds ?? "?"} used`));
+  // Cubic apex = 1/8·(y0 + y3) + 3/4·c; solve c so the apex lands at arcTop, under the label.
+  const y0 = cy - bh / 2 - 2, y3 = cy - bh / 2 - 4, arcTop = 19;
+  const ctrl = (arcTop - (y0 + y3) / 8) / 0.75;
+  svg.appendChild(s("path", { class: `loop-back ${rounds > 1 ? "on" : ""}`, d: `M${cx(5)},${y0} C${cx(5)},${ctrl} ${cx(1)},${ctrl} ${cx(1)},${y3}`, "marker-end": "url(#loop-arrow)" }));
+  svg.appendChild(s("text", { class: "loop-label", x: (cx(1) + cx(5)) / 2, y: arcTop - 6, "text-anchor": "middle" }, `next round · ${rounds} of ${(run.budget_summary || {}).limits?.max_rounds ?? "?"} used`));
   // nodes
   LOOP.forEach((node, i) => {
     if (node.id === "branches") {
@@ -540,14 +540,16 @@ function loopSvg(run, hostW) {
   return svg;
 }
 
-function budgetCard(run) {
+function budgetStrip(run) {
   const b = run.budget_summary || { limits: {}, used: {} };
-  return card("Budget", { icon: "gauge", sub: "Waiting for input uses no rounds", class: "budget-card" },
-    meter("Rounds", b.used.rounds || 0, b.limits.max_rounds),
-    meter("Tool calls", b.used.calls || 0, b.limits.max_calls),
-    meter("Query rewrites", b.used.rewrites || 0, b.limits.max_rewrites),
-    meter("Parallel branches", (run.routes || []).length, b.limits.max_branches, { tone: "ok" }),
-    b.exhausted ? h("p", { class: "small warn" }, `Exhausted: ${b.exhausted}`) : null);
+  return h("div", { class: "budget-strip" },
+    h("div", { class: "bs-head" }, icon("gauge", 14), h("strong", "Budget"), h("span", { class: "muted" }, "Waiting for input uses no rounds"),
+      b.exhausted ? h("span", { class: "mini-status tone-serious" }, icon("alert", 11), `Exhausted: ${b.exhausted}`) : null),
+    h("div", { class: "bs-meters" },
+      meter("Rounds", b.used.rounds || 0, b.limits.max_rounds),
+      meter("Tool calls", b.used.calls || 0, b.limits.max_calls),
+      meter("Query rewrites", b.used.rewrites || 0, b.limits.max_rewrites),
+      meter("Parallel branches", (run.routes || []).length, b.limits.max_branches, { tone: "ok" })));
 }
 
 // ---- questions ----------------------------------------------------------------------------------
@@ -574,7 +576,7 @@ function questionRow(run, g) {
       } }, icon("camera", 13), "Simulate ward-camera retake"),
       h("button", { type: "button", class: "ghost small", disabled: !can || null, onclick: () => answer({ skip: true }) }, "Continue without (keep withheld)")];
   } else if (g.type === "trainee_attempt") {
-    controls = [h("span", { class: "small muted" }, "Answer in the R6 teaching panel below.")];
+    controls = [h("span", { class: "small muted" }, S.me.role === "trainee" ? "Answer in the teaching panel below." : "The trainee answers in the teaching panel below.")];
   } else {
     controls = (g.options || []).map((o) => h("button", { type: "button", class: "small", disabled: !can || null, onclick: () => answer({ option: o }) }, o));
     controls.push(h("button", { type: "button", class: "ghost small", disabled: !can || null, onclick: () => answer({ skip: true }) }, "Skip (keep withheld)"));
@@ -616,7 +618,7 @@ function renderReport() {
       h("s", c.text), h("span", { class: "origin" }, c.origin === "draft_model" ? "draft model" : humanize(c.origin || "")),
       h("ul", (c.reasons || []).map((r) => h("li", r)))))) : h("p", { class: "muted small" }, "No claims removed."),
     (rev.disagreements || []).length ? h("div", { class: "callout tone-warning" }, icon("alert", 14), h("div", {}, h("strong", "Disagreements for the clinician"), h("ul", rev.disagreements.map((x) => h("li", x.text || JSON.stringify(x)))))) : null,
-    (rev.flags || []).length ? h("div", { class: "callout tone-warning" }, icon("info", 14), h("ul", rev.flags.map((x) => h("li", x.text || x.message || JSON.stringify(x))))) : null);
+    (rev.flags || []).length ? h("div", { class: "callout tone-warning" }, icon("info", 14), h("div", {}, h("strong", "Reviewer notes"), h("ul", rev.flags.map((x) => h("li", x.text || x.message || JSON.stringify(x)))))) : null);
 
   const patientDoc = pkt.draft.patient ? patientPreview(pkt.draft.patient, run) : null;
 
@@ -667,10 +669,13 @@ function signPanel(run, pkt, canSign) {
   const decisions = (pkt.decisions || run.decisions || []).map((d) => h("li", {}, h("b", humanize(d.decision)), ` by ${d.signer} · ${fmtTime(d.at)} · digest ${shortDigest(d.digest)}${d.new_digest ? ` → ${shortDigest(d.new_digest)}` : ""}${d.reason ? ` · “${d.reason}”` : ""}`));
   const outbox = h("div", { class: "outbox" });
   if (run.state === "RELEASED" && !PATIENT_ROLES.has(S.me.role)) {
-    api.get(`/v1/runs/${run.run_id}/outbox`).then((o) => mount(outbox, h("h4", "Outbox"), table([
-      { label: "Destination", get: (x) => humanize(x.destination) }, { label: "Status", get: (x) => x.status },
-      { label: "Receipt", get: (x) => h("code", x.receipt || "—") }, { label: "Attempts", key: "attempts", num: true },
-    ], o.outbox || [], { dense: true }))).catch(() => {});
+    api.get(`/v1/runs/${run.run_id}/outbox`).then((o) => {
+      const receipts = Object.fromEntries((o.receipts || []).map((r) => [r.outbox_id, r.receipt_id]));
+      mount(outbox, h("h4", "Outbox"), table([
+        { label: "Destination", get: (x) => humanize(x.destination), class: "nowrap" }, { label: "Status", get: (x) => x.status },
+        { label: "Receipt", get: (x) => h("code", { class: "receipt" }, x.receipt || receipts[x.outbox_id] || "—") }, { label: "Attempts", key: "attempts", num: true },
+      ], o.outbox || [], { dense: true }));
+    }).catch(() => {});
   }
   return card(run.state === "RELEASED" ? "Signature" : "Sign-off", { icon: "signature", class: "sign-card" },
     run.state === "PENDING_APPROVAL" ? h("p", { class: "small" }, "Your signature is bound to this digest: the frozen evidence snapshot plus this exact draft. Any edit, answer or new data changes the digest and needs a new signature.") : null,
@@ -697,12 +702,33 @@ async function decide(decision, extra) {
   }
 }
 
+// Plain-language headings for the patient summary. The sentences under them are shown verbatim:
+// they are the text the surgeon signed, so the page groups them but never rewords them.
+const PATIENT_GROUPS = { R1: "What your photographs show", R2: "How your healing is going", R4: "How your face moves", R6: "What published evidence says", R7: "Preview images" };
+
+function patientBody(doc, runId, { big = false } = {}) {
+  const groups = [];
+  for (const p of doc.paragraphs || []) {
+    let g = groups.find((x) => x.route === p.route);
+    if (!g) groups.push(g = { route: p.route, items: [] });
+    g.items.push(p);
+  }
+  const previews = (p) => (p.previews || []).length ? h("div", { class: `pp-previews${big ? " big" : ""}` }, p.previews.map((v) => h("figure", {},
+    authImg(`/v1/runs/${runId}/previews/${v}.svg`, { alt: "labelled preview of a possible change" }),
+    h("figcaption", "Synthetic preview — not a prediction of a result")))) : null;
+  return [
+    doc.intro ? h("p", { class: "lead" }, doc.intro) : null,
+    !groups.length && doc.body_note ? h("p", { class: "muted" }, doc.body_note) : null,
+    groups.map((g) => h("section", { class: "pp-group" },
+      h("h3", PATIENT_GROUPS[g.route] || "Findings"),
+      h("ul", { class: "pp-list" }, g.items.map((p) => h("li", {}, h("span", p.text), previews(p)))))),
+    (doc.limits || []).length ? h("div", { class: "doc-sub" }, h("h4", "What this cannot tell you"), h("ul", doc.limits.map((l) => h("li", typeof l === "string" ? l : l.text)))) : null,
+  ];
+}
+
 function patientPreview(doc, run) {
   return card("What the patient will see", { icon: "user", class: "patient-preview", sub: run.state === "RELEASED" ? "Released to the patient portal" : "Hidden from the patient until signed" },
-    doc.intro ? h("p", { class: "lead" }, doc.intro) : null,
-    (doc.paragraphs || []).map((p) => h("div", { class: "pp-para" }, h("p", p.text),
-      (p.previews || []).length ? h("div", { class: "pp-previews" }, p.previews.map((v) => authImg(`/v1/runs/${run.run_id}/previews/${v}.svg`, { alt: "labelled preview" }))) : null)),
-    (doc.limits || []).length ? h("div", { class: "doc-sub" }, h("h4", "What this cannot tell you"), h("ul", doc.limits.map((l) => h("li", typeof l === "string" ? l : l.text)))) : null);
+    patientBody(doc, run.run_id));
 }
 
 // ---- trace and inputs -------------------------------------------------------------------------------
@@ -711,18 +737,26 @@ const NODE_ICON = { check_case: "shield", plan: "spark", delegate: "route", chec
 function renderTrace() {
   const run = S.run;
   const trace = run.trace || [];
-  const items = trace.map((t) => h("li", { class: `tr-item node-${t.node}` },
+  // The state chip appears only where the run's state changed, so the eye lands on transitions.
+  const items = trace.map((t, i) => h("li", { class: `tr-item node-${t.node}` },
     h("span", { class: "tr-icon" }, icon(NODE_ICON[t.node] || "info", 13)),
     h("div", { class: "tr-body" },
-      h("div", { class: "tr-top" }, h("b", humanize(t.node)), h("span", { class: "muted" }, `#${t.seq} · ${fmtTime(t.at, { seconds: true })} · round ${t.round} · rev ${t.revision}`), stateChip(t.state, { small: true })),
+      h("div", { class: "tr-top" }, h("b", humanize(t.node)), h("span", { class: "muted" }, `#${t.seq} · ${fmtTime(t.at, { seconds: true })} · round ${t.round} · rev ${t.revision}`),
+        i === 0 || trace[i - 1].state !== t.state ? stateChip(t.state, { small: true }) : null),
       h("p", t.detail))));
-  const hist = table([{ label: "At", get: (x) => fmtTime(x.at, { date: true }) }, { label: "From", get: (x) => humanize(x.from) }, { label: "To", get: (x) => stateChip(x.to, { small: true }) }, { label: "Reason", key: "reason" }, { label: "Rev", key: "revision", num: true }], run.history || [], { dense: true });
+  const chipOf = (st) => (STATES[st] ? stateChip(st, { small: true }) : h("span", { class: "small" }, humanize(st)));
+  const hist = table([
+    { label: "At", get: (x) => fmtTime(x.at, { date: true }), class: "nowrap" },
+    { label: "Change", get: (x) => h("div", { class: "state-change" }, chipOf(x.from), h("span", { class: "muted", "aria-label": "to" }, "→"), chipOf(x.to)) },
+    { label: "Reason", get: (x) => h("span", { class: "small" }, x.reason || "—") }, { label: "Rev", key: "revision", num: true },
+  ], run.history || [], { dense: true });
   const calls = table([
     { label: "Result", get: (c) => h("code", c.result_id) }, { label: "Route", key: "route" }, { label: "Stage", key: "stage" },
     { label: "Tool", get: (c) => h("code", c.tool) }, { label: "OK", get: (c) => (c.ok ? "yes" : `no: ${c.error || ""}`) },
     { label: "ms", get: (c) => fmtNum(c.duration_ms, 1), num: true }, { label: "Rev", key: "revision", num: true },
   ], run.tool_calls || [], { dense: true });
-  const rounds = (run.rounds || []).map((r) => h("li", {}, h("b", `Round ${r.n}`), ` · ${r.planner} planner · ${humanize((r.proposal || {}).action)} — ${(r.proposal || {}).reason || ""}`,
+  const rounds = (run.rounds || []).map((r) => h("li", {}, h("b", `Round ${r.n}`), ` · ${r.planner} planner · ${humanize((r.proposal || {}).action || r.action)}`,
+    (r.proposal || {}).rationale || (r.proposal || {}).reason ? h("span", { class: "muted" }, ` — ${(r.proposal || {}).rationale || (r.proposal || {}).reason}`) : null,
     (r.rejected || []).length ? h("p", { class: "small warn" }, `Guardrail rejected: ${r.rejected.map((x) => x.reason || x).join("; ")}`) : null));
   return h("div", { class: "trace-grid" },
     card("Supervisor trace", { icon: "route", sub: "Every decision the supervisor made, in order" }, h("ol", { class: "trace" }, items)),
@@ -737,14 +771,15 @@ function renderInputs() {
   const run = S.run;
   const snap = run.snapshot || {};
   const recs = table([
-    { label: "Record", get: (r) => h("code", r.ref) }, { label: "Kind", get: (r) => humanize(r.kind) },
-    { label: "Label", get: (r) => (LABELS[r.label] ? labelChip(r.label) : humanize(r.label)) },
-    { label: "Event", get: (r) => fmtTime(r.event_at, { date: true }) }, { label: "Visible", get: (r) => fmtTime(r.visible_at, { date: true }) },
+    { label: "Record", get: (r) => h("code", r.ref), class: "nowrap" }, { label: "Kind", get: (r) => humanize(r.kind) },
+    { label: "Label", get: (r) => (LABELS[r.label] ? labelChip(r.label) : humanize(r.label)), class: "nowrap" },
+    { label: "Event", get: (r) => fmtTime(r.event_at, { date: true }), class: "nowrap" }, { label: "Visible", get: (r) => fmtTime(r.visible_at, { date: true }), class: "nowrap" },
     { label: "Flags", get: (r) => (r.flags || []).map(humanize).join(", ") || "—" },
   ], snap.records || [], { dense: true });
   const excl = (snap.excluded || []).length ? table([{ label: "Record", get: (r) => h("code", r.ref) }, { label: "Reason", get: (r) => humanize(r.reason) }, { label: "Detail", get: (r) => r.detail || "—" }], snap.excluded, { dense: true }) : h("p", { class: "muted small" }, "Nothing excluded.");
   const tasks = Object.values(run.tasks || {}).map((t) => h("div", { class: "task" },
-    h("div", { class: "row gap" }, h("i", { class: `route-dot hue-${ROUTE_HUE[t.route]}` }), h("b", t.task_id), h("span", { class: "muted small" }, `${t.agent} · ${t.status} · token expires ${fmtTime(t.token_expires_at)}`)),
+    h("div", { class: "task-head" }, h("i", { class: `route-dot hue-${ROUTE_HUE[t.route]}` }), h("code", t.task_id)),
+    h("p", { class: "muted small" }, `${t.agent} · ${t.status} · token expires ${fmtTime(t.token_expires_at)}`),
     h("p", { class: "small" }, t.objective),
     h("p", { class: "small muted" }, `Allowed tools: ${(t.allowed_tools || []).join(", ")}${Object.keys(t.denied_tools || {}).length ? ` · denied: ${Object.keys(t.denied_tools).join(", ")}` : ""}`),
     h("p", { class: "small muted" }, `Stop when: ${(t.stop_conditions || []).join("; ")}`)));
@@ -776,12 +811,15 @@ async function renderCase(ref) {
       h("div", { class: "route-grid" },
         h("div", { class: "col-main" }, card("Images", { icon: "image", sub: `${photos.length} synthetic photograph(s) or clips` },
           h("div", { class: "gallery" }, photos.map((p) => h("figure", {}, authImg(`/v1/assets/${p.ref}.svg`, { alt: p.title || p.ref }),
-            h("figcaption", {}, h("b", p.title || p.ref), h("span", { class: "muted" }, ` ${fmtDate(p.event_at)} · ${humanize(p.phase || "")} ${p.view ? "· " + p.view : ""}`),
-              p.image && p.image.has_scale === false ? h("span", { class: "badge warn" }, "no scale") : null)))))),
+            h("figcaption", {}, h("b", p.title || p.ref), h("span", { class: "fc-meta muted" }, [fmtDate(p.event_at), humanize(p.phase || ""), p.view].filter(Boolean).join(" · "),
+              p.image && p.image.has_scale === false ? h("span", { class: "badge warn" }, "no scale") : null))))))),
         h("div", { class: "col-side" },
           card("Runs", { icon: "route" }, (row.runs || []).length ? h("ul", { class: "run-list big" }, row.runs.map((r) => h("li", {}, h("a", { class: "run-link", href: `#/run/${r.run_id}` }, stateChip(r.state, { small: true }), h("span", { class: "run-id" }, r.run_id), h("span", { class: "run-routes" }, (r.routes || []).join(" ")))))) : h("p", { class: "muted" }, "No runs yet."),
             isClinician() ? h("button", { type: "button", class: "primary small", onclick: () => newRunDialog(c.case_ref) }, icon("plus", 13), "New run on this case") : null),
-          card("Other records", { icon: "file" }, table([{ label: "Record", get: (r) => h("code", r.ref) }, { label: "Kind", get: (r) => humanize(r.kind) }, { label: "Date", get: (r) => fmtDate(r.event_at) }, { label: "Source", get: (r) => `${humanize((r.source || {}).type || "")}${(r.source || {}).verified === false ? " (unverified)" : ""}` }], others, { dense: true })))));
+          card("Other records", { icon: "file" }, table([
+            { label: "Record", get: (r) => h("div", {}, h("code", r.ref), h("div", { class: "small muted" }, r.title || humanize(r.kind))) },
+            { label: "Label", get: (r) => (LABELS[r.label] ? labelChip(r.label) : humanize(r.label || "")), class: "nowrap" },
+            { label: "Date", get: (r) => fmtDate(r.event_at), class: "nowrap" }], others, { dense: true })))));
   } catch (e) { mount($("content"), empty(errorText(e), "lock")); }
 }
 
@@ -896,7 +934,7 @@ function chatView({ onClose, embedded = false } = {}) {
       !embedded ? h("button", { type: "button", class: "icon-btn", title: "New conversation", onclick: async () => { S.chat.conv = null; await openChat(); } }, icon("refresh", 14)) : null,
       onClose ? h("button", { type: "button", class: "icon-btn", title: "Close", "aria-label": "Close chat", onclick: onClose }, icon("x", 14)) : null),
     log,
-    h("div", { class: "chat-suggest" }, suggestions.map((t) => h("button", { type: "button", class: "chip", onclick: () => { input.value = t; send(); } }, t))),
+    h("div", { class: "chat-suggest", role: "group", "aria-label": "Suggested messages" }, suggestions.map((t) => h("button", { type: "button", class: "chip", onclick: () => { input.value = t; send(); } }, t))),
     h("div", { class: "chat-input" }, input, h("button", { type: "button", class: "primary", "aria-label": "Send", onclick: send }, icon("send", 15))));
 }
 
@@ -980,10 +1018,7 @@ async function renderPortal({ keepChat = false } = {}) {
         summaries.map((r) => h("section", { class: "portal-summary" },
           h("h2", "Your signed summary"),
           h("p", { class: "small muted" }, `Signed by your surgeon (${r.summary.signed_by}) on ${fmtDate(r.summary.released_at)}.`),
-          r.summary.intro ? h("p", { class: "lead" }, r.summary.intro) : null,
-          r.summary.paragraphs.map((p) => h("div", { class: "pp-para" }, h("p", p.text),
-            (p.previews || []).length ? h("div", { class: "pp-previews big" }, p.previews.map((v) => h("figure", {}, authImg(`/v1/runs/${r.run_id}/previews/${v}.svg`, { alt: "labelled preview of a possible change" }), h("figcaption", "Synthetic preview — not a prediction of your result")))) : null)),
-          (r.summary.limits || []).length ? h("div", { class: "doc-sub" }, h("h4", "What this cannot tell you"), h("ul", r.summary.limits.map((l) => h("li", typeof l === "string" ? l : l.text)))) : null)),
+          patientBody(r.summary, r.run_id, { big: true }))),
         h("p", { class: "small muted foot" }, "Synthetic demonstration. In an emergency, call your local emergency number.")),
       h("div", { class: "portal-chat" }, chatView({ embedded: true }))));
 }
@@ -997,10 +1032,16 @@ function renderEscalations() {
     h("h1", "Escalations"),
     h("p", { class: "muted" }, "Risk findings stop routine work. Alerts go to the named on-call clinician with an acknowledgement deadline; unacknowledged alerts move to the backup. Only a clinician can resolve them."),
     escs.length ? escs.map((e) => card(`${e.escalation_id} · ${e.case_ref}`, { icon: "alert", class: `esc-card state-${e.state}`, sub: `${humanize(e.severity)} · ${humanize(e.state)} · source ${e.source}` },
-      escalationRow(e),
+      escalationRow(e, { titled: false }),
       h("div", { class: "row gap wrap" }, ((e.essentials || {}).reasons || []).map((r) => h("span", { class: "badge warn" }, r))),
-      h("ol", { class: "esc-history" }, (e.history || []).map((x) => h("li", {}, h("b", fmtTime(x.at)), ` ${x.event || x.action || ""} ${x.by ? "· " + x.by : ""} ${x.note ? "· " + x.note : ""}`))),
-      (e.deliveries || []).length ? table([{ label: "To", key: "recipient" }, { label: "Channel", key: "channel" }, { label: "At", get: (d) => fmtTime(d.at) }, { label: "Status", key: "status" }], e.deliveries, { dense: true }) : null))
+      h("ol", { class: "esc-history" }, (e.history || []).map((x) => {
+        const ev = x.event || x.action || "";
+        const what = ev.startsWith("delivery ") && x.detail ? `${x.detail} ${ev.slice(9)}` : [ev, x.detail].filter(Boolean).join(" · ");
+        return h("li", {}, h("b", fmtTime(x.at)), ` ${what}`, h("span", { class: "muted" }, [x.by, x.note].filter(Boolean).map((t) => ` · ${t}`).join("")));
+      })),
+      (e.deliveries || []).length ? table([{ label: "To", key: "recipient" }, { label: "Role", get: (d) => humanize(d.role || "—") }, { label: "Channel", key: "channel" },
+        { label: "At", get: (d) => fmtTime(d.at) }, { label: "Status", key: "status" }], e.deliveries, { dense: true }) : null,
+      (e.run_ids || []).length ? h("p", { class: "small" }, "Runs: ", (e.run_ids || []).map((id, i) => [i ? ", " : "", h("a", { href: `#/run/${id}` }, id)])) : null))
       : empty("No escalations for this tenant.", "check")));
 }
 
@@ -1039,10 +1080,16 @@ async function renderTools() {
       h("p", { class: "muted" }, "Every tool is typed, versioned, self-tested at start-up and pinned by source digest in the lockfile. Specialists receive short-lived, scoped tokens for only the tools their task allows."),
       probs.length ? h("div", { class: "callout tone-critical" }, icon("alert", 14), h("span", `Lockfile problems: ${probs.join(", ")}`)) : h("div", { class: "callout tone-good" }, icon("check", 14), h("span", `All ${t.tools.length} tools match the lockfile.`)),
       table([
-        { label: "Tool", get: (r) => h("code", r.name) }, { label: "Version", key: "version" }, { label: "Route", get: (r) => (r.routes || [r.route]).filter(Boolean).join(", ") },
-        { label: "Output label", get: (r) => (r.label ? labelChip(r.label) : "—") }, { label: "Side effects", get: (r) => (r.side_effects ? "yes" : "no") },
-        { label: "Self-test", get: (r) => h("span", { class: `mini-status tone-${(r.self_test || {}).ok ? "good" : "critical"}` }, icon((r.self_test || {}).ok ? "check" : "x", 11), (r.self_test || {}).ok ? "passed" : "failed") },
-        { label: "Status", key: "status" }, { label: "Description", get: (r) => h("span", { class: "small" }, r.description || "") },
+        { label: "Tool", get: (r) => h("code", r.name), class: "nowrap" }, { label: "Version", key: "version" },
+        { label: "Route", get: (r) => (r.routes || [r.route]).filter(Boolean).join(", "), class: "nowrap" },
+        { label: "Output label", get: (r) => (LABELS[r.output_label] ? labelChip(r.output_label) : humanize(r.output_label || "—")), class: "nowrap" },
+        { label: "Runs", get: (r) => (r.external ? "external worker" : "in process"), class: "nowrap" },
+        { label: "Self-test", class: "nowrap", get: (r) => {
+          const st = r.self_test || {};
+          return h("span", { class: `mini-status tone-${st.ok ? "good" : "critical"}`, title: st.detail || "" }, icon(st.ok ? "check" : "x", 11),
+            st.ok ? `passed · ${fmtNum(st.ms, 1)} ms` : "failed");
+        } },
+        { label: "Status", key: "status", class: "nowrap" }, { label: "Description", get: (r) => h("span", { class: "small" }, r.description || "") },
       ], t.tools)));
   } catch (e) { mount($("content"), empty(errorText(e), "lock")); }
 }
@@ -1055,9 +1102,10 @@ async function renderScenarios() {
   const draw = () => mount(list, sc.scenarios.map((x) => {
     const r = results[x.name];
     return h("article", { class: `scenario ${r ? (r.running ? "running" : r.ok ? "pass" : "fail") : ""}` },
-      h("header", {}, h("b", x.title), h("span", { class: "muted small" }, ` ${x.name} · ${x.pathway}`), h("div", { class: "spacer" }),
-        r && !r.running ? h("span", { class: `mini-status tone-${r.ok ? "good" : "critical"}` }, icon(r.ok ? "check" : "x", 11), `${r.checks.filter((c) => c.ok).length}/${r.checks.length}`) : null,
-        h("button", { type: "button", class: "ghost tiny", disabled: r && r.running ? "" : null, onclick: () => runOne(x.name) }, icon("play", 12), r && r.running ? "Running…" : "Run")),
+      h("header", {}, h("h3", x.title),
+        h("div", { class: "sc-meta" }, h("code", x.name), h("span", { class: "muted small" }, x.pathway), h("div", { class: "spacer" }),
+          r && !r.running ? h("span", { class: `mini-status tone-${r.ok ? "good" : "critical"}` }, icon(r.ok ? "check" : "x", 11), `${r.checks.filter((c) => c.ok).length}/${r.checks.length}`) : null,
+          h("button", { type: "button", class: "ghost tiny", disabled: r && r.running ? "" : null, "aria-label": `Run scenario ${x.name}`, onclick: () => runOne(x.name) }, icon("play", 12), r && r.running ? "Running…" : "Run"))),
       h("p", { class: "small" }, x.summary),
       h("div", { class: "chips" }, x.tags.map((t) => h("span", { class: "badge" }, t))),
       r && r.checks ? h("ul", { class: "checks" }, r.checks.map((c) => h("li", { class: c.ok ? "ok" : "bad" }, icon(c.ok ? "check" : "x", 12), h("span", c.name), !c.ok ? h("code", String(c.detail).slice(0, 200)) : null))) : null,

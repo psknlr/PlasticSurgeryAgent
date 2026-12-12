@@ -20,7 +20,7 @@ from typing import Any, Callable, Optional
 
 from ..util import parse_ts, try_parse_ts
 from .corpus import ALL_STATIC, INJECTION_PATTERNS
-from .text import EXCEPTION_TERMS, concepts_in, expand_query, has_cjk, ngrams, tokenize
+from .text import EXCEPTION_TERMS, PROCEDURE_CONCEPTS, concepts_in, expand_query, has_cjk, ngrams, tokenize
 
 KEYWORD_HITS = 30
 VECTOR_HITS = 30
@@ -271,7 +271,9 @@ class KnowledgeBase:
         ranked = [r for r in self._rank(q, cand, claim_key=claim_key, procedure=procedure, lang=None) if not r["injection"]]
         if claim_key:
             hits = [r for r in ranked if claim_key in r["p"].get("limits", []) or claim_key in r["p"].get("contradicts", [])]
-            ranked = hits + [r for r in ranked if r not in hits and set(r["p"].get("concepts", [])) & concepts_in(query)]
+            # Other cautions must share the claim's subject, not merely the operation's name.
+            topical = concepts_in(query) - PROCEDURE_CONCEPTS
+            ranked = hits + [r for r in ranked if r not in hits and set(r["p"].get("concepts", [])) & topical]
         items = [self._item(r, claim_key, force_contrary=True) for r in ranked[:top_n]]
         return {"query": query, "contrary": items, "searched": len(cand)}
 

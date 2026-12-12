@@ -178,6 +178,11 @@ def scan_observation(obs: dict[str, Any]) -> list[RiskFinding]:
         turgor = str(v.get("turgor", "")).lower()
         if turgor in {"tense", "flaccid"}:
             reasons.append(f"turgor {turgor}")
+        # Dark, brisk bleeding suggests venous congestion; slow or absent bleeding suggests
+        # arterial insufficiency. Bright red bleeding after a short delay is expected.
+        pinprick = str(v.get("pinprick", "")).lower()
+        if any(w in pinprick for w in ("dark", "none", "absent", "no bleed", "slow", "serous")):
+            reasons.append(f"pinprick {pinprick}")
         if reasons:
             out.append(RiskFinding("RISK-FLAP-OBS", "flap_compromise", "emergency",
                                    "; ".join(reasons), "observation",

@@ -14,7 +14,7 @@ from ..geometry import dist, surface_metrics
 from ..schema import REF, TS, obj
 from ..synthetic import meshes
 from ..util import digest, parse_ts, percentile
-from .context import ToolContext
+from .context import ToolContext, make_test_context
 from .registry import ToolInputError, ToolSpec
 
 NUM = {"type": "number"}
@@ -154,6 +154,56 @@ def twin_calibrate(ctx: ToolContext, inputs: dict) -> dict:
             "metrics": {k: round(v, 4) for k, v in sm.items() if v is not None}, "checks": checks,
             "within_tolerance": all(c["ok"] for c in checks.values()), "error_artifact": art,
             "error_p95_mm": round(percentile(errs, 95) or 0, 3)}
+
+
+def _refused(fn, ctx: ToolContext, inputs: dict, code: str) -> None:
+    try:
+        fn(ctx, inputs)
+    except ToolInputError as exc:
+        assert exc.code == code, (exc.code, code)
+    else:
+        raise AssertionError(f"expected refusal {code}")
+
+
+def _twin_scan(ref: str = "SYN-T-S1", event_at: str = "2026-08-14T10:00:00+08:00", surface=None, landmarks=None,
+               **meta) -> dict:
+    return {"ref": ref, "kind": "mesh", "event_at": event_at,
+            "meta": {"units": "mm", "scale_verified": True, **meta},
+            "payload": {"surface": surface or [(x, y, meshes.cheek_height(x, y)) for x, y in meshes.twin_nodes()],
+                        "planned_excision": {"center": [5.0, 2.0], "radius_mm": 8.0}, "landmarks": landmarks or {}}}
+
+
+def _geometry_self_test() -> None:
+    ctx = make_test_context([_twin_scan(), _twin_scan("SYN-T-S2", units="px", scale_verified=False)])
+    out = twin_geometry(ctx, {"artifact_ref": "SYN-T-S1"})
+    assert out["units"] == "mm" and out["nodes"] == len(meshes.twin_nodes()), out
+    assert out["mesh_digest"] == twin_geometry(ctx, {"artifact_ref": "SYN-T-S1"})["mesh_digest"]
+    _refused(twin_geometry, ctx, {"artifact_ref": "SYN-T-S2"}, "uncalibrated_scan")
+
+
+def _sensitivity_self_test() -> None:
+    ctx = make_test_context([_twin_scan()])
+    out = twin_sensitivity(ctx, {"artifact_ref": "SYN-T-S1", "procedure_at": "2026-08-20T09:00:00+08:00",
+                                 "scenarios": ["A"], "lid_laxity": [0.3, 0.7], "defect_radius": [8.0]})
+    sc = out["scenarios"][0]
+    lo, hi = sc["lid_margin_down_mm_range"]
+    assert sc["n_runs"] == 2 and sc["solver_failure_rate"] == 0.0 and lo < hi, sc  # laxity moves the lid margin
+    _refused(twin_sensitivity, ctx, {"artifact_ref": "SYN-T-S1", "procedure_at": "2026-08-01T09:00:00+08:00",
+                                     "scenarios": ["A"]}, "post_operative_input")
+
+
+def _calibrate_self_test() -> None:
+    # An outcome identical to the locked prediction must calibrate perfectly; a changed lock must be refused.
+    sim = {"artifact_ref": "SYN-T-S1", "procedure_at": "2026-08-20T09:00:00+08:00", "scenarios": ["A"]}
+    first = make_test_context([_twin_scan()])
+    pred = first.get_artifact(twin_simulate(first, sim)["prediction_lock"]["artifact_id"])["A"]
+    observed = _twin_scan("SYN-T-S9", "2026-11-20T10:00:00+08:00", surface=pred["surface"], landmarks=pred["landmarks"])
+    ctx = make_test_context([_twin_scan(), observed])
+    lock = twin_simulate(ctx, sim)["prediction_lock"]
+    out = twin_calibrate(ctx, {"prediction_lock": lock, "observed_ref": "SYN-T-S9", "scenario": "A"})
+    assert out["lock_verified"] and out["within_tolerance"] and out["metrics"]["hausdorff_95"] == 0.0, out["metrics"]
+    _refused(twin_calibrate, ctx, {"prediction_lock": {**lock, "digest": "sha256:" + "0" * 64},
+                                   "observed_ref": "SYN-T-S9"}, "lock_mismatch")
 
 
 def _twin_self_test() -> None:
@@ -325,6 +375,22 @@ def breast_simulate(ctx: ToolContext, inputs: dict) -> dict:
                           "recommend an implant or volume, and must not be stored as a measurement."}
 
 
+def _breast_sim_self_test() -> None:
+    t = meshes.torso_surface()
+    rec = {"ref": "SYN-T-T1", "kind": "mesh", "event_at": "2026-11-18T14:00:00+08:00",
+           "meta": {"units": "mm", "scale_verified": True, "grid": meshes.TORSO_GRID},
+           "payload": {"surface": t["points"], "landmarks": {"nipple_R": t["nipples"]["R"], "nipple_L": t["nipples"]["L"]}}}
+    ctx = make_test_context([rec])
+    out = breast_simulate(ctx, {"artifact_ref": "SYN-T-T1",
+                                "scenario": {"type": "fat_graft", "side": "L", "volume_ml": 80, "region": "upper_pole"}})
+    assert out["label"] == "simulation" and "not a predicted result" in out["disclaimer"], out
+    assert out["after"]["projection_ratio_L_to_R"] > out["before"]["projection_ratio_L_to_R"], (out["before"], out["after"])
+    _refused(breast_simulate, ctx, {"artifact_ref": "SYN-T-T1", "scenario": {"type": "fat_graft", "side": "L",
+                                                                           "volume_ml": 400}}, "out_of_range")
+    _refused(breast_simulate, ctx, {"artifact_ref": "SYN-T-T1", "scenario": {"type": "implant", "side": "L",
+                                                                           "volume_ml": 300}}, "unsupported_scenario")
+
+
 def _breast_self_test() -> None:
     t = meshes.torso_surface()
     res = analyse_torso(t["points"], t["grid"], scale_verified=True, sternal_notch=t["sternal_notch"],
@@ -344,7 +410,7 @@ def specs() -> list[ToolSpec]:
     scen = {"type": "array", "items": {"enum": list(meshes.TWIN_SCENARIOS)}, "minItems": 1, "maxItems": 4,
             "uniqueItems": True}
     return [
-        ToolSpec(name="twin.geometry", version="0.9.2", routes=["R3"],
+        ToolSpec(name="twin.geometry", version="0.9.3", routes=["R3"],
                  description="Load a calibrated surface scan as a versioned mesh with landmarks and planned excision.",
                  func=twin_geometry, input_schema=obj({"artifact_ref": REF}, ["artifact_ref"]),
                  output_schema=obj({"ref": REF, "units": STR, "nodes": {"type": "integer"}, "triangles": {"type": "integer"},
@@ -352,7 +418,7 @@ def specs() -> list[ToolSpec]:
                                     "landmarks": {"type": ["object", "null"]}, "mesh_digest": STR,
                                     "mesh_artifact": {"type": ["string", "null"]}}, ["ref", "units", "nodes", "mesh_digest"]),
                  permitted_uses=RESEARCH, artifact_kinds=["mesh", "scan"], output_label="measured",
-                 stop_conditions=["uncalibrated scan -> stop"]),
+                 self_test=_geometry_self_test, stop_conditions=["uncalibrated scan -> stop"]),
         ToolSpec(name="twin.simulate", version="0.9.4", routes=["R3"],
                  description="Solve closure scenarios on the pre-operative geometry; lock predictions before any "
                              "outcome data is read.",
@@ -366,7 +432,7 @@ def specs() -> list[ToolSpec]:
                  permitted_uses=RESEARCH, artifact_kinds=["mesh", "scan"], output_label="simulation",
                  self_test=_twin_self_test, gpu_seconds=12.0,
                  stop_conditions=["solver not converged -> REVIEW_REQUIRED", "post-operative input -> refuse"]),
-        ToolSpec(name="twin.sensitivity", version="0.9.4", routes=["R3"],
+        ToolSpec(name="twin.sensitivity", version="0.9.5", routes=["R3"],
                  description="Sweep lid laxity and defect radius; report ranges, flag stability and solver failure rate.",
                  func=twin_sensitivity,
                  input_schema=obj({"artifact_ref": REF, "procedure_at": TS, "scenarios": scen,
@@ -376,8 +442,8 @@ def specs() -> list[ToolSpec]:
                  output_schema=obj({"ref": REF, "scenarios": {"type": "array"}, "label": {"const": "simulation"}},
                                    ["scenarios", "label"]),
                  permitted_uses=RESEARCH, artifact_kinds=["mesh", "scan"], output_label="simulation", gpu_seconds=30.0,
-                 stop_conditions=["unstable classification -> REVIEW_REQUIRED"]),
-        ToolSpec(name="twin.calibrate", version="0.9.1", routes=["R3"],
+                 self_test=_sensitivity_self_test, stop_conditions=["unstable classification -> REVIEW_REQUIRED"]),
+        ToolSpec(name="twin.calibrate", version="0.9.2", routes=["R3"],
                  description="Compare locked predictions with the observed post-operative surface: mean surface "
                              "distance, 95th-percentile Hausdorff, landmark error.",
                  func=twin_calibrate,
@@ -388,6 +454,7 @@ def specs() -> list[ToolSpec]:
                                     "within_tolerance": {"type": "boolean"}, "error_artifact": {"type": ["string", "null"]},
                                     "error_p95_mm": NUM}, ["metrics", "checks", "within_tolerance", "lock_verified"]),
                  permitted_uses=RESEARCH, artifact_kinds=["mesh", "scan"], output_label="measured", gpu_seconds=4.0,
+                 self_test=_calibrate_self_test,
                  stop_conditions=["lock mismatch -> stop", "outside tolerance -> REVIEW_REQUIRED"]),
         ToolSpec(name="breast.surface", version="1.1.0", routes=["R5"],
                  description="Surface measures relative to the inter-nipple distance, mirror-symmetry map, volumes only "
@@ -401,7 +468,7 @@ def specs() -> list[ToolSpec]:
                  permitted_uses=RESEARCH, artifact_kinds=["mesh", "scan"], output_label="measured",
                  self_test=_breast_self_test, gpu_seconds=3.0,
                  stop_conditions=["unstable boundary -> volume withheld", "no scale -> relative shape only"]),
-        ToolSpec(name="breast.simulate", version="0.7.0", routes=["R5"],
+        ToolSpec(name="breast.simulate", version="0.7.1", routes=["R5"],
                  description="Constrained synthetic shape simulation (fat-graft volume within a validated range).",
                  func=breast_simulate,
                  input_schema=obj({"artifact_ref": REF, "scenario": obj({"type": {"enum": ["fat_graft"]},
@@ -415,7 +482,7 @@ def specs() -> list[ToolSpec]:
                                     "mesh_artifact": {"type": ["string", "null"]}, "disclaimer": STR},
                                    ["label", "before", "after", "disclaimer"]),
                  permitted_uses=RESEARCH, artifact_kinds=["mesh", "scan"], output_label="simulation", gpu_seconds=6.0,
-                 stop_conditions=["volume outside validated range -> refuse"]),
+                 self_test=_breast_sim_self_test, stop_conditions=["volume outside validated range -> refuse"]),
     ]
 
 

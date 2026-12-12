@@ -16,7 +16,7 @@ from typing import Any
 from ..geometry import apply_fit, asymmetry_index, dist, mean, rigid_fit_2d, sd
 from ..schema import REF, obj
 from ..synthetic.fixtures import motion_clip
-from .context import ToolContext
+from .context import ToolContext, make_test_context
 from .registry import ToolInputError, ToolSpec
 
 STABLE = ["en_R", "en_L", "ex_R", "ex_L", "n"]
@@ -146,10 +146,24 @@ def _motion_self_test() -> None:
     assert status == "ok" and abs(ai - 0.20) < 0.01, (r, l_, ai)
 
 
+def _segment_self_test() -> None:
+    def clip(ref, seed, peak_r, peak_l):
+        return {"ref": ref, "kind": "video", "event_at": "2026-11-28T10:05:00+08:00",
+                "payload": {"task": "smile", "seed": seed, "peak_R": peak_r, "peak_L": peak_l}}
+    moving, still = clip("SYN-T-V1", 11, 0.12, 0.08), clip("SYN-T-V2", 12, 0.0, 0.0)
+    ctx = make_test_context([moving, still])
+    out = motion_segment(ctx, {"artifact_ref": "SYN-T-V1"})
+    ph = out["phases"]
+    assert out["status"] == "segmented", out["status"]
+    assert ph["baseline"][1] < ph["onset"][0] <= ph["onset"][1] <= ph["peak"][0] <= ph["peak"][1] <= ph["return"][1], ph
+    out = motion_segment(ctx, {"artifact_ref": "SYN-T-V2"})
+    assert out["status"] == "no movement above the noise floor" and out["phases"] == {}, out["status"]
+
+
 def specs() -> list[ToolSpec]:
     task = {"enum": list(MOVERS)}
     return [
-        ToolSpec(name="motion.segment", version="1.2.0", routes=["R4"],
+        ToolSpec(name="motion.segment", version="1.2.1", routes=["R4"],
                  description="Segment a standardized movement into baseline, onset, peak and return; mark dropped "
                              "frames and blinks.",
                  func=motion_segment, input_schema=obj({"artifact_ref": REF, "task": task}, ["artifact_ref"]),
@@ -159,7 +173,7 @@ def specs() -> list[ToolSpec]:
                                     "noise_floor": {"type": "number"}, "peak_signal": {"type": "number"}},
                                    ["status", "phases", "excluded_frames"]),
                  permitted_uses=["followup", "preop_review"], artifact_kinds=["video"], output_label="measured",
-                 gpu_seconds=3.5, stop_conditions=["no movement above noise -> unmeasurable"]),
+                 self_test=_segment_self_test, gpu_seconds=3.5, stop_conditions=["no movement above noise -> unmeasurable"]),
         ToolSpec(name="motion.measure", version="1.3.1", routes=["R4"],
                  description="Head-motion-corrected bilateral excursion (fraction of intercanthal distance), noise "
                              "floor and asymmetry index; no clinical grade.",

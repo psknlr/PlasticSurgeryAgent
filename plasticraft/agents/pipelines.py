@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from ..synthetic import faces
+from ..tools import preview
 from ..util import parse_ts, try_parse_ts
 
 Inputs = Optional[dict[str, Any]]
@@ -54,7 +56,9 @@ class BranchView:
             if ev.get("type") == "region_confirm":
                 p = ev.get("payload") or {}
                 if p.get("ref"):
-                    regs[p["ref"]] = {"region": p.get("region"), "confirmed_by": ev.get("actor")}
+                    regs[p["ref"]] = {"region": p.get("region"), "confirmed_by": ev.get("actor"),
+                                      "polygon": p.get("polygon"),
+                                      "count": regs.get(p["ref"], {}).get("count", 0) + 1}
         return regs
 
     def trainee_attempts(self) -> list[dict]:
@@ -402,15 +406,39 @@ def r7_stages(v: BranchView) -> list[Stage]:
     def qc(v: BranchView) -> Inputs:
         return {"artifact_refs": [photo["ref"]], "require_scale": False} if photo else None
 
+    def propose(v: BranchView) -> Inputs:
+        return {"artifact_ref": photo["ref"], "region": region} if photo else None
+
     def region_gap(v: BranchView) -> Optional[dict]:
         if not photo:
             return None
-        if photo["ref"] in v.regions():
-            return None
-        return {"gap_id": f"GAP-REGION-{photo['ref']}", "ref": photo["ref"], "type": "region_confirm",
-                "audience": "clinician", "blocking": True,
-                "text": f"Confirm the region to change on the frontal photograph ({region} only).",
+        conf = v.regions().get(photo["ref"])
+        base = {"ref": photo["ref"], "type": "region_confirm", "audience": "clinician", "blocking": True,
                 "options": [region]}
+        if not conf:
+            return {**base, "gap_id": f"GAP-REGION-{photo['ref']}",
+                    "text": f"Confirm the region to change on the frontal photograph ({region} only). "
+                            f"Check the proposed outline first; drag its corners if it needs adjusting."}
+        poly = conf.get("polygon")
+        if poly is None:
+            return None  # the proposed outline was accepted as shown
+        if not preview.valid_polygon(poly):
+            problem = "is not a valid outline on this photograph"
+        else:
+            lm = faces.frontal_landmarks(dict((photo.get("payload") or {}).get("params") or {}))
+            chk = preview.check_outline(poly, lm, region)
+            if chk["ok"]:
+                return None
+            parts = []
+            if chk["covers_protected"]:
+                parts.append("covers protected features (" + ", ".join(preview.feature_name(k) for k in chk["covers_protected"]) + ")")
+            if chk["misses_required"]:
+                parts.append("leaves out " + ", ".join(preview.feature_name(k) for k in chk["misses_required"]))
+            problem = " and ".join(parts)
+        # A new gap id, so the earlier answered question does not hide the re-ask.
+        return {**base, "gap_id": f"GAP-REGION-{photo['ref']}-{conf['count']}",
+                "text": f"The adjusted outline {problem}. Confirm an outline that covers the {region} only; "
+                        f"nothing is generated until then."}
 
     def generate(v: BranchView) -> Inputs:
         if not photo or photo["ref"] not in _usable_photos(v):
@@ -427,9 +455,10 @@ def r7_stages(v: BranchView) -> list[Stage]:
                 "variants": gen["variants"]}
 
     return [Stage("qc", "photo.qc", qc, reads=PHOTO),
-            Stage("generate", "preview.generate", generate, ("qc",), blocking_gap=region_gap,
+            Stage("region", "preview.region", propose, ("qc",), reads=PHOTO),
+            Stage("generate", "preview.generate", generate, ("qc", "region"), blocking_gap=region_gap,
                   stale_on=("region_confirm",), reads=PHOTO),
-            Stage("review", "preview.review", review, ("generate",), reads=PHOTO)]
+            Stage("review", "preview.review", review, ("generate",), reads=PHOTO, stale_on=("region_confirm",))]
 
 
 STAGE_FACTORIES: dict[str, Callable[[BranchView], list[Stage]]] = {

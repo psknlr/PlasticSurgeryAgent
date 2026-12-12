@@ -9,7 +9,8 @@ import {
 import { lineChart, noiseChart, hbars, heatGrid, chartBlock, bullet, legend, tip, hideTip, scale, niceTicks, fmtClinic } from "./charts.js";
 import { meshViewer } from "./mesh.js";
 
-const IMG_W = 600, IMG_H = 760;
+const IMG_W = 600, IMG_H = 760;     // face photographs (portrait)
+const WOUND_W = 640, WOUND_H = 480; // wound and flap photographs (landscape); contours use these pixels
 
 export const MEASURE_NAMES = {
   alar_width: "Alar base width", intercanthal_width: "Intercanthal width",
@@ -390,11 +391,13 @@ function photoStage(ctx, { sets, measures, alignments }) {
   };
 }
 
+const PROM_NAMES = { pain_nrs: "Pain (0–10)" };
+
 function promBars(prom, { scaleMax = 100, worse = "higher" } = {}) {
   const rows = [];
   for (const sc of prom.scores || []) {
     for (const [k, v] of Object.entries(sc.subscales || {})) {
-      rows.push({ label: `${k} · ${fmtDate(sc.event_at)}`, value: v, slot: 5, text: `${fmtNum(v, Number.isInteger(v) ? 0 : 1)}`,
+      rows.push({ label: `${PROM_NAMES[k] || k} · ${fmtDate(sc.event_at)}`, value: v, slot: 5, text: `${fmtNum(v, Number.isInteger(v) ? 0 : 1)}`,
         tip: [{ k: "instrument", v: sc.instrument }, { k: "score", v: fmtNum(v, 1) }, { k: "direction", v: sc.direction }, { k: "date", v: fmtDate(sc.event_at) }] });
     }
   }
@@ -402,7 +405,7 @@ function promBars(prom, { scaleMax = 100, worse = "higher" } = {}) {
   const dir = (prom.scores || [])[0] ? prom.scores[0].direction : worse === "higher" ? "higher is worse" : "higher is better";
   const top = Math.max(scaleMax, ...rows.map((r) => r.value || 0));
   return h("div", {},
-    hbars(rows, { max: top <= 10 ? 10 : scaleMax, labelW: 190 }),
+    hbars(rows, { max: top <= 10 ? 10 : scaleMax }),
     h("p", { class: "chart-note" }, labelChip("patient_reported"), ` Scores as reported (${dir}). `, (prom.missing || []).map((m) => m.message).join(" ")));
 }
 
@@ -449,7 +452,7 @@ function flapPanel(ctx, mon, timeline) {
     ]));
   const crt = lineChart({
     series: [{ name: "Capillary refill", slot: 1, points: checks.map((c) => ({ x: tsMs(c.event_at), y: c.values.capillary_refill_s, note: c.findings.length ? "rule fired" : "" })) }],
-    x: { type: "time" }, y: { unit: "s", min: 0, max: Math.max(band[1] + 0.5, ...checks.map((c) => c.values.capillary_refill_s || 0)) },
+    x: { type: "time" }, y: { unit: "s", min: 0, floor: 0, max: Math.max(band[1] + 0.5, ...checks.map((c) => c.values.capillary_refill_s || 0)) },
     bands: [{ y0: band[0], y1: band[1], label: `expected ${band[0]}–${band[1]} s` }],
     marks: alerts.map((a) => ({ x: tsMs(a.event_at), label: "alert", cls: "critical" })),
     height: 190, aria: "capillary refill over time",
@@ -508,8 +511,8 @@ function woundPanel(ctx, out) {
     h("div", { class: "wound-row" }, segs.filter((x) => x.site_id === site).map((sg) => {
       const m = meas.find((x) => x.ref === sg.ref) || {};
       const q = qc.find((x) => x.ref === sg.ref) || {};
-      const svg = s("svg", { class: "wound-svg", viewBox: `0 0 ${IMG_W} ${IMG_W * 0.7}`, role: "img", "aria-label": `${sg.ref} with wound contour` });
-      svg.appendChild(svgImage(`/v1/assets/${sg.ref}.svg`, { height: IMG_W * 0.7, preserveAspectRatio: "xMidYMid slice" }));
+      const svg = s("svg", { class: "wound-svg", viewBox: `0 0 ${WOUND_W} ${WOUND_H}`, role: "img", "aria-label": `${sg.ref} with wound contour` });
+      svg.appendChild(svgImage(`/v1/assets/${sg.ref}.svg`, { width: WOUND_W, height: WOUND_H }));
       if (sg.contour && sg.contour.length) svg.appendChild(s("polygon", { class: `wound-contour s${slotOf(site)}`, points: sg.contour.map((p) => p.join(",")).join(" ") }));
       return h("figure", { class: `wound-fig ${q.usable === false ? "unusable" : ""}` }, svg,
         h("figcaption", {},
@@ -519,16 +522,10 @@ function woundPanel(ctx, out) {
           sg.status !== "ok" ? h("span", { class: "withheld" }, humanize(sg.status)) : null));
     }))));
 
+  // The open question above carries the retake action; here we only say what is withheld meanwhile.
   const retake = retakeGaps.map((g) => h("div", { class: "callout tone-warning" }, icon("camera", 16),
-    h("div", { class: "grow" }, h("strong", "Retake requested"), h("p", g.text), g.partial_use ? h("p", { class: "small" }, `Meanwhile: ${g.partial_use}.`) : null),
-    ctx.isClinician ? h("button", { type: "button", class: "tiny", onclick: async (e) => {
-      e.target.disabled = true;
-      try {
-        const cap = await api.post("/v1/demo/capture", { replaces: g.ref });
-        await ctx.postEvents([cap.event]);
-        toast("Scaled retake received; photo stages recomputed in a new revision.", "good");
-      } catch (err) { toast(errorText(err), "critical"); e.target.disabled = false; }
-    } }, icon("camera", 13), "Simulate ward-camera retake") : null));
+    h("div", { class: "grow" }, h("strong", "Retake requested"),
+      h("p", g.partial_use ? `Meanwhile: ${g.partial_use}.` : "Measurements from this photograph are withheld until a usable retake arrives."))));
 
   return card("Wound measurement", { icon: "ruler", sub: "Each wound is tracked on its own; contours are kept even when area is withheld" },
     retake, tiles.length ? h("div", { class: "tiles" }, tiles) : null, chart, gallery);
@@ -546,7 +543,7 @@ function lineTimeline(ev, kinds, asOf, gaps) {
   const wrap = h("div", { class: "timeline" });
   const draw = () => {
     const W = Math.max(280, wrap.clientWidth || 360);
-    const rowH = 26, M = { l: 96, r: 14, t: 10, b: 26 };
+    const rowH = 26, M = { l: 96, r: 14, t: 22, b: 26 };
     const H = M.t + M.b + kinds.length * rowH;
     const xs = ev.map((e) => tsMs(e.event_at)).concat([asOf]);
     const pad = (Math.max(...xs) - Math.min(...xs)) * 0.05 || 3600e3;
@@ -557,8 +554,8 @@ function lineTimeline(ev, kinds, asOf, gaps) {
       svg.appendChild(s("line", { class: "ch-grid", x1: M.l, x2: W - M.r, y1: y, y2: y }));
       svg.appendChild(s("text", { class: "ch-tick", x: M.l - 8, y: y + 4, "text-anchor": "end" }, humanize(k)));
     });
-    svg.appendChild(s("line", { class: "ch-ref", x1: x(asOf), x2: x(asOf), y1: M.t - 4, y2: H - M.b + 4 }));
-    svg.appendChild(s("text", { class: "ch-ref-label", x: x(asOf) - 4, y: H - 6, "text-anchor": "end" }, `cutoff ${fmtClinic(asOf, 0)}`));
+    svg.appendChild(s("line", { class: "ch-ref", x1: x(asOf), x2: x(asOf), y1: M.t - 6, y2: H - M.b + 4 }));
+    svg.appendChild(s("text", { class: "ch-ref-label", x: x(asOf) - 4, y: M.t - 10, "text-anchor": "end" }, `cutoff ${fmtClinic(asOf, 0)}`));
     for (const e of ev) {
       const y = M.t + kinds.indexOf(e.kind) * rowH + rowH / 2;
       const g = s("g", { class: "tl-ev" });
@@ -604,7 +601,7 @@ function meshCard(title, options, { markers = () => [], sub, height = 360 } = {}
       const data = await artifact(o.id);
       mount(body,
         o.note ? h("div", { class: `callout ${o.simulation ? "tone-sim" : "tone-info"}` }, icon(o.simulation ? "cube" : "info", 14), h("span", o.note)) : null,
-        meshViewer(data, { field: o.field, kind: o.kind, unit: o.unit, fieldLabel: o.label, title: data.title || title, markers: markers(data, o), height, yaw: o.yaw ?? 0, pitch: o.pitch ?? -0.35 }),
+        meshViewer(data, { field: o.field, kind: o.kind, unit: o.unit, fieldLabel: o.label, title: data.title || title, markers: markers(data, o), height, yaw: o.yaw ?? 0.55, pitch: o.pitch ?? -0.55 }),
         h("p", { class: "chart-note" }, labelChip(data.label), ` ${data.title || ""}`));
     } catch (e) { mount(body, empty(errorText(e))); }
   }
@@ -643,15 +640,15 @@ export function renderR3(ctx) {
 
   const scen = ((sim && sim.results) || []).map((r) => ({
     label: `${r.scenario} · ${r.name.split(" (")[0]}`, value: r.lid_margin_down_mm, slot: r.ectropion_flag ? 2 : 1,
-    text: `${fmtNum(r.lid_margin_down_mm, 2)} mm${r.ectropion_flag ? "  ▲ review flag" : ""}`,
+    text: `${fmtNum(r.lid_margin_down_mm, 2)} mm${r.ectropion_flag ? " ▲" : ""}`,
     tip: [{ k: "lid margin down", v: `${fmtNum(r.lid_margin_down_mm, 2)} mm` }, { k: "max strain", v: fmtNum(r.max_strain, 3) }, { k: "converged", v: `${r.converged ? "yes" : "no"} · ${r.iterations} iterations` }, { k: "tension vector", v: r.tension_vector.map((v) => fmtNum(v, 2)).join(", ") }],
   }));
   const scenBlock = scen.length ? chartBlock({
     title: "Lower-lid margin displacement", sub: `Dashed line: review flag above ${thr} mm (risk of ectropion)`,
-    chart: hbars(scen, { ref: thr, refLabel: `${thr} mm`, labelW: 190, fmt: (v) => fmtNum(v, 1) }),
+    chart: hbars(scen, { ref: thr, refLabel: `${thr} mm`, fmt: (v) => fmtNum(v, 1) }),
     tableCols: [{ label: "Scenario", key: "label" }, { label: "Lid margin down (mm)", get: (r) => fmtNum(r.value, 2), num: true }, { label: "Review flag", get: (r) => (r.slot === 2 ? "yes" : "no") }],
     tableRows: scen,
-    legendItems: [{ slot: 1, label: "below review threshold" }, { slot: 2, label: "above review threshold" }],
+    legendItems: [{ slot: 1, label: "below review threshold" }, { slot: 2, label: "▲ above review threshold" }],
   }) : null;
 
   const sensBlocks = ((sens && sens.scenarios) || []).map((sc) => {
@@ -688,10 +685,13 @@ export function renderR4(ctx) {
   const measures = Object.entries(out).filter(([k]) => k.startsWith("measure:")).map(([, v]) => v);
   const segs = Object.fromEntries(Object.entries(out).filter(([k]) => k.startsWith("segment:")).map(([k, v]) => [k.slice(8), v]));
   if (!measures.length) return empty("No facial-motion measurements yet.", "pulse");
-  return h("div", { class: "stack" }, measures.map((m) => motionCard(ctx, m, segs[m.ref] || {})));
+  // One y-scale for every task, so a task with no movement reads as flat rather than being
+  // stretched until its noise looks like motion.
+  const yMax = Math.max(0.05, ...measures.flatMap((m) => [m.peak ? m.peak.R : 0, m.peak ? m.peak.L : 0, m.noise_floor || 0])) * 1.15;
+  return h("div", { class: "stack" }, measures.map((m) => motionCard(ctx, m, segs[m.ref] || {}, yMax)));
 }
 
-function motionCard(ctx, m, seg) {
+function motionCard(ctx, m, seg, yMax) {
   const fps = seg.fps || 30;
   const frameImg = h("img", { class: "frame-img", alt: `${m.task} video frame` });
   const frameCap = h("figcaption", {});
@@ -716,13 +716,13 @@ function motionCard(ctx, m, seg) {
           { name: "Left", slot: 2, points: pts.map((p) => ({ x: p.t, y: p.L })) },
         ],
         x: { type: "linear", label: "time (s)", fmt: (v) => fmtNum(v, 1), tipFmt: (v) => `t = ${fmtNum(v, 2)} s` },
-        y: { zero: true, fmt: (v) => fmtNum(v, 2) },
+        y: { zero: true, floor: 0, max: yMax, fmt: (v) => fmtNum(v, 2) },
         bands: [{ y0: 0, y1: series.noise_floor, label: "noise floor" }],
         xbands: xb, height: 230, markers: false, aria: `${m.task} displacement over time`,
         onHover: (t) => { if (t !== null) showFrame(Math.round(t * fps)); },
       });
       mount(chartHost, chartBlock({
-        title: "Displacement trajectory", sub: "Normalised by intercanthal distance; head motion removed; gaps are excluded frames",
+        title: "Displacement trajectory", sub: "Normalised by intercanthal distance; head motion removed; gaps are excluded frames; same scale for every task",
         chart, legendItems: [{ slot: 1, label: "Right" }, { slot: 2, label: "Left" }, { band: true, slot: 0, label: "noise floor" }],
         tableCols: [{ label: "t (s)", get: (p) => fmtNum(p.t, 2), num: true }, { label: "Right", get: (p) => (p.R === null ? "excluded" : fmtNum(p.R, 3)), num: true }, { label: "Left", get: (p) => (p.L === null ? "excluded" : fmtNum(p.L, 3)), num: true }],
         tableRows: pts.filter((_, i) => i % 3 === 0),
@@ -748,7 +748,7 @@ function motionCard(ctx, m, seg) {
 function summarizeExcluded(ex) {
   const by = {};
   for (const e of ex) (by[e.reason] = by[e.reason] || []).push(e.i);
-  return Object.entries(by).map(([r, is]) => `${is.length} ${r} frame${is.length > 1 ? "s" : ""} (${is[0]}–${is[is.length - 1]})`).join(", ");
+  return Object.entries(by).map(([r, is]) => `${is.length} ${r.replace(/ frames?$/, "")} frame${is.length > 1 ? "s" : ""} (${is[0]}–${is[is.length - 1]})`).join(", ");
 }
 
 // =============================================================================================
@@ -788,8 +788,15 @@ export function renderR5(ctx) {
     hbars([
       { label: "Before (measured)", value: sim.before.projection_ratio_L_to_R, slot: 1, text: fmtNum(sim.before.projection_ratio_L_to_R, 3) },
       { label: `After (simulated ${fmtNum(sim.synthetic_volume_ml, 0)} mL)`, value: sim.after.projection_ratio_L_to_R, slot: 2, text: fmtNum(sim.after.projection_ratio_L_to_R, 3) },
-    ], { max: 1.1, ref: 1, refLabel: "symmetric (1.0)", labelW: 190, fmt: (v) => fmtNum(v, 1) }),
-    h("p", { class: "chart-note" }, `Projection ratio left ÷ right · ${humanize(sim.scenario.type)}, ${sim.scenario.side} side · symmetry RMS ${fmtNum(sim.before.symmetry_rms_rel, 3)} → ${fmtNum(sim.after.symmetry_rms_rel, 3)}`)) : null;
+    ], { max: 1.1, ref: 1, refLabel: "symmetric (1.0)", fmt: (v) => fmtNum(v, 1) }),
+    h("p", { class: "chart-note" }, (() => {
+      // Symmetry RMS changes little when projection is matched but the shapes still differ, so show enough digits
+      // and the relative change rather than two identical-looking rounded numbers.
+      const b = sim.before.symmetry_rms_rel, a = sim.after.symmetry_rms_rel;
+      const pct = b ? ((a - b) / b) * 100 : null;
+      return `Projection ratio left ÷ right · ${humanize(sim.scenario.type)}, ${sim.scenario.side} side · shape-symmetry RMS ${fmtNum(b, 4)} → ${fmtNum(a, 4)}`
+        + (pct === null ? "" : ` (${pct > 0 ? "+" : pct < 0 ? "−" : ""}${fmtNum(Math.abs(pct), 1)} %)`);
+    })())) : null;
 
   return h("div", { class: "route-grid" },
     h("div", { class: "col-main" }, mesh),
@@ -921,23 +928,145 @@ function tutorCard(ctx, t) {
       if (!input.value.trim()) return;
       try { await ctx.postEvents([{ type: "trainee_action", payload: { stage: t.stage, attempt: input.value.trim() } }]); toast("Attempt recorded.", "good"); }
       catch (e) { toast(errorText(e), "critical"); }
-    } }, icon("send", 13), "Submit attempt")) : null,
+    } }, icon("send", 13), "Submit attempt"))
+      : h("p", { class: "small muted" }, ctx.me.role === "trainee" ? "This stage is not open for an attempt right now."
+        : "Waiting for the trainee's attempt. It appears here with the tutor's feedback; later stages unlock when this one is complete."),
     h("p", { class: "chart-note" }, `Sources: ${(t.citations || []).map((c) => c.locator).join("; ")} · later stages stay locked until this one is complete.`));
 }
 
 // =============================================================================================
 // R7 · Aesthetic preview
 // =============================================================================================
+const PREVIEW_PARAM_NAMES = { alar_width: "Alar width", tip_y: "Tip height", tip_dev: "Tip deviation" };
+
+// Before anything is generated: the proposed outline, the features it may not cover, and the
+// parameter limits. Clinicians can drag the corners; confirming sends the outline with the answer.
+function regionEditor(ctx, prop, gap, qcItems) {
+  const ref = (prop && prop.ref) || (gap && gap.ref) || (qcItems[0] || {}).ref;
+  if (!ref) return empty("No frontal photograph on file for a preview.", "image");
+  const canEdit = ctx.isClinician && gap && gap.status === "asked";
+  const base = prop ? prop.polygon.map((p) => [...p]) : null;
+  const st = { poly: base ? base.map((p) => [...p]) : null, moved: false };
+  const [IW, IH] = (prop && prop.image_size) || [IMG_W, IMG_H];
+  const holder = h("div", { class: "region-stage" });
+  const pad = 70;
+  const crop = () => {
+    const pts = [...(st.poly || []), ...((prop && prop.protected) || []).map((x) => x.point)].filter(Boolean);
+    if (!pts.length) return `0 0 ${IW} ${IH}`;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const x0 = Math.max(0, Math.min(...xs) - pad), y0 = Math.max(0, Math.min(...ys) - pad);
+    const x1 = Math.min(IW, Math.max(...xs) + pad), y1 = Math.min(IH, Math.max(...ys) + pad);
+    return `${x0} ${y0} ${x1 - x0} ${y1 - y0}`;
+  };
+  const inside = (p, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  const status = h("div", { class: "region-status" });
+  function check() {
+    if (!st.poly || !prop) return { ok: true, covered: [], missing: [] };
+    const covered = (prop.protected || []).filter((x) => inside(x.point, st.poly)).map((x) => x.name);
+    const missing = (prop.required || []).filter((x) => !inside(x.point, st.poly)).map((x) => x.name);
+    return { ok: !covered.length && !missing.length, covered, missing };
+  }
+  function renderStatus() {
+    const c = check();
+    mount(status, c.ok
+      ? h("div", { class: "callout tone-good" }, icon("check", 14), h("span", st.moved ? "Adjusted outline covers the nose only. Confirming sends this outline." : "Proposed outline covers the nose only."))
+      : h("div", { class: "callout tone-warning" }, icon("alert", 14), h("span", [
+        c.covered.length ? `Covers protected features: ${c.covered.join(", ")}.` : "",
+        c.missing.length ? ` Leaves out: ${c.missing.join(", ")}.` : "",
+        " The system will refuse this outline and ask again."].join(" ").trim())));
+  }
+  function draw() {
+    const vb = crop();
+    const k = Number(vb.split(" ")[2]) / 420;
+    const svg = s("svg", { class: "stage-svg region-svg", viewBox: vb, preserveAspectRatio: "xMidYMid meet", role: "img",
+      "aria-label": "Frontal photograph with the proposed preview outline" });
+    svg.appendChild(svgImage(`/v1/assets/${ref}.svg`, { width: IW, height: IH }));
+    if (prop) {
+      for (const x of prop.protected || []) {
+        const g = s("g", { class: "prot-pt" }, s("circle", { cx: x.point[0], cy: x.point[1], r: 3.2 * k, "stroke-width": 1.5 * k }));
+        g.addEventListener("mousemove", (evt) => tip(evt, [{ k: "protected", v: "must stay unchanged" }], x.name));
+        g.addEventListener("mouseleave", hideTip);
+        svg.appendChild(g);
+      }
+    }
+    if (st.poly) {
+      const ok = check().ok;
+      const poly = s("polygon", { class: `region-poly ${ok ? "" : "bad"}`, points: st.poly.map((p) => p.join(",")).join(" ") });
+      svg.appendChild(poly);
+      st.poly.forEach((p, i) => {
+        const hnd = s("circle", { class: `region-handle ${canEdit ? "editable" : ""}`, cx: p[0], cy: p[1], r: (canEdit ? 6 : 3.5) * k, "stroke-width": 2 * k, tabindex: canEdit ? "0" : null,
+          "aria-label": `outline corner ${i + 1}` });
+        if (canEdit) {
+          hnd.addEventListener("pointerdown", (e) => {
+            e.preventDefault();
+            svg.setPointerCapture(e.pointerId);
+            const move = (ev) => {
+              const q = svgPoint(svg, ev);
+              st.poly[i] = [Math.max(0, Math.min(IW, Math.round(q.x * 10) / 10)), Math.max(0, Math.min(IH, Math.round(q.y * 10) / 10))];
+              st.moved = true;
+              hnd.setAttribute("cx", st.poly[i][0]); hnd.setAttribute("cy", st.poly[i][1]);
+              poly.setAttribute("points", st.poly.map((pp) => pp.join(",")).join(" "));
+              poly.classList.toggle("bad", !check().ok);
+              renderStatus();
+            };
+            const up = () => { svg.removeEventListener("pointermove", move); svg.removeEventListener("pointerup", up); renderActions(); };
+            svg.addEventListener("pointermove", move);
+            svg.addEventListener("pointerup", up);
+          });
+        }
+        svg.appendChild(hnd);
+      });
+    }
+    mount(holder, svg);
+  }
+  const actions = h("div", { class: "region-actions" });
+  function renderActions() {
+    if (!canEdit) { mount(actions, gap && gap.status === "asked" ? h("p", { class: "small muted" }, "A surgeon or follow-up clinician confirms the outline.") : null); return; }
+    mount(actions,
+      st.moved ? h("button", { type: "button", class: "ghost small", onclick: () => { st.poly = base.map((p) => [...p]); st.moved = false; draw(); renderStatus(); renderActions(); } }, icon("undo", 13), "Reset to proposal") : null,
+      h("button", { type: "button", class: "primary small", onclick: async (e) => {
+        e.target.disabled = true;
+        const payload = { ref, region: (prop && prop.region) || "nose" };
+        if (st.moved) payload.polygon = st.poly;
+        try {
+          await ctx.postEvents([{ type: "region_confirm", payload }]);
+          toast(st.moved ? "Adjusted outline confirmed." : "Outline confirmed.", "good");
+        } catch (err) { toast(errorText(err), "critical"); e.target.disabled = false; }
+      } }, icon("check", 13), st.moved ? "Confirm adjusted outline" : "Confirm outline"));
+  }
+  draw(); renderStatus(); renderActions();
+  const limits = prop ? Object.entries(prop.parameter_limits || {}).map(([k, v]) => [PREVIEW_PARAM_NAMES[k] || humanize(k),
+    v.min === null || v.min === undefined ? (v.note || `at most ${signed(v.max, 0)} px`) : `${signed(v.min, 0)} to ${signed(v.max, 0)} px`]) : [];
+  return h("div", { class: "route-grid" },
+    h("div", { class: "col-main" },
+      card("Preview outline", { icon: "image", sub: "Nothing is generated until a clinician confirms the outline" },
+        gap && gap.status === "asked" ? h("div", { class: `callout ${/^The adjusted outline/.test(gap.text) ? "tone-warning" : "tone-info"}` }, icon("question", 14), h("span", gap.text)) : null,
+        holder, status, actions,
+        h("p", { class: "chart-note" }, canEdit ? "Drag the corners to adjust. Grey points are protected features; hover for names." : "Grey points are protected features; hover for names."))),
+    h("div", { class: "col-side" },
+      card("Before generation", { icon: "shield", sub: "What the generator may change" },
+        prop ? kv([["Region", humanize(prop.region)], ...limits, ["Protected", `${(prop.protected || []).length} features stay unchanged`]]) : empty("Waiting for photo checks."),
+        h("ul", { class: "plain-list" },
+          h("li", "Variants change only parameters inside the confirmed outline."),
+          h("li", "An independent check compares protected features pixel by pixel and withholds any variant that moved them."),
+          h("li", "Every preview carries a visible “synthetic preview” label and is never stored as a measurement."),
+          h("li", "A risk flag or consent withdrawal cancels pending work and suppresses previews.")))));
+}
+
 export function renderR7(ctx) {
   const out = (ctx.results.outputs || {}).R7 || {};
   const gen = out.generate, rev = out.review;
   const gap = Object.values(ctx.run.gaps || {}).find((g) => g.type === "region_confirm");
   if (!gen) {
-    const ref = (gap && gap.ref) || ((out.qc || {}).items || [])[0]?.ref;
-    return h("div", { class: "route-grid" }, h("div", { class: "col-main" },
-      card("Preview request", { icon: "image", sub: "Nothing is generated until a clinician confirms the region" },
-        ref ? h("figure", { class: "preview-orig" }, authImg(`/v1/assets/${ref}.svg`, { alt: "original photograph" }), h("figcaption", `Original · ${ref}`)) : null,
-        gap ? h("div", { class: "callout tone-warning" }, icon("question", 14), h("span", `${gap.text} Answer it in the questions panel above.`)) : null)));
+    const askedGap = Object.values(ctx.run.gaps || {}).find((g) => g.type === "region_confirm" && g.status === "asked") || gap;
+    return regionEditor(ctx, out.region, askedGap, (out.qc || {}).items || []);
   }
   if (gen.purged) return empty("Consent was withdrawn; stored previews were deleted.", "lock");
   const reviews = Object.fromEntries(((rev || {}).reviews || []).map((r) => [r.variant_id, r]));

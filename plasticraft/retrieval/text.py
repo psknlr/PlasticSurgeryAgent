@@ -63,6 +63,11 @@ GLOSSARY: dict[str, list[str]] = {
     "implant_recommendation": ["optimal implant", "recommended implant", "implant size", "implant volume", "假体"],
 }
 
+# Concepts that only name the operation. Sharing one of these does not make a passage a caution
+# about a specific claim (a breathing outcome after rhinoplasty says nothing about tranexamic acid).
+PROCEDURE_CONCEPTS = {c for c in ("rhinoplasty", "blepharoplasty", "breast_reconstruction", "cheek_reconstruction",
+                                  "free_flap", "parotidectomy") if c in GLOSSARY}
+
 EXCEPTION_TERMS = ["contraindication", "exclusion", "adverse", "not established", "risk", "limitation", "cannot",
                    "not used", "harm"]
 

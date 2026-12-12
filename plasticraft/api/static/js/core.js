@@ -277,6 +277,15 @@ export function routeChip(r, meta, { status } = {}) {
 // ---------------------------------------------------------------------------------------------
 // Formatting
 // ---------------------------------------------------------------------------------------------
+// Width of a string in pixels for a CSS font shorthand (used to size SVG labels before drawing).
+let _measureCtx = null;
+export function textWidth(text, font) {
+  _measureCtx = _measureCtx || document.createElement("canvas").getContext("2d");
+  _measureCtx.font = font;
+  return _measureCtx.measureText(String(text)).width;
+}
+export const FONT_FAMILY = () => getComputedStyle(document.body).fontFamily || "system-ui, sans-serif";
+
 export function fmtTime(ts, { date = false, seconds = false } = {}) {
   if (!ts) return "—";
   const m = String(ts).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);

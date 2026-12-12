@@ -58,9 +58,38 @@ def timeline_build(ctx: ToolContext, inputs: dict) -> dict:
     return {"events": events, "sites": sites, "gaps": gaps}
 
 
+def _timeline_self_test() -> None:
+    def rec(ref, kind, at, **kw):
+        return {"ref": ref, "kind": kind, "event_at": at, "first_seen_at": at, **kw}
+    recs = [rec("SYN-T-P2", "photo", "2026-11-20T09:00:00+08:00", site_id="S1"),
+            rec("SYN-T-P1", "photo", "2026-11-01T09:00:00+08:00", site_id="S1"),
+            rec("SYN-T-P3", "photo", "2026-11-05T09:00:00+08:00", site_id="S2"),
+            rec("SYN-T-V1", "visit", "2026-11-10T09:00:00+08:00", title="2-week visit", payload={"status": "missed"})]
+    out = timeline_build(make_test_context(recs), {"artifact_refs": [r["ref"] for r in recs]})
+    assert [e["ref"] for e in out["events"]] == ["SYN-T-P1", "SYN-T-P3", "SYN-T-V1", "SYN-T-P2"], out["events"]
+    assert out["sites"] == {"S1": ["SYN-T-P1", "SYN-T-P2"], "S2": ["SYN-T-P3"]}, out["sites"]
+    assert sorted(g["type"] for g in out["gaps"]) == ["missed_visit", "single_image_site"], out["gaps"]
+
+
 # ----------------------------------------------------------------------------------------
 # questionnaire.score
 # ----------------------------------------------------------------------------------------
+
+# Which way each instrument's scores run; shown beside the numbers so nobody has to guess.
+# Pain and symptom check-ins (numeric rating scales) and SCHNOS rise with worse symptoms;
+# BREAST-Q scales rise with better outcomes.
+_DIRECTION = {"SCHNOS": "higher is worse", "BREAST-Q": "higher is better",
+              "Wound symptom check-in": "higher is worse"}
+
+
+def _direction(payload: dict) -> str:
+    stated = str(payload.get("scale") or "").lower()
+    if "higher is better" in stated:
+        return "higher is better"
+    if "higher is worse" in stated:
+        return "higher is worse"
+    return _DIRECTION.get(payload.get("instrument"), "direction not stated by the instrument record")
+
 
 def questionnaire_score(ctx: ToolContext, inputs: dict) -> dict:
     scores, missing = [], []
@@ -73,7 +102,7 @@ def questionnaire_score(ctx: ToolContext, inputs: dict) -> dict:
             subs = {"SCHNOS-O": round(sum(items[:4]) / 20 * 100, 1), "SCHNOS-C": round(sum(items[4:]) / 30 * 100, 1)}
         scores.append({"ref": ref, "instrument": p.get("instrument"), "event_at": rec.get("event_at"),
                        "subscales": subs, "label": "patient_reported",
-                       "direction": "higher is worse" if p.get("instrument") == "SCHNOS" else "higher is better"})
+                       "direction": _direction(p)})
     for exp in inputs.get("expect") or []:
         after = parse_ts(exp["after"]) if exp.get("after") else None
         found = [s for s in scores if s["instrument"] == exp["instrument"]
@@ -92,7 +121,12 @@ def _questionnaire_self_test() -> None:
                                                          "expect": [{"instrument": "SCHNOS", "phase": "post",
                                                                      "after": "2026-06-10T00:00:00+08:00"}]})
     assert out["scores"][0]["subscales"] == {"SCHNOS-O": 100.0, "SCHNOS-C": 0.0}
+    assert out["scores"][0]["direction"] == "higher is worse"
     assert out["missing"] and out["missing"][0]["instrument"] == "SCHNOS"
+    pain = {"ref": "SYN-T-Q2", "kind": "questionnaire", "event_at": "2026-05-20T09:00:00+08:00",
+            "payload": {"instrument": "Wound symptom check-in", "subscales": {"pain_nrs": 7}}}
+    out = questionnaire_score(make_test_context([pain]), {"artifact_refs": ["SYN-T-Q2"]})
+    assert out["scores"][0]["direction"] == "higher is worse"  # pain scales never read as "better"
 
 
 # ----------------------------------------------------------------------------------------
@@ -121,6 +155,20 @@ def wound_segment(ctx: ToolContext, inputs: dict) -> dict:
         segs.append({"ref": ref, "site_id": rec.get("site_id"), "status": "ok", "contour": contour,
                      "confidence": 0.93, "reason": None, "boundary_sd_px": BOUNDARY_SD_PX})
     return {"segmentations": segs}
+
+
+def _segment_self_test() -> None:
+    def photo(ref, **meta):
+        return {"ref": ref, "kind": "photo", "view": "wound", "site_id": "S1", "event_at": "2026-11-01T09:00:00+08:00",
+                "meta": meta, "payload": {"seed": 21, "area_cm2_true": 10.0, "px_per_cm": 40.0}}
+    good, blurred = photo("SYN-T-W1"), photo("SYN-T-W2", blur=0.4)
+    out = wound_segment(make_test_context([good, blurred]), {"artifact_refs": ["SYN-T-W1", "SYN-T-W2"]})
+    ok, failed = out["segmentations"]
+    area = polygon_area([tuple(p) for p in ok["contour"]]) / 40.0 ** 2
+    assert ok["status"] == "ok" and abs(area - 10.0) < 0.5, area  # boundary noise stays well inside 5 %
+    assert failed["status"] == "failed" and failed["contour"] == [], failed
+    again = wound_segment(make_test_context([good]), {"artifact_refs": ["SYN-T-W1"]})
+    assert again["segmentations"][0]["contour"] == ok["contour"], "same photograph, same boundary"
 
 
 def wound_measure(ctx: ToolContext, inputs: dict) -> dict:
@@ -193,6 +241,23 @@ def wound_compare(ctx: ToolContext, inputs: dict) -> dict:
     return {"series": series, "sites_kept_separate": len(series) > 1}
 
 
+def _compare_self_test() -> None:
+    recs = [{"ref": r, "kind": "photo", "view": "wound", "site_id": site, "event_at": at} for r, site, at in (
+        ("SYN-T-A1", "S1", "2026-11-01T09:00:00+08:00"), ("SYN-T-A2", "S1", "2026-11-21T09:00:00+08:00"),
+        ("SYN-T-B1", "S2", "2026-11-01T09:00:00+08:00"))]
+    meas = [{"ref": "SYN-T-A2", "area_cm2": 7.5, "area_sd_cm2": 0.1},
+            {"ref": "SYN-T-A1", "area_cm2": 10.0, "area_sd_cm2": 0.1},
+            {"ref": "SYN-T-B1", "area_cm2": 3.0, "area_sd_cm2": 0.05}]
+    out = wound_compare(make_test_context(recs), {"measurements": meas})
+    s1, s2 = out["series"]
+    assert out["sites_kept_separate"] and (s1["site_id"], s2["site_id"]) == ("S1", "S2"), out
+    assert s1["percent_change"] == -25.0 and s1["trend"] == "smaller", s1
+    assert s2["percent_change"] is None and s2["withheld_reason"] == "single image: no comparison", s2
+    meas[0] = {**meas[0], "area_cm2": None}  # no calibrated area at the latest visit
+    out = wound_compare(make_test_context(recs), {"measurements": meas})
+    assert out["series"][0]["percent_change"] is None and "withheld" in out["series"][0]["withheld_reason"], out
+
+
 # ----------------------------------------------------------------------------------------
 # flap.monitor
 # ----------------------------------------------------------------------------------------
@@ -247,15 +312,16 @@ def specs() -> list[ToolSpec]:
                      "max_length_cm": NUM_OR_NULL, "px_per_cm": NUM, "withheld": {"type": "array"}, "method": STR,
                      "contour_kept": {"type": "boolean"}}, ["ref", "area_cm2", "withheld"])
     return [
-        ToolSpec(name="timeline.build", version="1.1.0", routes=["R2"],
+        ToolSpec(name="timeline.build", version="1.1.1", routes=["R2"],
                  description="Order records by event time, group images by anatomical site, list gaps.",
                  func=timeline_build, input_schema=obj({"artifact_refs": REF_LIST}, ["artifact_refs"]),
                  output_schema=obj({"events": {"type": "array"}, "sites": {"type": "object"}, "gaps": {"type": "array"}},
                                    ["events", "sites", "gaps"]),
                  permitted_uses=["followup"], artifact_kinds=["photo", "visit", "questionnaire", "observation",
                                                               "procedure", "doppler"],
-                 output_label="administrative", stop_conditions=["missed visits are reported, never imputed"]),
-        ToolSpec(name="questionnaire.score", version="1.3.0", routes=["R1", "R2", "R5"],
+                 output_label="administrative", self_test=_timeline_self_test,
+                 stop_conditions=["missed visits are reported, never imputed"]),
+        ToolSpec(name="questionnaire.score", version="1.3.1", routes=["R1", "R2", "R5"],
                  description="Score patient-reported outcome instruments (SCHNOS, BREAST-Q, symptom check-ins) and "
                              "report expected questionnaires that are missing.",
                  func=questionnaire_score,
@@ -265,12 +331,12 @@ def specs() -> list[ToolSpec]:
                  output_schema=obj({"scores": {"type": "array"}, "missing": {"type": "array"}}, ["scores", "missing"]),
                  permitted_uses=["preop_review", "followup", "simulation_research"], artifact_kinds=["questionnaire"],
                  output_label="patient_reported", self_test=_questionnaire_self_test),
-        ToolSpec(name="wound.segment", version="3.0.2", routes=["R2"],
+        ToolSpec(name="wound.segment", version="3.0.3", routes=["R2"],
                  description="Segment the wound bed boundary on a wound photograph.",
                  func=wound_segment, input_schema=obj({"artifact_refs": REF_LIST}, ["artifact_refs"]),
                  output_schema=obj({"segmentations": {"type": "array", "items": seg_item}}, ["segmentations"]),
                  permitted_uses=["followup"], artifact_kinds=["photo"], output_label="model_interpretation",
-                 gpu_seconds=2.4, stop_conditions=["low-quality image -> RETAKE"]),
+                 self_test=_segment_self_test, gpu_seconds=2.4, stop_conditions=["low-quality image -> RETAKE"]),
         ToolSpec(name="wound.measure", version="2.2.0", routes=["R2"],
                  description="Area (cm²) and longest dimension with a detected scale; otherwise contour only.",
                  func=wound_measure,
@@ -279,12 +345,13 @@ def specs() -> list[ToolSpec]:
                  output_schema=obj({"measurements": {"type": "array", "items": meas_item}}, ["measurements"]),
                  permitted_uses=["followup"], artifact_kinds=["photo"], output_label="measured",
                  self_test=_wound_self_test, stop_conditions=["no scale -> area and percent healed withheld"]),
-        ToolSpec(name="wound.compare", version="1.5.0", routes=["R2"],
+        ToolSpec(name="wound.compare", version="1.5.1", routes=["R2"],
                  description="Per-site series with percent change; never merges different wounds.",
                  func=wound_compare,
                  input_schema=obj({"measurements": {"type": "array", "items": meas_item, "minItems": 1}}, ["measurements"]),
                  output_schema=obj({"series": {"type": "array"}, "sites_kept_separate": {"type": "boolean"}}, ["series"]),
                  permitted_uses=["followup"], artifact_kinds=["photo"], output_label="measured",
+                 self_test=_compare_self_test,
                  stop_conditions=["missing calibration at either end -> percent change withheld"]),
         ToolSpec(name="flap.monitor", version="1.0.4", routes=["R2"],
                  description="Apply free-flap bedside rules to hourly checks; report Doppler classifications with "

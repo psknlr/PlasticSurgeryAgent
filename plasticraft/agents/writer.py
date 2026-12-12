@@ -83,7 +83,7 @@ class ReportWriter:
             flags += [fl for fl in (findings.get(route) or {}).get("flags", []) if fl not in flags]
         return {
             "audience": "clinician",
-            "title": f"{case.get('title', case['case_ref'])} — draft for clinician review",
+            "title": f"{case.get('title', case['case_ref'])} — clinician report",
             "case_ref": case["case_ref"], "purpose": run["purpose"], "as_of": run["as_of"],
             "revision": run["revision"], "snapshot_id": run["snapshot"]["snapshot_id"],
             "sections": sections, "removed_by_reviewer": removed,

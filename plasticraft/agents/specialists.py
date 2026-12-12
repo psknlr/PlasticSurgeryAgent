@@ -103,6 +103,18 @@ def day(ts: Optional[str]) -> str:
     return (ts or "")[:10]
 
 
+# Readable names for questionnaire subscale keys (key -> (name, suffix)); other keys are shown as they are.
+SUBSCALE_NAMES = {"pain_nrs": ("pain", " of 10")}
+
+
+def subscale_text(subscales: Optional[dict]) -> str:
+    parts = []
+    for key, val in (subscales or {}).items():
+        name, suffix = SUBSCALE_NAMES.get(key, (key, ""))
+        parts.append(f"{name} {val:g}{suffix}")
+    return ", ".join(parts)
+
+
 def _about(delta: float, unit: Optional[str]) -> str:
     if unit not in ("mm", "deg") or abs(delta) < 1:
         return ""
@@ -203,7 +215,7 @@ def r1_findings(v: BranchView) -> dict:
                                         f"{', '.join(names)} — {reason}.", ref))
     prom = v.out("prom") or {}
     for s in prom.get("scores", []):
-        subs = ", ".join(f"{k} {val:g}" for k, val in (s.get("subscales") or {}).items())
+        subs = subscale_text(s.get("subscales"))
         f["claims"].append(new_claim(
             claim_id=f"C-R1-prom-{s['ref']}", route="R1", kind="score", label=DataLabel.PATIENT_REPORTED.value,
             text=f"{s['instrument']} on {day(s.get('event_at'))}: {subs} (0–100, {s.get('direction', '')}).",
@@ -336,10 +348,11 @@ def r2_findings(v: BranchView) -> dict:
             sources=[p["ref"] for s in cmp["series"] for p in s["points"]], concepts=["wound"],
             audience="clinician", details={"sites": sites}, revision=v.revision))
     for s in (v.out("prom") or {}).get("scores", []):
-        subs = ", ".join(f"{k} {val:g}" for k, val in (s.get("subscales") or {}).items())
+        subs = subscale_text(s.get("subscales"))
         f["claims"].append(new_claim(
             claim_id=f"C-R2-prom-{s['ref']}", route="R2", kind="score", label=DataLabel.PATIENT_REPORTED.value,
-            text=f"{s['instrument']} on {day(s.get('event_at'))}: {subs}.", value=s.get("subscales"),
+            text=f"{s['instrument']} on {day(s.get('event_at'))}: {subs}"
+                 + (f" ({s['direction']})." if s.get("direction") else "."), value=s.get("subscales"),
             sources=[s["ref"]], concepts=["patient_reported"], audience="clinician",
             details={"instrument": s["instrument"]}, revision=v.revision))
     return f
@@ -481,7 +494,7 @@ def r5_findings(v: BranchView) -> dict:
             concepts=["simulation", "breast_reconstruction"], audience="clinician",
             details={"scenario": sc, "mesh_artifact": sim.get("mesh_artifact")}, revision=v.revision))
     for sc in (v.out("prom") or {}).get("scores", []):
-        subs = ", ".join(f"{k} {val:g}" for k, val in (sc.get("subscales") or {}).items())
+        subs = subscale_text(sc.get("subscales"))
         f["claims"].append(new_claim(
             claim_id=f"C-R5-prom-{sc['ref']}", route="R5", kind="score", label=DataLabel.PATIENT_REPORTED.value,
             text=f"{sc['instrument']} on {day(sc.get('event_at'))}: {subs} (reported separately from surface measures).",

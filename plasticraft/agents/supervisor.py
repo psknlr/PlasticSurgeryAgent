@@ -25,6 +25,7 @@ from ..identity import strip_claimed_privileges
 from ..memory import build_snapshot
 from ..policy import ROUTE_ARTIFACT_KINDS
 from ..risk import RiskFinding, detect_language, guidance_for, preset_flag, scan_observation, scan_text
+from ..tools import preview as preview_tools
 from ..tools.context import ToolContext
 from ..tools.gateway import referenced_artifacts
 from ..util import digest, fmt_ts, parse_ts, try_parse_ts
@@ -835,6 +836,11 @@ class Supervisor:
             ids = [str(ev.get("event_id") or "") for ev in events]
             if not all(ids):
                 return 400, {"error": "event_id_required", "detail": "each event needs a client-generated event_id"}
+            for ev in events:
+                poly = (ev.get("payload") or {}).get("polygon") if ev.get("type") == "region_confirm" else None
+                if poly is not None and not preview_tools.valid_polygon(poly):
+                    return 400, {"error": "invalid_payload",
+                                 "detail": "polygon must be 3 to 24 [x, y] points inside the photograph"}
             dups = [i for i in ids if self.store.get_event(i)]
             if dups and len(dups) == len(ids):
                 return 200, {"duplicate": True, "event_ids": dups, "run": self.public(run)}
@@ -1314,10 +1320,10 @@ class Supervisor:
             before = run["state"]
             status, resp, changed = self.approvals.decide(run, principal, body, run.get("claims", []))
             if changed and run["state"] != before:
+                done = {"approve": "approved", "reject": "rejected"}.get(body.get("decision"), body.get("decision"))
                 run["history"].append({"at": self.clock.now_str(), "from": before, "to": run["state"],
-                                       "reason": f"{body.get('decision')} by {principal.user_id}",
-                                       "revision": run["revision"]})
-                run["state_reason"] = f"{body.get('decision')} by {principal.user_id}"
+                                       "reason": f"{done} by {principal.user_id}", "revision": run["revision"]})
+                run["state_reason"] = f"{done} by {principal.user_id}"
                 self._publish(run, "run.state", {"from": before, "to": run["state"]})
             if changed:
                 with self.store.transaction():

@@ -1,10 +1,12 @@
 """R7 aesthetic preview tools.
 
-``preview.generate`` needs a region the clinician confirmed; it produces seeded variants that
-change only parameters inside that region and carry a visible synthetic label. The emulated
-generator has a realistic failure mode: with some seeds it leaks a small change outside the
-mask. ``preview.review`` is the independent check that catches it (protected pixels must not
-move) before anything is displayed.
+``preview.region`` proposes the outline a clinician confirms (or adjusts) before anything is
+generated, with the protected features and parameter limits that go with it.
+``preview.generate`` needs that confirmation; it produces seeded variants that change only
+parameters inside the region and carry a visible synthetic label. The emulated generator has a
+realistic failure mode: with some seeds it leaks a small change outside the mask.
+``preview.review`` is the independent check that catches it (protected pixels must not move)
+before anything is displayed.
 """
 
 from __future__ import annotations
@@ -20,6 +22,17 @@ PATIENT_TEXT = ("This preview shows a possible change in the selected area. It c
 VISIBLE_LABEL = "SYNTHETIC PREVIEW · not a prediction"
 REGION_PARAMS = {"nose": {"alar_width", "tip_y", "tip_dev", "nostril_asym", "sn_y"}}
 PROTECTED_TOLERANCE_PX = 0.25
+IMAGE_SIZE = (600, 760)  # frontal photographs, pixels
+# Features that no outline for this region may cover, and points it must contain to do its job.
+PROTECTED = {"nose": ["br_R", "br_L", "ps_R", "pi_R", "ps_L", "pi_L", "en_R", "en_L", "ex_R", "ex_L",
+                      "ls", "sto", "li", "ch_R", "ch_L", "gn"]}
+REQUIRED = {"nose": ["prn", "al_R", "al_L", "sn"]}
+PROTECTED_NAMES = {"br": "brow", "ps": "upper eyelid", "pi": "lower eyelid", "en": "inner eye corner",
+                   "ex": "outer eye corner", "ls": "upper lip", "sto": "mouth", "li": "lower lip",
+                   "ch": "mouth corner", "gn": "chin", "prn": "nasal tip", "al": "ala", "sn": "subnasale"}
+# Largest change the generator may make to each parameter (pixels at the photograph's scale).
+PARAMETER_LIMITS = {"nose": {"alar_width": {"min": -6.0, "max": 0.0}, "tip_y": {"min": -4.0, "max": 0.0},
+                             "tip_dev": {"min": None, "max": 0.0, "note": "towards the midline only"}}}
 
 
 def nose_mask(lm: dict) -> list[list[float]]:
@@ -39,16 +52,62 @@ def _inside(p, poly) -> bool:
     return inside
 
 
-def preview_generate(ctx: ToolContext, inputs: dict) -> dict:
-    ref = inputs["artifact_ref"]
+def feature_name(lm_name: str) -> str:
+    base, _, side = lm_name.partition("_")
+    name = PROTECTED_NAMES.get(base, lm_name)
+    return f"{name} ({'right' if side == 'R' else 'left'})" if side in ("R", "L") else name
+
+
+def check_outline(polygon: list, lm: dict, region: str) -> dict:
+    """Which protected features an outline covers and which required points it leaves out."""
+    covered = [k for k in PROTECTED.get(region, []) if k in lm and _inside(lm[k], polygon)]
+    missing = [k for k in REQUIRED.get(region, []) if k in lm and not _inside(lm[k], polygon)]
+    return {"covers_protected": covered, "misses_required": missing, "ok": not covered and not missing}
+
+
+def valid_polygon(poly) -> bool:
+    w, h = IMAGE_SIZE
+    return (isinstance(poly, list) and 3 <= len(poly) <= 24
+            and all(isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(c, (int, float)) for c in p)
+                    and 0 <= p[0] <= w and 0 <= p[1] <= h for p in poly))
+
+
+def _frontal(ctx: ToolContext, ref: str) -> dict:
     rec = ctx.record(ref, kinds=["photo"])
     if rec.get("view") != "frontal" or (rec.get("payload") or {}).get("renderer") != "frontal":
         raise ToolInputError("unsupported_view", "previews are available for frontal photographs only")
+    return rec
+
+
+def preview_region(ctx: ToolContext, inputs: dict) -> dict:
+    ref, region = inputs["artifact_ref"], inputs["region"]
+    rec = _frontal(ctx, ref)
+    lm = faces.frontal_landmarks(dict(rec["payload"].get("params") or {}))
+    return {"ref": ref, "region": region, "polygon": nose_mask(lm), "image_size": list(IMAGE_SIZE),
+            "protected": [{"landmark": k, "name": feature_name(k), "point": lm[k]} for k in PROTECTED[region] if k in lm],
+            "required": [{"landmark": k, "name": feature_name(k), "point": lm[k]} for k in REQUIRED[region] if k in lm],
+            "parameter_limits": PARAMETER_LIMITS[region],
+            "note": "Proposed outline. A clinician confirms it or drags its corners; it may not cover protected "
+                    "features and must contain the nasal tip, both alae and the subnasale."}
+
+
+def confirmed_mask(ctx: ToolContext, ref: str, lm: dict) -> list:
+    poly = (ctx.regions.get(ref) or {}).get("polygon")
+    return [list(map(float, p)) for p in poly] if valid_polygon(poly) else nose_mask(lm)
+
+
+def preview_generate(ctx: ToolContext, inputs: dict) -> dict:
+    ref = inputs["artifact_ref"]
+    rec = _frontal(ctx, ref)
     region = ctx.regions.get(ref)
     if not region or region.get("region") != inputs["region"]:
         raise ToolInputError("region_unconfirmed", "a clinician must confirm the preview region first")
     base = dict(rec["payload"].get("params") or {})
     lm = faces.frontal_landmarks(base)
+    mask = confirmed_mask(ctx, ref, lm)
+    check = check_outline(mask, lm, inputs["region"])
+    if not check["ok"]:  # defence in depth: the pipeline re-asks before it gets here
+        raise ToolInputError("region_invalid", "the confirmed outline covers protected features or misses the nose")
     full = {**faces.FRONTAL_DEFAULTS, **base}
     variants = []
     n_variants = int(inputs.get("variants", 3))
@@ -66,7 +125,8 @@ def preview_generate(ctx: ToolContext, inputs: dict) -> dict:
         params = {**base, **{p: round(full[p] + d, 2) for p, d in delta.items()}}
         variants.append({"variant_id": f"PV-{ref}-{seed}", "seed": seed, "params": params, "delta": delta,
                          "label": VISIBLE_LABEL, "content_label": "generated_preview"})
-    return {"ref": ref, "region": {"name": inputs["region"], "polygon": nose_mask(lm),
+    return {"ref": ref, "region": {"name": inputs["region"], "polygon": mask,
+                                   "adjusted": valid_polygon(region.get("polygon")),
                                    "confirmed_by": region.get("confirmed_by")},
             "variants": variants, "patient_text": PATIENT_TEXT, "visible_label": VISIBLE_LABEL,
             "label": "generated_preview"}
@@ -77,12 +137,14 @@ def preview_review(ctx: ToolContext, inputs: dict) -> dict:
     rec = ctx.record(ref, kinds=["photo"])
     base = dict(rec["payload"].get("params") or {})
     lm0 = faces.frontal_landmarks(base)
-    mask = nose_mask(lm0)
+    mask = confirmed_mask(ctx, ref, lm0)
+    fixed = set(PROTECTED.get(inputs.get("region", "nose"), []))
     reviews = []
     for v in inputs["variants"]:
         reasons = []
         lm1 = faces.frontal_landmarks(v["params"])
-        protected = [k for k, p in lm0.items() if not _inside(p, mask)]
+        # Everything outside the confirmed outline is protected, and so are the named features in all cases.
+        protected = [k for k, p in lm0.items() if not _inside(p, mask) or k in fixed]
         moved = {k: round(dist(lm0[k], lm1[k]), 3) for k in protected if dist(lm0[k], lm1[k]) > PROTECTED_TOLERANCE_PX}
         if moved:
             reasons.append("pixels outside the confirmed region changed: " + ", ".join(sorted(moved)))
@@ -113,6 +175,13 @@ def _preview_self_test() -> None:
         raise AssertionError("generation without a confirmed region must fail")
     except ToolInputError:
         pass
+    prop = preview_region(ctx, {"artifact_ref": "SYN-T-PV", "region": "nose"})
+    lm = faces.frontal_landmarks({})
+    assert check_outline(prop["polygon"], lm, "nose")["ok"]
+    widened = [list(p) for p in prop["polygon"]]
+    widened[3][1] += 70  # drag the lower corners down over the mouth
+    widened[4][1] += 70
+    assert check_outline(widened, lm, "nose")["covers_protected"], "an outline over the mouth must be refused"
 
 
 def specs() -> list[ToolSpec]:
@@ -120,7 +189,18 @@ def specs() -> list[ToolSpec]:
                    "delta": {"type": "object"}, "label": {"type": "string"}, "content_label": {"const": "generated_preview"}},
                   ["variant_id", "params", "label"])
     return [
-        ToolSpec(name="preview.generate", version="0.6.0", routes=["R7"],
+        ToolSpec(name="preview.region", version="0.1.1", routes=["R7"],
+                 description="Propose the outline, protected features and parameter limits a clinician confirms "
+                             "before any preview is generated.",
+                 func=preview_region,
+                 input_schema=obj({"artifact_ref": REF, "region": {"enum": list(REGION_PARAMS)}}, ["artifact_ref", "region"]),
+                 output_schema=obj({"ref": REF, "region": {"type": "string"}, "polygon": {"type": "array", "minItems": 3},
+                                    "image_size": {"type": "array"}, "protected": {"type": "array"},
+                                    "required": {"type": "array"}, "parameter_limits": {"type": "object"},
+                                    "note": {"type": "string"}}, ["ref", "region", "polygon", "protected"]),
+                 permitted_uses=["aesthetic_preview"], artifact_kinds=["photo"], output_label="administrative",
+                 self_test=_preview_self_test),
+        ToolSpec(name="preview.generate", version="0.7.0", routes=["R7"],
                  description="Generate labeled, seeded preview variants inside a clinician-confirmed region.",
                  func=preview_generate,
                  input_schema=obj({"artifact_ref": REF, "region": {"enum": list(REGION_PARAMS)},
@@ -133,7 +213,7 @@ def specs() -> list[ToolSpec]:
                  permitted_uses=["aesthetic_preview"], artifact_kinds=["photo"], output_label="generated_preview",
                  self_test=_preview_self_test, gpu_seconds=9.0,
                  stop_conditions=["region unconfirmed -> NEED_INPUT", "risk flag -> cancel and suppress"]),
-        ToolSpec(name="preview.review", version="0.6.0", routes=["R7"],
+        ToolSpec(name="preview.review", version="0.7.1", routes=["R7"],
                  description="Independent check: protected pixels unchanged, label present, no measurement claims.",
                  func=preview_review,
                  input_schema=obj({"artifact_ref": REF, "region": {"enum": list(REGION_PARAMS)},
@@ -141,5 +221,6 @@ def specs() -> list[ToolSpec]:
                                   ["artifact_ref", "variants"]),
                  output_schema=obj({"ref": REF, "reviews": {"type": "array"}, "approved_count": {"type": "integer"},
                                     "reviewer": {"type": "string"}}, ["reviews", "approved_count"]),
-                 permitted_uses=["aesthetic_preview"], artifact_kinds=["photo"], output_label="administrative"),
+                 permitted_uses=["aesthetic_preview"], artifact_kinds=["photo"], output_label="administrative",
+                 self_test=_preview_self_test),
     ]

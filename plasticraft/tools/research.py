@@ -14,7 +14,7 @@ from ..geometry import dist, surface_metrics
 from ..schema import REF, TS, obj
 from ..synthetic import meshes
 from ..util import digest, parse_ts, percentile
-from .context import ToolContext, make_test_context
+from .context import ToolContext
 from .registry import ToolInputError, ToolSpec
 
 NUM = {"type": "number"}

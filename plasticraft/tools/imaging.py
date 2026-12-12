@@ -13,7 +13,7 @@ derived measure carries a Monte Carlo standard deviation. Rules follow the desig
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 from ..geometry import angle_at, apply_fit, dist, polygon_area, rigid_fit_2d
 from ..schema import REF, REF_LIST, obj

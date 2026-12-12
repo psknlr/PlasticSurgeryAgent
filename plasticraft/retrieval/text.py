@@ -55,6 +55,12 @@ GLOSSARY: dict[str, list[str]] = {
     "escalation": ["escalation", "escalate", "on-call", "上报"],
     "landmarks": ["landmark", "landmarks", "标志点"],
     "measurement_error": ["error", "reliability", "repeatability", "uncertainty", "误差"],
+    "flap_perfusion": ["flap perfusion", "well perfused", "perfused", "flap is viable", "flap viability", "皮瓣血运"],
+    "clinical_grade": ["house-brackmann", "house brackmann", "sunnybrook", "clinical grade", "grade ii", "grade iii",
+                       "面神经分级"],
+    "surgical_outcome": ["will look", "your result", "expected result", "predicted result", "after recovery you",
+                         "术后效果"],
+    "implant_recommendation": ["optimal implant", "recommended implant", "implant size", "implant volume", "假体"],
 }
 
 EXCEPTION_TERMS = ["contraindication", "exclusion", "adverse", "not established", "risk", "limitation", "cannot",

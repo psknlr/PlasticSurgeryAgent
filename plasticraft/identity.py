@@ -152,6 +152,9 @@ class IdentityService:
     def oncall_roster(self, tenant_id: str) -> list[Principal]:
         return [p for _, p in _DIRECTORY if p.tenant_id == tenant_id and p.oncall]
 
+    def principals(self, tenant_id: Optional[str] = None) -> list[Principal]:
+        return [p for _, p in _DIRECTORY if tenant_id is None or p.tenant_id == tenant_id]
+
     def directory(self, tenant_id: Optional[str] = None) -> list[dict]:
         out = []
         for tok, p in _DIRECTORY:

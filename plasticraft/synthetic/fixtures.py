@@ -69,7 +69,7 @@ def _record(ref, case, kind, label, *, event_at, title, recorded_at=None, submit
 
 SYN01_FRONTAL_PRE = {"alar_width": 65.0, "tip_dev": 3.2, "tip_y": 454.0, "nostril_asym": 0.12}
 SYN01_FRONTAL_POST = {"alar_width": 58.5, "tip_dev": 0.8, "tip_y": 450.0, "nostril_asym": 0.04}
-SYN01_PROFILE_PRE = {"overrides": {}, "hump": 6.5}
+SYN01_PROFILE_PRE = {"overrides": {}, "hump": 10.0}
 SYN01_PROFILE_POST = {"overrides": {"prn": (469, 422), "c": (451, 442), "ac": (396, 448)}, "hump": 0.0}
 SYN01_BASAL_PRE = {"wid_R": 39.0, "wid_L": 49.0, "len_R": 88.0, "len_L": 95.0, "nostril_R": (259.0, 407.0),
                    "tip": (304.0, 250.0), "col_top": (304.0, 318.0)}
@@ -183,11 +183,11 @@ def _build_records() -> list[dict[str, Any]]:
                               "surgeon": "U-SURG-01"}))
     R.append(_photo("SYN-01-PHOTO-PRE-FRONTAL", "SYN-01", view="frontal", phase="pre", visit="V0",
                     event_at=_ts("2026-05-20", "10:12:00"), first_seen_at=_ts("2026-05-20", "10:20:00"),
-                    renderer="frontal", params=SYN01_FRONTAL_PRE, has_scale=True, px_per_mm=3.15,
+                    renderer="frontal", params=SYN01_FRONTAL_PRE, has_scale=True, px_per_mm=2.1,
                     label_text="SYN-01 · pre-op · frontal · 2026-05-20", title="Pre-operative frontal view"))
     R.append(_photo("SYN-01-PHOTO-PRE-PROFILE", "SYN-01", view="lateral", phase="pre", visit="V0",
                     event_at=_ts("2026-05-20", "10:13:00"), first_seen_at=_ts("2026-05-20", "10:20:00"),
-                    renderer="profile", params=SYN01_PROFILE_PRE, has_scale=True, px_per_mm=3.1, side_label="right",
+                    renderer="profile", params=SYN01_PROFILE_PRE, has_scale=True, px_per_mm=2.1, side_label="right",
                     label_text="SYN-01 · pre-op · right lateral · 2026-05-20", title="Pre-operative right lateral view"))
     R.append(_photo("SYN-01-PHOTO-PRE-BASAL", "SYN-01", view="basal", phase="pre", visit="V0",
                     event_at=_ts("2026-05-20", "10:14:00"), first_seen_at=_ts("2026-05-20", "10:20:00"),
@@ -203,7 +203,7 @@ def _build_records() -> list[dict[str, Any]]:
                      payload={"status": "missed", "note": "Did not attend; no photographs or questionnaire."}))
     R.append(_photo("SYN-01-PHOTO-POST-FRONTAL", "SYN-01", view="frontal", phase="post", visit="V6M",
                     event_at=_ts("2026-12-01", "08:30:00"), first_seen_at=_ts("2026-12-01", "08:45:00"),
-                    renderer="frontal", params=SYN01_FRONTAL_POST, has_scale=True, px_per_mm=3.15,
+                    renderer="frontal", params=SYN01_FRONTAL_POST, has_scale=True, px_per_mm=2.1,
                     label_text="SYN-01 · 6 months · frontal · 2026-12-01", title="Six-month frontal view"))
     R.append(_photo("SYN-01-PHOTO-POST-BASAL", "SYN-01", view="basal", phase="post", visit="V6M",
                     event_at=_ts("2026-12-01", "08:32:00"), first_seen_at=_ts("2026-12-01", "08:45:00"),
@@ -368,7 +368,7 @@ def _build_records() -> list[dict[str, Any]]:
     R.append(_photo("SYN-10-PHOTO-FRONTAL", "SYN-10", view="frontal", phase="pre", visit="C1",
                     event_at=_ts("2026-11-25", "10:20:00"), first_seen_at=_ts("2026-11-25", "10:25:00"),
                     renderer="frontal", params={"alar_width": 66.0, "tip_y": 456.0, "tip_dev": 1.0},
-                    has_scale=True, px_per_mm=3.15, label_text="SYN-10 · consultation · frontal · 2026-11-25",
+                    has_scale=True, px_per_mm=2.1, label_text="SYN-10 · consultation · frontal · 2026-11-25",
                     title="Consultation frontal view"))
     # ---------------- SYN-11: Case B ----------------
     R.append(_record("SYN-11-PROC-01", "SYN-11", "procedure", "administrative", event_at=_ts("2026-11-29", "09:00:00"),
@@ -411,7 +411,7 @@ def _build_records() -> list[dict[str, Any]]:
     # ---------------- SYN-31: clinical environment ----------------
     R.append(_photo("SYN-31-PHOTO-FRONTAL", "SYN-31", view="frontal", phase="pre", visit="C1", tenant="SYN-CLINIC",
                     event_at=_ts("2026-11-28", "10:00:00"), first_seen_at=_ts("2026-11-28", "10:05:00"),
-                    renderer="frontal", params={"alar_width": 63.0}, has_scale=True, px_per_mm=3.15,
+                    renderer="frontal", params={"alar_width": 63.0}, has_scale=True, px_per_mm=2.1,
                     label_text="SYN-31 · consultation · frontal", title="Consultation frontal view"))
     return R
 

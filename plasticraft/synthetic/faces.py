@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Any, Optional
 
-from ..geometry import smooth_closed_path, smooth_open_path
+from ..geometry import smooth_closed_path
 from .svg import H, W, esc, label_strip, n, pt, ruler, svg_doc
 
 SKIN = "#f0d2bd"

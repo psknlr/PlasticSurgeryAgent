@@ -77,6 +77,9 @@ class KnowledgeBase:
         self.passages = [dict(p) for p in (passages if passages is not None else ALL_STATIC)]
         self.by_id = {p["passage_id"]: p for p in self.passages}
 
+    def get(self, passage_id: str) -> Optional[dict]:
+        return self.by_id.get(passage_id)
+
     # -- pre-filter -----------------------------------------------------------------------------
     def prefilter(self, scope: SearchScope, *, relax: bool = False) -> tuple[list[dict], list[dict]]:
         cutoff = parse_ts(scope.as_of)
@@ -294,7 +297,10 @@ class KnowledgeBase:
                 "released_at": p["released_at"], "event_at": p.get("event_at"), "visible_at": p["released_at"],
                 "excerpt": p["text"], "stance": stance, "applicability": applic, "quality": p.get("quality"),
                 "review_status": p.get("review_status"), "score": r["score"], "rrf": r["rrf"],
-                "ranks": {"keyword": r["kw_rank"], "vector": r["vec_rank"]}, "note": p.get("note", "")}
+                "ranks": {"keyword": r["kw_rank"], "vector": r["vec_rank"]}, "note": p.get("note", ""),
+                "concepts": list(p.get("concepts", [])),
+                "claim_keys": {"supports": list(p.get("supports", [])), "limits": list(p.get("limits", [])),
+                               "contradicts": list(p.get("contradicts", []))}}
 
 
 def patient_record_passages(records: list[dict], *, permit: Callable[[dict], bool]) -> list[dict]:

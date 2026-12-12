@@ -1,0 +1,213 @@
+"""Urgent escalation: always available, never cleared by the model.
+
+When a risk rule fires, the escalation names a responsible recipient from the on-call roster,
+delivers essential details only through a primary channel, sets an acknowledgement deadline
+and notifies the backup when the deadline passes. A failed delivery raises a visible alert and
+tries the backup immediately. Only the responsible clinician can accept and resolve; linked
+work is cancelled and never resumes automatically.
+"""
+
+from __future__ import annotations
+
+import threading
+from datetime import timedelta
+from typing import Any, Callable, Iterable, Optional
+
+from ..domain import Principal, Role
+from ..risk import RiskFinding, guidance_for, highest_severity
+from ..util import Clock, digest, parse_ts
+
+ACK_MINUTES = {"emergency": 5, "urgent": 10}
+
+
+class Notifier:
+    """Mock paging gateway. Channels can be failed on purpose to exercise the backup path."""
+
+    def __init__(self) -> None:
+        self.failing: set[str] = set()
+        self.sent: list[dict] = []
+        self._lock = threading.Lock()
+
+    def send(self, *, channel: str, recipient: str, message: dict, at: str) -> dict:
+        with self._lock:
+            ok = channel not in self.failing
+            row = {"channel": channel, "recipient": recipient, "at": at, "status": "delivered" if ok else "failed",
+                   "message_digest": digest(message)}
+            self.sent.append({**row, "message": message})
+            return row
+
+
+class EscalationService:
+    def __init__(self, *, store: Any, identity: Any, policy: Any, clock: Clock, bus: Any = None,
+                 notifier: Optional[Notifier] = None):
+        self.store = store
+        self.identity = identity
+        self.policy = policy
+        self.clock = clock
+        self.bus = bus
+        self.notifier = notifier or Notifier()
+        self.on_resolved: Optional[Callable[[dict], None]] = None
+        self._lock = threading.RLock()
+
+    # -- roster -------------------------------------------------------------------------------------
+    def _roster(self, tenant_id: str) -> tuple[Optional[Principal], Optional[Principal]]:
+        oncall = [p for p in self.identity.oncall_roster(tenant_id) if self.identity.is_active(p.user_id)]
+        surgeons = [p for p in self.identity.principals(tenant_id)
+                    if p.role == Role.SURGEON.value and self.identity.is_active(p.user_id)]
+        primary = oncall[0] if oncall else (surgeons[0] if surgeons else None)
+        backup = next((p for p in oncall[1:] + surgeons if primary is None or p.user_id != primary.user_id), None)
+        return primary, backup
+
+    # -- raise --------------------------------------------------------------------------------------
+    def raise_alert(self, *, tenant_id: str, case_ref: str, run_id: Optional[str],
+                    findings: Iterable[RiskFinding | dict], source: str, lang: str = "en",
+                    observed_at: Optional[str] = None) -> dict:
+        fl = [f if isinstance(f, dict) else f.to_dict() for f in findings]
+        objs = [RiskFinding(**{k: f.get(k) for k in ("rule_id", "category", "severity", "matched", "source",
+                                                       "description")}, details=f.get("details") or {})
+                for f in fl]
+        severity = highest_severity(objs) or "urgent"
+        key = digest({"tenant": tenant_id, "case": case_ref, "run": run_id, "rules": sorted(f["rule_id"] for f in fl)})
+        with self._lock:
+            for e in self.store.list_escalations(tenant_id, open_only=True):
+                if e.get("dedupe_key") == key:
+                    return e
+            now = self.clock.now()
+            n = self.store.next_counter(f"esc:{tenant_id}")
+            primary, backup = self._roster(tenant_id)
+            esc = {
+                "escalation_id": f"ESC-{case_ref}-{n:03d}", "dedupe_key": key, "tenant_id": tenant_id,
+                "case_ref": case_ref, "run_ids": [run_id] if run_id else [], "state": "open", "severity": severity,
+                "source": source, "created_at": self.clock.now_str(),
+                "ack_deadline": (now + timedelta(minutes=ACK_MINUTES.get(severity, 10))).isoformat(timespec="seconds"),
+                "named_recipients": [p.user_id for p in (primary, backup) if p],
+                "primary": primary.user_id if primary else None, "backup": backup.user_id if backup else None,
+                # Essential details only: no transcript, no images, no unrelated history.
+                "essentials": {
+                    "case_ref": case_ref, "severity": severity, "categories": sorted({f["category"] for f in fl}),
+                    "reasons": [r for f in fl for r in ((f.get("details") or {}).get("reasons") or [f["matched"]])],
+                    "observed_at": observed_at or self.clock.now_str(), "source": source,
+                },
+                "findings": fl, "guidance": guidance_for(objs, lang), "deliveries": [], "visible_alerts": [],
+                "history": [{"at": self.clock.now_str(), "event": "raised", "by": "system:policy"}],
+                "acknowledged_by": None, "acknowledged_at": None, "resolved_by": None, "resolved_at": None,
+                "resolution": None,
+            }
+            if primary is None:
+                esc["visible_alerts"].append({"at": self.clock.now_str(),
+                                              "text": "No on-call clinician available: escalate by phone per protocol."})
+            else:
+                self._deliver(esc, primary.user_id, "pager", role="primary")
+                if esc["deliveries"][-1]["status"] == "failed" and backup is not None:
+                    esc["visible_alerts"].append({"at": self.clock.now_str(),
+                                                  "text": f"Delivery to {primary.user_id} by pager failed; "
+                                                          f"backup {backup.user_id} notified by phone."})
+                    self._deliver(esc, backup.user_id, "phone", role="backup")
+                    esc["state"] = "backup_notified"
+            self.store.put_escalation(esc)
+            self.store.audit(action="escalation.raised", actor="system:policy", tenant_id=tenant_id, run_id=run_id,
+                             case_ref=case_ref, detail={"escalation_id": esc["escalation_id"], "severity": severity,
+                                                        "rules": [f["rule_id"] for f in fl]})
+            self._publish(esc, "escalation.raised")
+            return esc
+
+    def _deliver(self, esc: dict, recipient: str, channel: str, role: str) -> None:
+        msg = {"escalation_id": esc["escalation_id"], **esc["essentials"], "ack_deadline": esc["ack_deadline"]}
+        row = self.notifier.send(channel=channel, recipient=recipient, message=msg, at=self.clock.now_str())
+        row["role"] = role
+        esc["deliveries"].append(row)
+        esc["history"].append({"at": self.clock.now_str(), "event": f"delivery {row['status']}",
+                               "by": "system:notifier", "detail": f"{channel} → {recipient}"})
+        if row["status"] == "failed":
+            esc["visible_alerts"].append({"at": self.clock.now_str(),
+                                          "text": f"Alert delivery failed ({channel} → {recipient})."})
+
+    # -- deadlines ----------------------------------------------------------------------------------
+    def tick(self) -> list[dict]:
+        """Notify the backup for open escalations past their acknowledgement deadline."""
+        changed = []
+        now = self.clock.now()
+        with self._lock:
+            for esc in self.store.list_escalations(open_only=True):
+                if esc["state"] != "open" or esc.get("acknowledged_at"):
+                    continue
+                if now <= parse_ts(esc["ack_deadline"]):
+                    continue
+                esc["state"] = "overdue"
+                esc["history"].append({"at": self.clock.now_str(), "event": "acknowledgement overdue",
+                                       "by": "system:policy"})
+                if esc.get("backup"):
+                    self._deliver(esc, esc["backup"], "phone", role="backup")
+                    esc["state"] = "backup_notified"
+                    esc["ack_deadline"] = (now + timedelta(minutes=5)).isoformat(timespec="seconds")
+                esc["visible_alerts"].append({"at": self.clock.now_str(),
+                                              "text": "Unacknowledged alert: backup clinician notified."})
+                self.store.put_escalation(esc)
+                self.store.audit(action="escalation.overdue", actor="system:policy", tenant_id=esc["tenant_id"],
+                                 case_ref=esc["case_ref"], detail={"escalation_id": esc["escalation_id"]})
+                self._publish(esc, "escalation.overdue")
+                changed.append(esc)
+        return changed
+
+    # -- human actions --------------------------------------------------------------------------------
+    def acknowledge(self, escalation_id: str, principal: Principal) -> tuple[int, dict]:
+        with self._lock:
+            esc = self.store.get_escalation(escalation_id)
+            if esc is None or esc["tenant_id"] != principal.tenant_id:
+                return 404, {"error": "not_found"}
+            ok, why = self.policy.can_resolve_escalation(principal, esc)
+            if not ok:
+                return 403, {"error": "forbidden", "reason": why}
+            if esc["state"] == "resolved":
+                return 409, {"error": "already_resolved"}
+            if not esc.get("acknowledged_at"):
+                esc["acknowledged_by"] = principal.user_id
+                esc["acknowledged_at"] = self.clock.now_str()
+                esc["state"] = "acknowledged"
+                esc["history"].append({"at": self.clock.now_str(), "event": "acknowledged", "by": principal.user_id})
+                self.store.put_escalation(esc)
+                self.store.audit(action="escalation.acknowledged", actor=principal.user_id,
+                                 tenant_id=esc["tenant_id"], case_ref=esc["case_ref"],
+                                 detail={"escalation_id": escalation_id})
+                self._publish(esc, "escalation.acknowledged")
+            return 200, esc
+
+    def resolve(self, escalation_id: str, principal: Principal, resolution: str) -> tuple[int, dict]:
+        with self._lock:
+            esc = self.store.get_escalation(escalation_id)
+            if esc is None or esc["tenant_id"] != principal.tenant_id:
+                return 404, {"error": "not_found"}
+            ok, why = self.policy.can_resolve_escalation(principal, esc)
+            if not ok:
+                return 403, {"error": "forbidden", "reason": why}
+            if esc["state"] == "resolved":
+                return 200, esc
+            if not (resolution or "").strip():
+                return 400, {"error": "resolution_required", "reason": "record what was done and why"}
+            if not esc.get("acknowledged_at"):
+                esc["acknowledged_by"], esc["acknowledged_at"] = principal.user_id, self.clock.now_str()
+            esc.update(state="resolved", resolved_by=principal.user_id, resolved_at=self.clock.now_str(),
+                       resolution=resolution.strip())
+            esc["history"].append({"at": self.clock.now_str(), "event": "resolved", "by": principal.user_id})
+            self.store.put_escalation(esc)
+            self.store.audit(action="escalation.resolved", actor=principal.user_id, tenant_id=esc["tenant_id"],
+                             case_ref=esc["case_ref"], detail={"escalation_id": escalation_id,
+                                                               "resolution": resolution.strip()})
+            self._publish(esc, "escalation.resolved")
+        if self.on_resolved:
+            self.on_resolved(esc)
+        return 200, esc
+
+    def clear_by_model(self, escalation_id: str) -> tuple[int, dict]:
+        """The model can never clear a flag; this exists so tests can prove it."""
+        from ..domain import MODEL_ACTOR
+        fake = Principal(user_id=MODEL_ACTOR, role="model", tenant_id="*", display_name="planner")
+        esc = self.store.get_escalation(escalation_id) or {"tenant_id": "*"}
+        ok, why = self.policy.can_resolve_escalation(fake, esc)
+        return (403, {"error": "forbidden", "reason": why}) if not ok else (500, {"error": "policy_violation"})
+
+    def _publish(self, esc: dict, kind: str) -> None:
+        if self.bus is not None:
+            for rid in esc.get("run_ids") or [None]:
+                self.bus.publish(rid, kind, {"escalation_id": esc["escalation_id"], "state": esc["state"],
+                                             "case_ref": esc["case_ref"], "severity": esc["severity"]})

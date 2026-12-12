@@ -9,8 +9,6 @@ move) before anything is displayed.
 
 from __future__ import annotations
 
-from typing import Any
-
 from ..geometry import dist
 from ..schema import REF, obj
 from ..synthetic import faces

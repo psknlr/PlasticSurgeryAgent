@@ -59,7 +59,7 @@ ROLE_TOOLS: dict[str, Optional[set[str]]] = {
 ROUTE_ARTIFACT_KINDS: dict[str, set[str]] = {
     "R1": {"photo", "questionnaire", "procedure"},
     "R2": {"photo", "visit", "questionnaire", "observation", "doppler", "procedure"},
-    "R3": {"mesh", "scan"},
+    "R3": {"mesh", "scan", "procedure"},
     "R4": {"video"},
     "R5": {"mesh", "questionnaire"},
     "R6": set(),          # abstract, de-identified question only; no patient assets

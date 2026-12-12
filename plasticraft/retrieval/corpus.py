@@ -134,11 +134,15 @@ LITERATURE = [
        "Measurement of standardized expressions needs correction for head motion and reports excursion relative to a "
        "facial reference length. Clinical grading scales remain clinician-assigned.", released=T0, quality="cohort",
        concepts=["facial_nerve", "motion", "asymmetry"], supports=["motion.measure_not_grade"],
-       kg=[("asymmetry_index", "assesses", "facial_symmetry", "head-motion corrected")]),
+       kg=[("asymmetry_index", "assesses", "facial_symmetry", "head-motion corrected"),
+           ("automated_measurement", "conflicts_with", "clinical_grade", "measures support, clinicians grade"),
+           ("clinician_grading", "assesses", "clinical_grade", "")]),
     _p("LIT-060", "literature", "SYN-LIT-060", "3D surface imaging in breast reconstruction (synthetic)", "Results",
        "Surface imaging quantifies symmetry and volume, but volume depends strongly on how the inframammary fold and "
        "lateral boundary are defined; boundary uncertainty should be reported.", released=T0, quality="cohort",
-       concepts=["breast_reconstruction", "volume", "symmetry"], supports=["breast.volume_boundary_sensitive"]),
+       concepts=["breast_reconstruction", "volume", "symmetry"], supports=["breast.volume_boundary_sensitive"],
+       kg=[("surface_simulation", "conflicts_with", "implant_recommendation", "constrained simulation only"),
+           ("surface_simulation", "conflicts_with", "surgical_outcome", "not a predicted result")]),
     _p("LIT-061", "literature", "SYN-LIT-061", "BREAST-Q and surface measures (synthetic)", "Discussion",
        "BREAST-Q measures satisfaction and well-being. Surface measurements and patient-reported outcomes capture "
        "different constructs and should be reported separately.", released=T0, quality="cohort",
@@ -147,7 +151,8 @@ LITERATURE = [
        "Simulated images can help communication but can raise expectations. Patients should be told previews are "
        "illustrations, not predictions, and should see the original alongside.", released=T0, quality="expert_opinion",
        concepts=["preview", "expectations", "consent"], supports=["preview.not_prediction"],
-       contradicts=["preview.predicts_result"]),
+       contradicts=["preview.predicts_result"],
+       kg=[("generated_preview", "conflicts_with", "surgical_outcome", "illustration only")]),
     _p("LIT-080", "literature", "SYN-LIT-080", "Bleeding behind the eye after eyelid surgery (synthetic)", "Key points",
        "Rare but sight-threatening: severe pain, a bulging or tense eye, or reduced vision after eyelid surgery need "
        "emergency assessment.", released=T0, quality="expert_opinion",

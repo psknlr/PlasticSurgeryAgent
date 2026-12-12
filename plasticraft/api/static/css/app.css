@@ -464,7 +464,7 @@ figure { margin: 0; }
 
 /* mesh ------------------------------------------------------------------------------------------- */
 .mesh-viewer { margin-top: 4px; }
-.mesh-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.mesh-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
 .mesh-toolbar .hint { font-size: 12px; color: var(--ink-2); display: inline-flex; gap: 5px; align-items: center; margin-right: auto; }
 .mesh-views { display: flex; gap: 4px; }
 .mesh-canvas { width: 100%; display: block; background: radial-gradient(ellipse at center, var(--surface) 0%, var(--surface-2) 100%); border-radius: 8px; border: 1px solid var(--line); cursor: grab; touch-action: none; }
@@ -732,3 +732,63 @@ code.receipt { font-size: 11px; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 @media (forced-colors: active) { .lm-pt, .ch-dot, .wound-contour { forced-color-adjust: none; } }
+
+/* ---------------------------------------------------------------------------------------------
+   3D studio (reference head) and WebGL surfaces
+   --------------------------------------------------------------------------------------------- */
+.studio-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.studio.compact .studio-main { grid-template-columns: minmax(0, 1fr); }
+.studio-left { min-width: 0; }
+.studio-stage { position: relative; width: 100%; aspect-ratio: 4 / 3.4; max-height: 640px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #d9d8d4; }
+:root[data-theme="dark"] .studio-stage { background: #16181b; }
+.studio.compact .studio-stage { aspect-ratio: 16 / 10; }
+.studio-stage > .loading { position: absolute; inset: 0; display: grid; place-items: center; }
+.studio-canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.studio-canvas:active { cursor: grabbing; }
+.studio-views { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 8px; }
+.studio-views > .muted { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; }
+.studio-views button { min-height: 26px; padding: 3px 9px; font-size: 12px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); }
+.studio-views button.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.studio-ribbon { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--ink-2); }
+.studio-panel { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.studio-panel > .segmented { align-self: flex-start; flex-wrap: wrap; }
+.studio-panel h4.sec { margin: 8px 0 2px; }
+.studio-credit { margin-top: 10px; }
+.split-layer { position: absolute; inset: 0; pointer-events: none; }
+.split-label { position: absolute; top: 10px; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: color-mix(in srgb, var(--surface) 82%, transparent); color: var(--ink); box-shadow: var(--shadow); }
+.split-label.l { left: 10px; }
+.split-label.r { right: 10px; }
+.split-handle { position: absolute; top: 0; bottom: 0; width: 28px; margin-left: -14px; left: 50%; cursor: ew-resize; pointer-events: auto; display: grid; place-items: center; touch-action: none; }
+.split-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: 13px; width: 2px; background: color-mix(in srgb, var(--surface) 90%, transparent); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18); }
+.split-handle i { position: relative; width: 22px; height: 34px; border-radius: 11px; background: var(--surface); box-shadow: var(--shadow-lg); border: 1px solid var(--line-2); }
+.split-handle:focus-visible i { outline: 2px solid var(--focus); outline-offset: 2px; }
+.studio-readout { position: absolute; left: 10px; bottom: 10px; font-size: 12px; color: var(--ink-2); pointer-events: none; }
+.step-list { list-style: none; margin: 4px 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.step-list button { width: 100%; display: flex; gap: 6px; align-items: baseline; justify-content: flex-start; padding: 6px 8px; font-size: 12px; border-radius: 7px; background: var(--surface); border: 1px solid var(--line); text-align: left; }
+.step-list button b { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
+.step-list button.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.step-list button.on b { color: var(--ink); }
+.check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.rng { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label val" "input input"; gap: 2px 8px; font-size: 13px; }
+.rng-label { grid-area: label; display: flex; flex-direction: column; }
+.rng-label small { color: var(--ink-3); font-size: 11px; }
+.rng input { grid-area: input; width: 100%; accent-color: var(--ink); }
+.rng-val { grid-area: val; font-variant-numeric: tabular-nums; font-weight: 600; align-self: end; }
+.light-ctl { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+.light-ctl button { align-self: flex-start; }
+.step-chart .chart { overflow: visible; }
+.mesh3d { position: relative; width: 100%; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
+.mesh3d canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.mesh3d canvas:active { cursor: grabbing; }
+.mesh3d-marker { position: absolute; transform: translate(-50%, -50%); pointer-events: none; display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.mesh3d-marker i { width: 9px; height: 9px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--surface); flex: none; }
+.mesh3d-marker span { text-shadow: 0 0 2px var(--surface), 0 0 2px var(--surface), 0 0 3px var(--surface), 0 0 4px var(--surface); }
+.mesh3d-marker.hidden { opacity: 0.35; }
+.mesh3d-tools { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
+.mesh3d-tools .segmented { box-shadow: var(--shadow); }
+@media (max-width: 1100px) { .studio-main { grid-template-columns: minmax(0, 1fr); } .step-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mesh-slot > .loading { display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; }
+.mesh3d { background: #d9d8d4; }
+:root[data-theme="dark"] .mesh3d { background: #16181b; }
+.studio-slot { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.studio-slot > .studio { align-self: stretch; }

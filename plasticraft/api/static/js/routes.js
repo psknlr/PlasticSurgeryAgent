@@ -9,6 +9,24 @@ import {
 import { lineChart, noiseChart, hbars, heatGrid, chartBlock, bullet, legend, tip, hideTip, scale, niceTicks, fmtClinic } from "./charts.js";
 import { meshViewer } from "./mesh.js";
 
+/**
+ * A card that starts the reference-head studio (head.js, with three.js) only when asked: the scan and its maps are a
+ * few megabytes, and most visits to a pathway do not need them.
+ */
+function studioCard(title, sub, studioOptions, intro) {
+  const body = h("div", { class: "studio-slot" });
+  const start = h("button", { type: "button", onclick: async () => {
+    start.disabled = true;
+    mount(body, h("div", { class: "loading" }, "Loading the reference scan…"));
+    try {
+      const { headStudio } = await import("./head.js");
+      mount(body, headStudio(studioOptions));
+    } catch (e) { mount(body, empty(`The 3D view could not start: ${errorText(e)}`, "alert")); }
+  } }, icon("cube", 13), "Open the 3D view");
+  mount(body, h("p", { class: "muted small" }, intro), start);
+  return card(title, { icon: "cube", sub }, body);
+}
+
 const IMG_W = 600, IMG_H = 760;     // face photographs (portrait)
 const WOUND_W = 640, WOUND_H = 480; // wound and flap photographs (landscape); contours use these pixels
 
@@ -178,7 +196,12 @@ export function renderR1(ctx) {
       card("Change since surgery", { icon: "chart" }, changeBlock,
         blockedLateral ? h("div", { class: "callout tone-warning" }, icon("lock", 14),
           h("span", "Profile measures are withheld until the side photograph's orientation is confirmed (see the open question).")) : null),
-      prom ? card("Patient-reported outcome", { icon: "user", sub: "Reported separately from photographs" }, prom) : null));
+      prom ? card("Patient-reported outcome", { icon: "user", sub: "Reported separately from photographs" }, prom) : null,
+      card("Check the nasal base in 3D", { icon: "cube", sub: "Reference scan, not this patient" },
+        h("p", { class: "muted small" }, "A frontal portrait can hide a poorly reconstructed rim. The studio's inferior view shows both rims and the columella; its light test separates lit shading from shading baked into the colour map."),
+        h("div", { class: "row gap" },
+          h("a", { class: "btn-link", href: "#/studio/light/basal" }, icon("cube", 13), "Basal view"),
+          h("a", { class: "btn-link", href: "#/studio/material/close" }, icon("eye", 13), "Nasal close-up")))));
 }
 
 function orientationText(o) {
@@ -1082,7 +1105,7 @@ export function renderR7(ctx) {
   const gap = Object.values(ctx.run.gaps || {}).find((g) => g.type === "region_confirm");
   if (!gen) {
     const askedGap = Object.values(ctx.run.gaps || {}).find((g) => g.type === "region_confirm" && g.status === "asked") || gap;
-    return regionEditor(ctx, out.region, askedGap, (out.qc || {}).items || []);
+    return h("div", { class: "stack" }, regionEditor(ctx, out.region, askedGap, (out.qc || {}).items || []), r7Studio());
   }
   if (gen.purged) return empty("Consent was withdrawn; stored previews were deleted.", "lock");
   const reviews = Object.fromEntries(((rev || {}).reviews || []).map((r) => [r.variant_id, r]));
@@ -1117,7 +1140,14 @@ export function renderR7(ctx) {
         h("figure", { class: "preview-orig" }, orig, h("figcaption", {}, h("b", "Original"), ` · confirmed region: ${region.name || "—"} (by ${region.confirmed_by || "—"})`)),
         cards),
       h("div", { class: "callout tone-sim" }, icon("image", 14), h("span", gen.patient_text)),
-      h("p", { class: "chart-note" }, "Suppressed variants are never shown to the patient. Withdrawing consent deletes every stored preview.")));
+      h("p", { class: "chart-note" }, "Suppressed variants are never shown to the patient. Withdrawing consent deletes every stored preview.")),
+    r7Studio());
+}
+
+function r7Studio() {
+  return studioCard("Illustrative 3D preview", "Reference scan · labelled · reversible",
+    { tab: "preview", compact: true, tabs: ["preview", "light"], view: "close" },
+    "The same kinds of nose change on a public reference head scan, lit as skin: dorsum, tip projection, rotation and alar base. Edits are reversible and never mirror one side onto the other. It is an illustration for the consultation, not this patient and not a prediction.");
 }
 
 export const RENDERERS = { R1: renderR1, R2: renderR2, R3: renderR3, R4: renderR4, R5: renderR5, R6: renderR6, R7: renderR7 };

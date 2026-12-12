@@ -1,9 +1,30 @@
-// Interactive surface-mesh viewer (canvas 2D, orthographic, painter's algorithm).
-// Colours map one scalar field per vertex: a one-hue sequential ramp for magnitudes and a
-// blue–gray–red diverging ramp centred on zero for signed differences. Drag to rotate,
-// hover to read the value under the cursor, double-click to reset the view.
+// Interactive surface-mesh viewer. Colours map one scalar field per vertex: a one-hue sequential ramp for
+// magnitudes and a blue–gray–red diverging ramp centred on zero for signed differences. Drag to rotate, hover to read
+// the value under the cursor, double-click to reset the view.
+//
+// meshViewer() shows the WebGL view (mesh3d.js: lit, shadowed, ambient occlusion, an optional skin preview), loaded
+// with three.js on first use, and falls back to the canvas-2D view below (orthographic, painter's algorithm) where
+// WebGL 2 is missing or the module cannot load.
 import { h, icon, fmtNum } from "./core.js";
 import { SEQ, tip, hideTip, colorBar } from "./charts.js";
+
+let _webgl2 = null;
+function webgl2() {
+  if (_webgl2 === null) {
+    try { _webgl2 = Boolean(document.createElement("canvas").getContext("webgl2")); } catch { _webgl2 = false; }
+  }
+  return _webgl2;
+}
+
+export function meshViewer(data, options = {}) {
+  const slot = h("div", { class: "mesh-slot" });
+  if (!webgl2()) { slot.append(meshViewer2D(data, options)); return slot; }
+  slot.append(h("div", { class: "loading", style: { height: `${options.height || 360}px` } }, "Loading the 3D view…"));
+  import("./mesh3d.js")
+    .then((m) => slot.replaceChildren(m.meshViewer3D(data, options)))
+    .catch((err) => { console.warn("3D view unavailable, using the 2D view", err); slot.replaceChildren(meshViewer2D(data, options)); });
+  return slot;
+}
 
 const DIV_BLUE = ["#0e3d7e", "#2370cd", "#6aabf1", "#b6d5f8"];
 const DIV_RED = ["#f6b4ae", "#ec6a5e", "#c22f26", "#8f1d17"];
@@ -26,7 +47,7 @@ export function colormap(kind, dark) {
   return dark ? SEQ.slice(3).reverse() : SEQ;
 }
 
-export function meshViewer(data, { field, kind = "sequential", unit = "", markers = [], height = 360, title = "",
+export function meshViewer2D(data, { field, kind = "sequential", unit = "", markers = [], height = 360, title = "",
   fieldLabel = "", yaw = 0, pitch = -0.35 } = {}) {
   const dark = document.documentElement.dataset.theme === "dark";
   const verts = data.vertices, tris = data.triangles;

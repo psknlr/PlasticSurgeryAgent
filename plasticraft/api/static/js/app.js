@@ -127,7 +127,7 @@ function renderTopbar() {
   const nav = isPatient()
     ? [["#/portal", "My care", "user"]]
     : [["#/", "Workspace", "layers"], ["#/escalations", "Escalations", "alert"], ["#/pathways", "Pathways", "route"],
-      ["#/tools", "Tools", "grid"], ["#/scenarios", "Scenarios", "flask"], ["#/api", "API", "bolt"]];
+      ["#/studio", "3D studio", "cube"], ["#/tools", "Tools", "grid"], ["#/scenarios", "Scenarios", "flask"], ["#/api", "API", "bolt"]];
   const groups = {};
   for (const u of S.users) (groups[u.tenant_id] = groups[u.tenant_id] || []).push(u);
   const sel = h("select", { class: "user-pick", "aria-label": "Signed-in user (synthetic demo identities)",
@@ -264,6 +264,7 @@ async function route() {
   if (page === "scenarios") return renderScenarios();
   if (page === "api") return renderApi();
   if (page === "escalations") return renderEscalations();
+  if (page === "studio") return renderStudio(a, b);
   location.hash = defaultHash();
 }
 
@@ -1080,6 +1081,22 @@ async function renderPathways() {
       canEdit ? h("div", { class: "row gap" }, ["enabled", "pilot", "research_only", "suspended"].map((st) => h("button", { type: "button", class: `tiny ${x.status === st ? "primary" : "ghost"}`, disabled: x.status === st || null,
         onclick: async () => { const reason = prompt(`Reason for setting ${x.r} to ${st}:`, "quality review"); if (!reason) return; try { await api.put(`/v1/pathways/${x.r}`, { status: st, reason }); toast(`${x.r} set to ${humanize(st)}.`, "good"); renderPathways(); } catch (e) { toast(errorText(e), "critical"); } } }, humanize(st)))) : null))),
     !canEdit ? h("p", { class: "small muted" }, "Switch to Quality lead Zhao to change pathway status.") : null));
+}
+
+// The reference-head studio: loaded on demand, since three.js is only needed here and in the 3D surfaces.
+async function renderStudio(tab, view) {
+  mount($("content"), h("div", { class: "loading big" }, "Loading the 3D studio…"));
+  try {
+    const { headStudio, VIEWS } = await import("./head.js");
+    const tabs = ["material", "light", "surface", "preview"];
+    const studio = headStudio({ tab: tabs.includes(tab) ? tab : "material", view: VIEWS[view] ? view : "oblique" });
+    mount($("content"), h("div", { class: "page" },
+      h("h1", "3D studio"),
+      h("p", { class: "muted" }, "Realistic skin rendering on a public reference scan, following the 3D realism review: preserve the measured surface, "
+        + "build a separate skin material that responds to moving light, and check the nasal base before refining the skin. Use it to judge how "
+        + "the pathway views should look; it holds no patient data."),
+      card(null, studio)));
+  } catch (e) { mount($("content"), empty(`The 3D studio could not start: ${errorText(e)}`, "alert")); }
 }
 
 async function renderTools() {

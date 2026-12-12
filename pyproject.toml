@@ -49,5 +49,7 @@ plasticraft = [
     "api/static/*.html",
     "api/static/css/*.css",
     "api/static/js/*.js",
+    "api/static/vendor/three/*",
+    "api/static/models/lee-perry-smith/*",
     "tools/registry.lock.json",
 ]

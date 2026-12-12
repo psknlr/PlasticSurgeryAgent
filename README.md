@@ -7,8 +7,8 @@ leaves the system. You can work with it three ways:
 
 - **in conversation**: patients, proxies, clinicians, trainees and quality staff, in the terminal or the browser;
 - **through a REST API**: server-sent events, plus a task API for external workers;
-- **in a visual clinical workspace**: landmark overlays, wound series, flap monitoring, surface-strain maps,
-  motion trajectories, evidence graphs and labelled previews.
+- **in a visual clinical workspace**: landmark overlays, wound series, flap monitoring, lit 3D surface maps,
+  motion trajectories, evidence graphs and labelled previews, plus a 3D studio that renders skin realistically.
 
 > **Research prototype.** Every case, person, image, record and passage in this repository is synthetic. Nothing
 > here establishes clinical accuracy or safety, and it is not a medical device. Outputs require clinician review.
@@ -59,6 +59,23 @@ python3 -m plasticraft chat --as syn-surgeon-lin --time 2026-12-01T09:00:00+08:0
 ```bash
 python3 -m plasticraft scenarios --all
 ```
+
+## 3D studio
+
+`#/studio` in the workspace implements the PlastiCraft 3D realism review on a public reference head scan:
+
+- a six-step material study (uniform → colour → normals → reflectance → fine bump → scattering), compared across a
+  divider and measured in the nasal patch;
+- a light test and the basal and close-up views, so the nasal base is checked before the skin;
+- a surface check against a smoothed stand-in for template fitting;
+- a labelled, reversible nose preview that never mirrors one side onto the other.
+
+Skin uses separable screen-space subsurface scattering with a measured skin profile, plus baked ambient occlusion.
+The R3 and R5 surfaces use the same renderer, with a skin preview, and R7 opens the preview on demand.
+[design/3d_realism.md](design/3d_realism.md) covers the research, the choices and the licences.
+
+The head is *Infinite, 3D Head Scan* by Lee Perry-Smith (CC BY 3.0, via three.js). three.js is MIT. Both are
+vendored by `tools/vendor_3d.sh`, which pins versions and checksums.
 
 ## Engineering kit
 
@@ -246,6 +263,13 @@ Development checks:
 python3 -m pip install -e ".[dev]"
 python3 -m pyflakes plasticraft demo contracts
 ```
+
+```bash
+node --test demo/js/*.test.mjs
+```
+
+The Node tests (Node 20 or later) cover the 3D maths: weld counts, landmarks, the skin tables, ambient occlusion
+and the reversibility of the nose edits.
 
 After an intentional change to a tool, re-approve its version with `plasticraft tools --lock` and commit the updated
 lockfile.

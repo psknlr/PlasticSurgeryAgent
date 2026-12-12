@@ -42,15 +42,24 @@ Page numbers refer to the design document (version 1.0, December 2026).
 
 ## Visual presentation
 
-The workspace (`plasticraft/api/static/`) uses dependency-free ES modules and SVG, so it ships without a build
-step. Clinical views follow the pathways:
+The workspace (`plasticraft/api/static/`) uses plain ES modules and SVG, so it ships without a build step. Its one
+third-party library, three.js, is vendored as a single pinned, reproducible bundle (`tools/vendor_3d.sh`) and loads
+only when a 3D view opens. Clinical views follow the pathways:
 
-- R1: paired views with editable landmarks, measurement overlays and noise bands.
+- R1: paired views with editable landmarks, measurement overlays and noise bands, plus links to the 3D studio's
+  basal view and nasal close-up.
 - R2: wound contours per site and the follow-up timeline.
-- R3 and R5: mesh viewers with signed-distance maps.
+- R3 and R5: WebGL surface viewers with shadows, ambient occlusion, signed-distance maps and a skin preview; a 2D
+  fallback where WebGL 2 is missing.
 - R4: bilateral trajectories with phase markers.
 - R6: evidence cards with stance and locator.
-- R7: previews behind a visible synthetic label, beside the original.
+- R7: previews behind a visible synthetic label, beside the original, and an on-demand 3D illustrative preview on a
+  reference head scan.
+
+The 3D studio (`#/studio`) implements the 3D realism review: the six-step material study with measured changes, the
+light test, the basal and close-up views, the surface check and the reversible nose preview. It renders skin with
+separable screen-space subsurface scattering. [3d_realism.md](3d_realism.md) records the research, the choices and
+the licences.
 
 Charts use one validated categorical palette per theme. Status colours always come with an icon and a label,
 there is a table view for every chart, and dark mode has its own palette.

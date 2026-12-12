@@ -1,0 +1,23 @@
+{
+  "card_id": "EC-SYN-02-AREA-01",
+  "run_id": "RUN-SYN-02-R2",
+  "revision": 1,
+  "claim_id": "CLM-SYN-02-R2-AREA",
+  "claim": "The photo permits physical area measurement",
+  "critical": true,
+  "route": "R2",
+  "source_ref": "SYN-02-PHOTO-01",
+  "locator": "photo.qc output · items[0].scale",
+  "source_family": "tool_output",
+  "version": "photo.qc@1.2.0",
+  "stance": "insufficient",
+  "applicability": "No scale reference was detected, so physical lengths and areas cannot be derived from this photograph.",
+  "event_at": "2026-12-01T09:40:00+08:00",
+  "visible_at": "2026-12-01T09:45:00+08:00",
+  "as_of": "2026-12-01T10:00:00+08:00",
+  "review_status": "reviewed",
+  "reviewer": "reviewer:independent",
+  "quality_issues": ["no_scale"],
+  "action": "suppress",
+  "suppresses": ["wound.area_cm2", "wound.percent_healed"]
+}

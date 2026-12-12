@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PlastiCraft / Figure 2 / Agent loop (hand-editable SVG 1.1)
+
+  Grid (viewBox units, 720 x 300 canvas, 8-unit margin):
+    columns  x 8-204 | 262-458 | 516-712   (centres 106, 360, 614)
+    rows     y 8-62 | 108-162 | 238-292    (outcome branches turn at y 188)
+  Text is centred on its box: title baseline = box middle - 4, subtitle baseline = box middle + 15.
+  Edges are right-angle paths that stop 3 units short of the target box. The arrowhead marker
+  covers those 3 units, so its tip lands on the box edge.
+  Edge labels sit beside their edge and never cross it; data-edge names the edge each one describes.
+  Classes: "node" plus an optional variant (primary, safety or alert); "edge" plus an optional
+  variant (safety or alert). The app toggles is-active and is-done on nodes and edges.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" id="fig-loop" class="pc-figure"
+     width="720" height="300" viewBox="0 0 720 300"
+     aria-labelledby="fig-loop-title" aria-describedby="fig-loop-desc">
+  <title id="fig-loop-title">PlastiCraft agent loop</title>
+  <desc id="fig-loop-desc">Figure 2. The separate escalation pathway can interrupt lower-priority work at any point.</desc>
+
+  <style>
+    /* Shared PlastiCraft figure styles (identical in all three figures) */
+    .pc-figure { font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .figure-bg { fill: #ffffff; }
+
+    /* Nodes: default look first, then the variants */
+    .node rect { fill: #f1f5f9; stroke: #8aa4bf; stroke-width: 1.25; }
+    .node text { text-anchor: middle; }
+    .node__title { font-size: 15px; font-weight: 600; fill: #17324d; }
+    .node__title--compact { font-size: 12.5px; }
+    .node__subtitle { font-size: 12px; font-weight: 400; fill: #4b5d70; }
+    .node__sep { font-size: 13px; font-weight: 400; word-spacing: 3px; }
+    .node--primary rect { fill: #17324d; stroke: #17324d; }
+    .node--primary .node__title { fill: #ffffff; }
+    .node--primary .node__subtitle { fill: #c9d6e3; }
+    .node--safety rect { fill: #e6f4f1; stroke: #2a9d8f; }
+    .node--safety .node__title { fill: #0f5f58; }
+    .node--alert rect { fill: #fdf0e6; stroke: #e08a4f; }
+    .node--alert .node__title { fill: #a4471a; }
+
+    /* Edges, arrowheads and edge labels */
+    .edge { fill: none; stroke: #1d4e74; stroke-width: 1.5; }
+    .edge--safety { stroke: #0f766e; }
+    .edge--alert { stroke: #c2622d; }
+    .arrowhead { fill: #1d4e74; }
+    .arrowhead--safety { fill: #0f766e; }
+    .arrowhead--alert { fill: #c2622d; }
+    .arrowhead--active { fill: #f59e0b; }
+    .edge-label { font-size: 12px; font-weight: 400; }
+    .edge-label--end { text-anchor: end; }
+    .edge-label--alert { fill: #a4471a; }
+    .edge-label--safety { fill: #0f5f58; font-weight: 600; }
+    .figure-note { font-size: 13px; fill: #4b5d70; text-anchor: middle; }
+
+    /* UI states toggled by the app */
+    .node.is-active rect { stroke: #f59e0b; stroke-width: 3; }
+    .edge.is-active { stroke: #f59e0b; stroke-width: 2.5; }
+    .node.is-done rect { opacity: .55; }
+
+    /* Arrowhead markers: ids are unique to this figure, so these rules are scoped to it */
+    #fig-loop .edge { marker-end: url(#fig-loop-arrow); }
+    #fig-loop .edge--safety { marker-end: url(#fig-loop-arrow-safety); }
+    #fig-loop .edge--alert { marker-end: url(#fig-loop-arrow-alert); }
+    #fig-loop .edge.is-active { marker-end: url(#fig-loop-arrow-active); }
+  </style>
+
+  <defs>
+    <!-- 8 x 7 arrowheads; refX 5 puts the tip 3 units past the end of the path -->
+    <marker id="fig-loop-arrow" viewBox="0 0 8 7" refX="5" refY="3.5"
+            markerWidth="8" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="arrowhead" d="M0,0 L8,3.5 L0,7 Z"/>
+    </marker>
+    <marker id="fig-loop-arrow-safety" viewBox="0 0 8 7" refX="5" refY="3.5"
+            markerWidth="8" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="arrowhead arrowhead--safety" d="M0,0 L8,3.5 L0,7 Z"/>
+    </marker>
+    <marker id="fig-loop-arrow-alert" viewBox="0 0 8 7" refX="5" refY="3.5"
+            markerWidth="8" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="arrowhead arrowhead--alert" d="M0,0 L8,3.5 L0,7 Z"/>
+    </marker>
+    <!-- Active edges are thicker, so their arrowhead is slightly larger (tip still 3 units past the end) -->
+    <marker id="fig-loop-arrow-active" viewBox="0 0 10 9" refX="7" refY="4.5"
+            markerWidth="10" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="arrowhead arrowhead--active" d="M0,0 L10,4.5 L0,9 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="figure-bg" x="0" y="0" width="720" height="300"/>
+
+  <!-- Edges: drawn before the nodes so each line starts under its source box -->
+  <g class="edges">
+    <path id="edge-check-plan" class="edge" data-from="loop-check" data-to="loop-plan" d="M204,35 H259"/>
+    <path id="edge-plan-delegate" class="edge" data-from="loop-plan" data-to="loop-delegate" d="M458,35 H513"/>
+    <path id="edge-delegate-raw" class="edge" data-from="loop-delegate" data-to="loop-raw" d="M614,62 V105"/>
+    <path id="edge-raw-verify" class="edge" data-from="loop-raw" data-to="loop-verify" d="M516,135 H461"/>
+    <path id="edge-verify-seek" class="edge" data-from="loop-verify" data-to="loop-seek" d="M262,135 H207"/>
+    <path id="edge-seek-check" class="edge edge--safety" data-from="loop-seek" data-to="loop-check" d="M106,108 V65"/>
+    <!-- Outcomes of Verify and merge -->
+    <path id="edge-verify-pause" class="edge edge--alert" data-from="loop-verify" data-to="loop-pause" d="M282,162 V188 H106 V235"/>
+    <path id="edge-verify-submit" class="edge edge--safety" data-from="loop-verify" data-to="loop-submit" d="M360,162 V235"/>
+    <path id="edge-verify-stop" class="edge edge--alert" data-from="loop-verify" data-to="loop-stop" d="M438,162 V188 H614 V235"/>
+  </g>
+
+  <g class="edge-labels">
+    <text id="label-verify-pause" class="edge-label edge-label--alert" data-edge="edge-verify-pause" x="120" y="217">Missing data</text>
+    <text id="label-verify-submit" class="edge-label edge-label--safety edge-label--end" data-edge="edge-verify-submit" x="350" y="206">Key claims verified</text>
+    <text id="label-verify-stop" class="edge-label edge-label--alert edge-label--end" data-edge="edge-verify-stop" x="600" y="217">Unsafe to continue</text>
+  </g>
+
+  <g class="nodes">
+    <!-- Row 1: y 8-62 -->
+    <g id="loop-check" class="node" data-label="Check the case">
+      <rect x="8" y="8" width="196" height="54" rx="6"/>
+      <text class="node__title" x="106" y="31">Check the case</text>
+      <text class="node__subtitle" x="106" y="50">Permissions, risk and gaps</text>
+    </g>
+    <g id="loop-plan" class="node node--primary" data-label="Plan the next step">
+      <rect x="262" y="8" width="196" height="54" rx="6"/>
+      <text class="node__title" x="360" y="31">Plan the next step</text>
+      <text class="node__subtitle" x="360" y="50">Set scope and limits</text>
+    </g>
+    <g id="loop-delegate" class="node" data-label="Delegate">
+      <rect x="516" y="8" width="196" height="54" rx="6"/>
+      <text class="node__title" x="614" y="31">Delegate</text>
+      <text class="node__subtitle" x="614" y="50">Send only required data</text>
+    </g>
+
+    <!-- Row 2: y 108-162 -->
+    <g id="loop-seek" class="node" data-label="Seek new evidence">
+      <rect x="8" y="108" width="196" height="54" rx="6"/>
+      <text class="node__title" x="106" y="131">Seek new evidence</text>
+      <text class="node__subtitle" x="106" y="150">Refine, add or recompute</text>
+    </g>
+    <g id="loop-verify" class="node node--safety" data-label="Verify and merge">
+      <rect x="262" y="108" width="196" height="54" rx="6"/>
+      <text class="node__title" x="360" y="131">Verify and merge</text>
+      <text class="node__subtitle" x="360" y="150">Conflicts and omissions</text>
+    </g>
+    <g id="loop-raw" class="node" data-label="Check raw results">
+      <rect x="516" y="108" width="196" height="54" rx="6"/>
+      <text class="node__title" x="614" y="131">Check raw results</text>
+      <text class="node__subtitle" x="614" y="150">Type, source, version, time</text>
+    </g>
+
+    <!-- Row 3: y 238-292 -->
+    <g id="loop-pause" class="node node--alert" data-label="Pause for input">
+      <rect x="8" y="238" width="196" height="54" rx="6"/>
+      <text class="node__title" x="106" y="261">Pause for input</text>
+      <text class="node__subtitle" x="106" y="280">Ask or repeat capture</text>
+    </g>
+    <g id="loop-submit" class="node node--safety" data-label="Submit for review">
+      <rect x="262" y="238" width="196" height="54" rx="6"/>
+      <text class="node__title" x="360" y="261">Submit for review</text>
+      <text class="node__subtitle" x="360" y="280">Bind draft to snapshot</text>
+    </g>
+    <g id="loop-stop" class="node node--alert" data-label="Stop automation">
+      <rect x="516" y="238" width="196" height="54" rx="6"/>
+      <text class="node__title" x="614" y="261">Stop automation</text>
+      <text class="node__subtitle" x="614" y="280">Conflict, limit or failure</text>
+    </g>
+  </g>
+</svg>

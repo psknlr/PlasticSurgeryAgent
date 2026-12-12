@@ -1,0 +1,16 @@
+{
+  "name": "plasticraft-cloudflare",
+  "private": true,
+  "type": "module",
+  "description": "PlastiCraft on Cloudflare: the Worker serving https://plasti.impf.ai, sign-in through the TaoChronos console, and the API in a container (see README.md)",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "bash deploy.sh"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  },
+  "devDependencies": {
+    "wrangler": "4.153.0"
+  }
+}

@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plasticraft"
+dynamic = ["version"]
+description = "Supervised multimodal agents for plastic and reconstructive surgery (research prototype, synthetic data)"
+readme = "README.md"
+requires-python = ">=3.10"
+# The engine, agents, tools, retrieval and chat use only the standard library.
+dependencies = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Healthcare Industry",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    # Research prototype: package indexes refuse uploads carrying this classifier.
+    "Private :: Do Not Upload",
+]
+
+[project.optional-dependencies]
+# REST API, server-sent events and the web workspace.
+api = ["fastapi>=0.110", "uvicorn>=0.27"]
+# contracts/verify.py (JSON Schema 2020-12 with a cross-schema registry).
+contracts = ["jsonschema>=4.18"]
+# Optional Claude planner and draft model; also needs PLASTICRAFT_ALLOW_EXTERNAL_LLM=1.
+claude = ["anthropic>=2.20"]
+# Everything needed to run every test, plus the linter used in development.
+dev = ["plasticraft[api,contracts]", "httpx>=0.27", "pyflakes>=3.0"]
+
+[project.scripts]
+plasticraft = "plasticraft.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "plasticraft.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["plasticraft*"]
+
+[tool.setuptools.package-data]
+plasticraft = [
+    "api/static/*.html",
+    "api/static/css/*.css",
+    "api/static/js/*.js",
+    "api/static/vendor/three/*",
+    "api/static/models/lee-perry-smith/*",
+    "tools/registry.lock.json",
+]

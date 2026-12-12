@@ -1,0 +1,66 @@
+name: deploy
+
+# https://plasti.impf.ai on Cloudflare (deploy/cloudflare/README.md): the Worker that signs people in with their impf.ai
+# accounts through the TaoChronos console, the workspace's files, and the API's container. Deployed from main once the
+# tests (ci.yml) pass.
+# Repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, of the Cloudflare account the TaoChronos console
+# runs in (the service binding reaches only a Worker of the same account); the token may edit Workers scripts,
+# Containers and the impf.ai zone's Workers routes. Optional: PLASTICRAFT_ACCOUNTS (with PLASTICRAFT_DEMO = "0" in
+# deploy/cloudflare/wrangler.toml). Without the two secrets nothing is deployed, and the run says so.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "design/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+  SITE_URL: ${{ vars.SITE_URL || 'https://plasti.impf.ai' }}
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Are the secrets set?
+        id: secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "ready=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$SITE_URL is not deployed until the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set (deploy/cloudflare/README.md)"
+            echo "ready=0" >> "$GITHUB_OUTPUT"
+            echo "### Not deployed: the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not set (deploy/cloudflare/README.md)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.secrets.outputs.ready == '1'
+        with:
+          node-version: "22"
+      - name: Deploy the Worker and its container, and check the site
+        if: steps.secrets.outputs.ready == '1'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PLASTICRAFT_ACCOUNTS: ${{ secrets.PLASTICRAFT_ACCOUNTS }}
+        run: |
+          bash deploy/cloudflare/deploy.sh
+          echo "### Deployed: $SITE_URL" >> "$GITHUB_STEP_SUMMARY"

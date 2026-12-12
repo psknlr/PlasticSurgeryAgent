@@ -13,6 +13,7 @@ import json
 import math
 import re
 import threading
+import time
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
@@ -189,6 +190,36 @@ class SimClock(Clock):
     def advance(self, seconds: float = 0, minutes: float = 0) -> datetime:
         with self._lock:
             self._now = self._now + timedelta(seconds=seconds, minutes=minutes)
+            return self._now
+
+
+class LiveClock(SimClock):
+    """A simulated timeline that moves with real time (one second per second) from ``start``.
+
+    The demo server uses it so acknowledgement deadlines run in real minutes while records keep their synthetic
+    dates; demo controls can still jump it forward with :meth:`advance` or :meth:`set`.
+    """
+
+    def __init__(self, start: str | datetime):
+        super().__init__(start)
+        self._t0 = time.monotonic()
+
+    def _elapsed(self) -> timedelta:
+        return timedelta(seconds=int(time.monotonic() - self._t0))
+
+    def now(self) -> datetime:
+        with self._lock:
+            return self._now + self._elapsed()
+
+    def set(self, value: str | datetime) -> None:
+        with self._lock:
+            self._now = parse_ts(value)
+            self._t0 = time.monotonic()
+
+    def advance(self, seconds: float = 0, minutes: float = 0) -> datetime:
+        with self._lock:
+            self._now = self._now + self._elapsed() + timedelta(seconds=seconds, minutes=minutes)
+            self._t0 = time.monotonic()
             return self._now
 
 

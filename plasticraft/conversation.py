@@ -181,7 +181,15 @@ class ConversationAgent:
 
     # ------------------------------------------------------------------------------------------
     def start(self, principal: Principal, *, case_ref: Optional[str] = None,
-              lang: Optional[str] = None) -> tuple[int, dict]:
+              lang: Optional[str] = None, run_id: Optional[str] = None) -> tuple[int, dict]:
+        linked = None
+        if run_id:
+            linked = self.store.get_run(run_id)
+            if not linked or linked["tenant_id"] != principal.tenant_id or not principal.has_case(linked["case_ref"]):
+                return 404, {"error": "not_found", "reason": "run not found or not accessible"}
+            case_ref = case_ref or linked["case_ref"]
+            if linked["case_ref"] != case_ref:
+                return 400, {"error": "invalid", "reason": "the run belongs to another case"}
         if case_ref:
             case = self.sys.case(case_ref)
             if not case or not self._can_see_case(principal, case):
@@ -198,6 +206,8 @@ class ConversationAgent:
                 "role": principal.role, "case_ref": case_ref, "lang": lang or (case or {}).get("language", "en"),
                 "created_at": self.clock.now_str(), "messages": [], "run_ids": [], "pending": None,
                 "client_ids": {}, "teaching": None}
+        if linked is not None and principal.role not in (Role.PATIENT.value, Role.PROXY.value):
+            conv["run_ids"].append(linked["run_id"])
         greet = {"patient": "greet_patient", "proxy": "greet_patient", "trainee": "greet_trainee",
                  "quality_ops": "greet_staff"}.get(principal.role, "greet_clinician")
         self._say(conv, self._t(conv["lang"], greet), cards=[])
@@ -718,6 +728,15 @@ class ConversationAgent:
             r = self.store.get_run(rid)
             if r:
                 return self.sup.public(r)
+        if conv.get("case_ref"):
+            # A conversation opened on a case picks up that case's latest open run (else its latest run).
+            runs = self.store.list_runs(case_ref=conv["case_ref"], tenant_id=principal.tenant_id)
+            runs.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+            open_runs = [r for r in runs if r["state"] not in {t.value for t in TERMINAL_STATES}]
+            pick = (open_runs or runs or [None])[0]
+            if pick is not None:
+                self._link(conv, pick["run_id"])
+                return self.sup.public(pick)
         return None
 
 

@@ -501,3 +501,18 @@ def render_record(record: dict, *, frame: Optional[int] = None, overlay_label: O
 
 def _uid(record: dict) -> str:
     return "".join(ch for ch in record["ref"].lower() if ch.isalnum())[-10:]
+
+
+def retake_upload(base: dict, *, now: str, px_per_mm: float = 4.1) -> dict[str, Any]:
+    """A synthetic scaled retake of ``base`` as the ward camera would upload it (the body of a ``data`` event).
+
+    Same site, view and framing, with an L-shaped ruler in the image plane and good focus. Used by the demo
+    capture endpoint and the retake scenario; real deployments receive the image from the capture device.
+    """
+    return {"kind": "photo", "view": base.get("view") or "wound", "phase": base.get("phase") or "post",
+            "site_id": base.get("site_id"), "title": "Retake with ruler (ward camera)", "event_at": now,
+            "replaces": base["ref"],
+            "meta": {**(base.get("meta") or {}), "has_scale": True, "px_per_mm": px_per_mm, "blur": 0.05,
+                     "exposure_ev": 0.0},
+            "payload": {**(base.get("payload") or {}), "px_per_cm": round(px_per_mm * 10, 3),
+                        "label_text": f"{base.get('case_ref', '')} · retake with ruler".strip(" ·")}}

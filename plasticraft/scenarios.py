@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from .domain import RunState
+from .synthetic.fixtures import retake_upload
 from .system import PlastiCraft
 
 S = RunState
@@ -275,11 +276,7 @@ def retake(c: Ctx) -> None:
                                "as_of": "2026-12-01T10:00:00+08:00"})
     gaps = [g for g in run["gaps"].values() if g["type"] == "retake"]
     c.check("retake requested for the unscaled photograph", gaps, run["state"])
-    base = c.sys.record("SYN-02-PHOTO-01")
-    upload = {"kind": "photo", "view": "wound", "phase": "post", "site_id": base["site_id"],
-              "title": "Retake with ruler (ward camera)", "event_at": c.sys.clock.now_str(), "replaces": base["ref"],
-              "meta": {**base["meta"], "has_scale": True, "px_per_mm": 4.1, "blur": 0.05, "exposure_ev": 0.0},
-              "payload": {**base["payload"], "px_per_cm": 41.0, "label_text": "SYN-02 · retake with ruler"}}
+    upload = retake_upload(c.sys.record("SYN-02-PHOTO-01"), now=c.sys.clock.now_str())
     st, resp = c.events(staff, run, [{"type": "data", "payload": upload}])
     run = resp["run"]
     c.check("upload accepted and a new revision created", st == 200 and run["revision"] == 2, (st, run["revision"]))

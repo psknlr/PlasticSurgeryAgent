@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PlastiCraft / Figure 3 / Multisource retrieval (RAG) (hand-editable SVG 1.1)
+
+  Grid (viewBox units, 720 x 290 canvas, 8-unit margin):
+    filter bar     x 8-712, y 8-48
+    source row     y 72-122, x 8-172 | 188-352 | 368-532 | 548-712   (centres 90, 270, 450, 630)
+    pipeline bar   x 8-712, y 142-178
+    evidence row   y 204-258, x 8-224 | 252-468 | 496-712            (centres 116, 360, 604)
+    footnote       baseline y 278
+  Text is centred on its box: title baseline = box middle - 4, subtitle baseline = box middle + 15;
+  single-line bars use box middle + 5.
+  Edges stop 3 units short of the target box. The arrowhead marker covers those 3 units,
+  so its tip lands on the box edge.
+  Classes: "node" plus an optional variant (primary, safety or alert); "edge".
+  The app toggles is-active and is-done on nodes and edges.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" id="fig-rag" class="pc-figure"
+     width="720" height="290" viewBox="0 0 720 290"
+     aria-labelledby="fig-rag-title" aria-describedby="fig-rag-desc">
+  <title id="fig-rag-title">PlastiCraft multisource retrieval (RAG)</title>
+  <desc id="fig-rag-desc">Figure 3. Trace support and contradictions to the source. Teaching uses only licensed material.</desc>
+
+  <style>
+    /* Shared PlastiCraft figure styles (identical in all three figures) */
+    .pc-figure { font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .figure-bg { fill: #ffffff; }
+
+    /* Nodes: default look first, then the variants */
+    .node rect { fill: #f1f5f9; stroke: #8aa4bf; stroke-width: 1.25; }
+    .node text { text-anchor: middle; }
+    .node__title { font-size: 15px; font-weight: 600; fill: #17324d; }
+    .node__title--compact { font-size: 12.5px; }
+    .node__subtitle { font-size: 12px; font-weight: 400; fill: #4b5d70; }
+    .node__sep { font-size: 13px; font-weight: 400; word-spacing: 3px; }
+    .node--primary rect { fill: #17324d; stroke: #17324d; }
+    .node--primary .node__title { fill: #ffffff; }
+    .node--primary .node__subtitle { fill: #c9d6e3; }
+    .node--safety rect { fill: #e6f4f1; stroke: #2a9d8f; }
+    .node--safety .node__title { fill: #0f5f58; }
+    .node--alert rect { fill: #fdf0e6; stroke: #e08a4f; }
+    .node--alert .node__title { fill: #a4471a; }
+
+    /* Edges, arrowheads and edge labels */
+    .edge { fill: none; stroke: #1d4e74; stroke-width: 1.5; }
+    .edge--safety { stroke: #0f766e; }
+    .edge--alert { stroke: #c2622d; }
+    .arrowhead { fill: #1d4e74; }
+    .arrowhead--safety { fill: #0f766e; }
+    .arrowhead--alert { fill: #c2622d; }
+    .arrowhead--active { fill: #f59e0b; }
+    .edge-label { font-size: 12px; font-weight: 400; }
+    .edge-label--end { text-anchor: end; }
+    .edge-label--alert { fill: #a4471a; }
+    .edge-label--safety { fill: #0f5f58; font-weight: 600; }
+    .figure-note { font-size: 13px; fill: #4b5d70; text-anchor: middle; }
+
+    /* UI states toggled by the app */
+    .node.is-active rect { stroke: #f59e0b; stroke-width: 3; }
+    .edge.is-active { stroke: #f59e0b; stroke-width: 2.5; }
+    .node.is-done rect { opacity: .55; }
+
+    /* Arrowhead markers: ids are unique to this figure, so these rules are scoped to it */
+    #fig-rag .edge { marker-end: url(#fig-rag-arrow); }
+    #fig-rag .edge.is-active { marker-end: url(#fig-rag-arrow-active); }
+  </style>
+
+  <defs>
+    <!-- 8 x 7 arrowhead; refX 5 puts the tip 3 units past the end of the path -->
+    <marker id="fig-rag-arrow" viewBox="0 0 8 7" refX="5" refY="3.5"
+            markerWidth="8" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="arrowhead" d="M0,0 L8,3.5 L0,7 Z"/>
+    </marker>
+    <!-- Active edges are thicker, so their arrowhead is slightly larger (tip still 3 units past the end) -->
+    <marker id="fig-rag-arrow-active" viewBox="0 0 10 9" refX="7" refY="4.5"
+            markerWidth="10" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="arrowhead arrowhead--active" d="M0,0 L10,4.5 L0,9 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="figure-bg" x="0" y="0" width="720" height="290"/>
+
+  <!-- Edges: drawn before the nodes so each line starts under its source box -->
+  <g class="edges">
+    <path id="edge-filter-patient" class="edge" data-from="rag-filter" data-to="rag-patient" d="M90,48 V69"/>
+    <path id="edge-filter-literature" class="edge" data-from="rag-filter" data-to="rag-literature" d="M270,48 V69"/>
+    <path id="edge-filter-cases" class="edge" data-from="rag-filter" data-to="rag-cases" d="M450,48 V69"/>
+    <path id="edge-filter-policy" class="edge" data-from="rag-filter" data-to="rag-policy" d="M630,48 V69"/>
+    <path id="edge-patient-pipeline" class="edge" data-from="rag-patient" data-to="rag-pipeline" d="M90,122 V139"/>
+    <path id="edge-literature-pipeline" class="edge" data-from="rag-literature" data-to="rag-pipeline" d="M270,122 V139"/>
+    <path id="edge-cases-pipeline" class="edge" data-from="rag-cases" data-to="rag-pipeline" d="M450,122 V139"/>
+    <path id="edge-policy-pipeline" class="edge" data-from="rag-policy" data-to="rag-pipeline" d="M630,122 V139"/>
+    <path id="edge-pipeline-supporting" class="edge" data-from="rag-pipeline" data-to="rag-supporting" d="M116,178 V201"/>
+    <path id="edge-pipeline-contrary" class="edge" data-from="rag-pipeline" data-to="rag-contrary" d="M360,178 V201"/>
+    <path id="edge-pipeline-missing" class="edge" data-from="rag-pipeline" data-to="rag-missing" d="M604,178 V201"/>
+  </g>
+
+  <g class="nodes">
+    <!-- Filter bar: y 8-48 -->
+    <g id="rag-filter" class="node node--primary" data-label="Filter by institution, user, purpose, case version and cutoff before retrieval">
+      <rect x="8" y="8" width="704" height="40" rx="6"/>
+      <text class="node__title" x="360" y="33">Filter by institution, user, purpose, case version and cutoff before retrieval</text>
+    </g>
+
+    <!-- Sources: y 72-122 -->
+    <g id="rag-patient" class="node" data-label="Patient record">
+      <rect x="8" y="72" width="164" height="50" rx="6"/>
+      <text class="node__title" x="90" y="93">Patient record</text>
+      <text class="node__subtitle" x="90" y="112">Events and images</text>
+    </g>
+    <g id="rag-literature" class="node" data-label="Clinical literature">
+      <rect x="188" y="72" width="164" height="50" rx="6"/>
+      <text class="node__title" x="270" y="93">Clinical literature</text>
+      <text class="node__subtitle" x="270" y="112">Guidelines and studies</text>
+    </g>
+    <g id="rag-cases" class="node" data-label="Approved cases">
+      <rect x="368" y="72" width="164" height="50" rx="6"/>
+      <text class="node__title" x="450" y="93">Approved cases</text>
+      <text class="node__subtitle" x="450" y="112">Matches and exceptions</text>
+    </g>
+    <g id="rag-policy" class="node node--safety" data-label="Local policy">
+      <rect x="548" y="72" width="164" height="50" rx="6"/>
+      <text class="node__title" x="630" y="93">Local policy</text>
+      <text class="node__subtitle" x="630" y="112">Roles and escalation</text>
+    </g>
+
+    <!-- Pipeline bar: y 142-178 -->
+    <g id="rag-pipeline" class="node" data-label="Search each index → Rank within it → Group shared sources → Locate the original">
+      <rect x="8" y="142" width="704" height="36" rx="6"/>
+      <text class="node__title" x="360" y="165">Search each index<tspan class="node__sep"> → </tspan>Rank within it<tspan class="node__sep"> → </tspan>Group shared sources<tspan class="node__sep"> → </tspan>Locate the original</text>
+    </g>
+
+    <!-- Evidence: y 204-258 -->
+    <g id="rag-supporting" class="node node--safety" data-label="Supporting evidence">
+      <rect x="8" y="204" width="216" height="54" rx="6"/>
+      <text class="node__title" x="116" y="227">Supporting evidence</text>
+      <text class="node__subtitle" x="116" y="246">Verify source and population</text>
+    </g>
+    <g id="rag-contrary" class="node node--alert" data-label="Contrary evidence">
+      <rect x="252" y="204" width="216" height="54" rx="6"/>
+      <text class="node__title" x="360" y="227">Contrary evidence</text>
+      <text class="node__subtitle" x="360" y="246">Check conflicts and limits</text>
+    </g>
+    <g id="rag-missing" class="node" data-label="Missing evidence">
+      <rect x="496" y="204" width="216" height="54" rx="6"/>
+      <text class="node__title" x="604" y="227">Missing evidence</text>
+      <text class="node__subtitle" x="604" y="246">Leave gaps and narrow claims</text>
+    </g>
+  </g>
+
+  <text id="rag-footer" class="figure-note" x="360" y="278">Record each key claim, its source, where it applies and the review outcome.</text>
+</svg>

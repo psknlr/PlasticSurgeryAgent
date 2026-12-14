@@ -55,7 +55,7 @@ class SampleEnvelopeTests(unittest.TestCase):
         st, res = self.sysm.supervisor.task_call(staff, resp["task"]["task_id"], "photo.qc",
                                                  {"artifact_refs": ["SYN-02-PHOTO-01"]}, resp["token"])
         self.assertEqual(st, 200)
-        self.assertEqual(res["version"], "1.2.0")
+        self.assertEqual(res["version"], "1.3.0")
         self.assertTrue(res["provenance"]["inputs_digest"].startswith("sha256:"))
         item = res["output"]["items"][0]
         self.assertIn("no_scale", [i["code"] for i in item["issues"]])

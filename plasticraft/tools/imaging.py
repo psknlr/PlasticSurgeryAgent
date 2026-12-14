@@ -47,15 +47,33 @@ RETAKE_TEXT = {
 def _orientation(ctx: ToolContext, rec: dict) -> dict[str, Any]:
     m = rec.get("meta") or {}
     conf = ctx.confirmations.get(rec["ref"], {})
-    if "mirrored" in conf:
-        return {"side": conf.get("side") or m.get("side_label"), "mirrored": "yes" if conf["mirrored"] else "no",
-                "confirmed": True, "source": f"clinician answer ({conf.get('confirmed_by', 'unknown')})"}
-    if m.get("side_label") and m.get("mirrored") is False:
-        return {"side": m["side_label"], "mirrored": "no", "confirmed": True, "source": "capture metadata"}
     if rec.get("view") != "lateral":
         return {"side": None, "mirrored": "no" if m.get("mirrored") is False else "unknown",
-                "confirmed": rec.get("view") != "lateral", "source": "not applicable"}
-    return {"side": m.get("side_label"), "mirrored": "unknown", "confirmed": False, "source": "missing"}
+                "confirmed": True, "source": "not applicable"}
+    side = conf.get("side") if conf else m.get("side_label")
+    side = side if side in ("left", "right") else None
+    raw = conf.get("mirrored") if conf else m.get("mirrored")
+    mirror = "no" if raw is False or raw == "no" else "yes" if raw is True or raw == "yes" else "unknown"
+    # The demo has no validated mirror correction. Keep the measurements withheld until reacquired.
+    return {"side": side, "mirrored": mirror, "confirmed": side is not None and mirror == "no",
+            "source": f"clinician answer ({conf.get('confirmed_by')})" if conf else "capture metadata"}
+
+
+def pair_issues(view: str, a: dict, b: dict) -> list[str]:
+    issues = []
+    if view == "lateral":
+        x, y = a["orientation"], b["orientation"]
+        if not (x["confirmed"] and y["confirmed"]):
+            issues.append("confirm sides and supply unmirrored views")
+        elif x["side"] != y["side"]:
+            issues.append("opposite lateral views")
+    for key in ("focal_length_mm", "distance_cm"):
+        u, v = a["capture"].get(key), b["capture"].get(key)
+        if not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in (u, v)):
+            issues.append(f"missing or invalid {key}")
+        elif abs(u - v) / max(u, v) > CAPTURE_TOLERANCE:
+            issues.append(f"{key} differs by more than {int(CAPTURE_TOLERANCE * 100)}%")
+    return issues
 
 
 def photo_qc(ctx: ToolContext, inputs: dict) -> dict:
@@ -78,7 +96,8 @@ def photo_qc(ctx: ToolContext, inputs: dict) -> dict:
                            "message": f"Exposure off by {m['exposure_ev']:+.1f} EV."})
             retake.append(RETAKE_TEXT["exposure"])
         rng = ctx.rng("scale", ref)
-        if m.get("has_scale") and m.get("px_per_mm"):
+        if m.get("has_scale") and type(m.get("px_per_mm")) in (int, float) and math.isfinite(m["px_per_mm"]) \
+                and m["px_per_mm"] > 0:
             scale = {"present": True, "px_per_mm": round(m["px_per_mm"] * (1 + rng.gauss(0, 0.002)), 4),
                      "confidence": 0.97, "method": "ruler tick detection"}
         else:
@@ -91,7 +110,7 @@ def photo_qc(ctx: ToolContext, inputs: dict) -> dict:
         orient = _orientation(ctx, rec)
         if view == "lateral" and not orient["confirmed"]:
             issues.append({"code": "orientation_unknown", "severity": "blocks_measures",
-                           "message": "Side not recorded and mirroring unknown; side-view measures withheld."})
+                           "message": "Unconfirmed or mirrored profile. Supply an unmirrored view with side recorded."})
             questions.append({"gap_id": f"GAP-MIRROR-{ref}", "ref": ref, "text": "Was the side photo mirrored?",
                               "options": ["Not mirrored, right side", "Not mirrored, left side", "Mirrored", "Unsure"],
                               "blocks": ["side-view measures"], "priority": 1})
@@ -109,11 +128,7 @@ def photo_qc(ctx: ToolContext, inputs: dict) -> dict:
             post = [i for i in its if i["phase"] == "post"]
             for a in pre:
                 for b in post:
-                    issues = []
-                    for k in ("focal_length_mm", "distance_cm"):
-                        va, vb = a["capture"].get(k), b["capture"].get(k)
-                        if va and vb and abs(va - vb) / max(va, vb) > CAPTURE_TOLERANCE:
-                            issues.append(f"{k} differs by more than {int(CAPTURE_TOLERANCE * 100)}%")
+                    issues = pair_issues(view, a, b)
                     pairs.append({"view": view, "pre": a["ref"], "post": b["ref"], "consistent": not issues,
                                   "issues": issues})
     return {"items": items, "pairs": pairs, "questions": questions}
@@ -355,15 +370,18 @@ def rhino_align(ctx: ToolContext, inputs: dict) -> dict:
     alignments, changes = [], []
     for pair in inputs["pairs"]:
         view, pre, post = pair["view"], pair["pre_ref"], pair["post_ref"]
-        for r in (pre, post):
-            ctx.record(r, kinds=["photo"])
+        records = [ctx.record(r, kinds=["photo"]) for r in (pre, post)]
+        issues = pair_issues(view, *[{"orientation": _orientation(ctx, r), "capture": r.get("meta") or {}}
+                                      for r in records])
+        if any(r.get("view") != view for r in records):
+            issues.append("inconsistent view labels")
         a, b = sets.get(pre), sets.get(post)
         al: dict[str, Any] = {"view": view, "pre_ref": pre, "post_ref": post, "status": "aligned", "fit": None,
                               "rmsd_px": None, "quality": None, "stable_landmarks": STABLE.get(view, [])}
         if a is None or b is None:
             al.update(status="missing_landmarks")
-        elif view == "lateral" and not ((b.get("orientation") or {}).get("confirmed") and (a.get("orientation") or {}).get("confirmed")):
-            al.update(status="blocked", reason="side view orientation unconfirmed")
+        elif issues:
+            al.update(status="blocked", reason="; ".join(issues))
         elif view in STABLE:
             keys = [k for k in STABLE[view] if k in a["landmarks"] and k in b["landmarks"]]
             src = [tuple(b["landmarks"][k]) for k in keys]
@@ -398,6 +416,8 @@ def _align_self_test() -> None:
     th = math.radians(2.0)
     moved = {k: (math.cos(th) * x - math.sin(th) * y + 5, math.sin(th) * x + math.cos(th) * y - 3) for k, (x, y) in base.items()}
     recs = [{"ref": "SYN-T-A", "kind": "photo", "view": "frontal"}, {"ref": "SYN-T-B", "kind": "photo", "view": "frontal"}]
+    for rec in recs:
+        rec["meta"] = {"focal_length_mm": 100, "distance_cm": 150}
     sets = [{"ref": "SYN-T-A", "view": "frontal", "landmarks": {k: list(v) for k, v in base.items()}},
             {"ref": "SYN-T-B", "view": "frontal", "landmarks": {k: list(v) for k, v in moved.items()}}]
     out = rhino_align(make_test_context(recs), {"pairs": [{"view": "frontal", "pre_ref": "SYN-T-A", "post_ref": "SYN-T-B"}],
@@ -424,7 +444,7 @@ _MEASURE = obj({"measure_id": STR, "ref": REF, "view": STR, "phase": {"type": ["
 def specs() -> list[ToolSpec]:
     return [
         ToolSpec(
-            name="photo.qc", version="1.2.0", routes=["R1", "R2", "R7"],
+            name="photo.qc", version="1.3.0", routes=["R1", "R2", "R7"],
             description="Check view, sharpness, exposure, scale reference, side and mirroring; pair consistency; "
                         "precise retake instructions; the 1-2 questions that unblock measurement.",
             func=photo_qc,
@@ -441,7 +461,7 @@ def specs() -> list[ToolSpec]:
             stop_conditions=["unusable image -> RETAKE with precise instructions",
                              "side or mirroring unknown -> NEED_INPUT (one question)"]),
         ToolSpec(
-            name="rhino.landmarks", version="2.1.0", routes=["R1"],
+            name="rhino.landmarks", version="2.1.1", routes=["R1"],
             description="Detect facial and nasal landmarks (frontal, lateral, basal) with two annotation passes and "
                         "per-landmark repeat error; clinician edits override detections.",
             func=rhino_landmarks, input_schema=obj({"artifact_refs": REF_LIST}, ["artifact_refs"]),
@@ -461,7 +481,7 @@ def specs() -> list[ToolSpec]:
             permitted_uses=CLIN, artifact_kinds=["photo"], output_label="measured", self_test=_measure_self_test,
             gpu_seconds=0.1, stop_conditions=["no scale -> lengths withheld", "orientation unknown -> side view withheld"]),
         ToolSpec(
-            name="rhino.align", version="1.4.0", routes=["R1"],
+            name="rhino.align", version="1.5.0", routes=["R1"],
             description="Similarity alignment of matched views on stable anatomy; pre/post differences compared "
                         "with combined measurement noise.",
             func=rhino_align,

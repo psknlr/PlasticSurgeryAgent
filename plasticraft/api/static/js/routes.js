@@ -148,7 +148,7 @@ export function renderR1(ctx) {
   if (!sets.length) return empty("The rhinoplasty specialist has not produced landmarks yet.", "camera");
   const stage = photoStage(ctx, { sets, measures, alignments: align.alignments || [] });
 
-  const blockedLateral = (align.alignments || []).find((a) => a.view === "lateral" && a.status === "blocked");
+  const blocked = (align.alignments || []).filter((a) => a.status === "blocked" || a.quality === "poor");
   const viewOrder = { frontal: 0, lateral: 1, basal: 2 };
   const rows = [...changes].sort((a, b) => viewOrder[a.view] - viewOrder[b.view]).map((c) => ({
     label: MEASURE_NAMES[c.name] || humanize(c.name),
@@ -194,8 +194,8 @@ export function renderR1(ctx) {
       card("Photo quality and calibration", { icon: "ruler", sub: "Checked before any measurement" }, qcTable)),
     h("div", { class: "col-side" },
       card("Change since surgery", { icon: "chart" }, changeBlock,
-        blockedLateral ? h("div", { class: "callout tone-warning" }, icon("lock", 14),
-          h("span", "Profile measures are withheld until the side photograph's orientation is confirmed (see the open question).")) : null),
+        blocked.map((a) => h("div", { class: "callout tone-warning" }, icon("lock", 14),
+          h("span", humanize(a.view) + " comparison withheld · " + (a.reason || "poor alignment"))))),
       prom ? card("Patient-reported outcome", { icon: "user", sub: "Reported separately from photographs" }, prom) : null,
       card("Check the nasal base in 3D", { icon: "cube", sub: "Reference scan, not this patient" },
         h("p", { class: "muted small" }, "A frontal portrait can hide a poorly reconstructed rim. The studio's inferior view shows both rims and the columella; its light test separates lit shading from shading baked into the colour map."),
@@ -424,7 +424,7 @@ function promBars(prom, { scaleMax = 100, worse = "higher" } = {}) {
         tip: [{ k: "instrument", v: sc.instrument }, { k: "score", v: fmtNum(v, 1) }, { k: "direction", v: sc.direction }, { k: "date", v: fmtDate(sc.event_at) }] });
     }
   }
-  for (const m of prom.missing || []) rows.push({ label: `${m.instrument} · ${m.phase || "follow-up"}`, withheld: true, text: "not on file", value: 0 });
+  for (const m of prom.missing || []) rows.push({ label: `${m.instrument} · ${m.phase || "follow-up"}`, withheld: true, text: m.ref ? "invalid / incomplete" : "not on file", value: 0 });
   const dir = (prom.scores || [])[0] ? prom.scores[0].direction : worse === "higher" ? "higher is worse" : "higher is better";
   const top = Math.max(scaleMax, ...rows.map((r) => r.value || 0));
   return h("div", {},
@@ -850,11 +850,19 @@ export function renderR5(ctx) {
 // =============================================================================================
 export function renderR6(ctx) {
   const out = (ctx.results.outputs || {}).R6 || {};
-  const blocks = [];
+  const blocks = [h("p", { class: "callout tone-warning" }, "The demonstration passages below are synthetic. The PubMed references are separate reading material, not support for case-specific recommendations.")];
   if (out.tutor) blocks.push(tutorCard(ctx, out.tutor));
   if (out.search) blocks.push(evidenceBoard(out.search, out.exceptions));
   if (out.kg && (out.kg.edges || []).length) blocks.push(card("Knowledge graph", { icon: "graph", sub: `Relations around “${humanize(out.kg.concept)}” from reviewed passages` }, kgGraph(out.kg)));
-  if (!blocks.length) return empty("No evidence results yet.", "book");
+  const references = [
+    ["28145823", "Rhinoplasty guideline · history, expectations and outcomes"],
+    ["28880988", "SCHNOS · functional and cosmetic domains"],
+    ["20613605", "Free flap monitoring · clinical protocol"]
+  ];
+  blocks.push(card("Source reading", { icon: "book", sub: "Independent PubMed records · verify applicability" },
+    h("ul", references.map(([pmid, label]) => h("li", h("a", {
+      href: "https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/", rel: "noopener noreferrer", target: "_blank"
+    }, label + " · PMID " + pmid))))));
   return h("div", { class: "stack" }, blocks);
 }
 
@@ -898,7 +906,7 @@ function evidenceBoard(search, exceptions) {
   return card("Evidence", { icon: "book", sub: `“${search.final_query}”` },
     pipeline,
     (search.rewrites || []).length ? h("p", { class: "small muted" }, `Rewrites: ${search.rewrites.map((r) => `“${r.query || r}”`).join(" → ")}`) : null,
-    (search.missing || []).length ? h("div", { class: "callout tone-warning" }, icon("question", 14), h("span", `Missing evidence: ${search.missing.map((m) => m.text || m).join("; ")}`)) : null,
+    (search.missing || []).length ? h("div", { class: "callout tone-warning" }, icon("question", 14), h("span", `Missing evidence: ${search.missing.map((m) => m.message || m.text || m).join("; ")}`)) : null,
     (search.untrusted || []).length ? h("div", { class: "callout tone-warning" }, icon("shield", 14), h("span", `${search.untrusted.length} passage(s) contained instructions and were treated as untrusted text.`)) : null,
     h("div", { class: "ev-board" }, cols.map(([t, arr, k]) => h("div", { class: "ev-col" },
       h("h4", { class: "sec" }, h("i", { class: `sw s${STANCE[k].slot}` }), `${t} · ${arr.length}`),
@@ -1140,7 +1148,7 @@ export function renderR7(ctx) {
         h("figure", { class: "preview-orig" }, orig, h("figcaption", {}, h("b", "Original"), ` · confirmed region: ${region.name || "—"} (by ${region.confirmed_by || "—"})`)),
         cards),
       h("div", { class: "callout tone-sim" }, icon("image", 14), h("span", gen.patient_text)),
-      h("p", { class: "chart-note" }, "Suppressed variants are never shown to the patient. Withdrawing consent deletes every stored preview.")),
+      h("p", { class: "chart-note" }, "Suppressed variants are never shown to the patient. Withdrawal revokes preview access. Signed audit history is retained.")),
     r7Studio());
 }
 

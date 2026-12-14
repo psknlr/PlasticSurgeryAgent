@@ -20,8 +20,33 @@ from .context import ToolContext, make_test_context
 from .registry import ToolInputError, ToolSpec
 
 STABLE = ["en_R", "en_L", "ex_R", "ex_L", "n"]
-MOVERS = {"smile": ("ch_R", "ch_L"), "brow": ("br_R", "br_L")}
+MOVERS = {"smile": ("ch_R", "ch_L"), "brow": ("br_R", "br_L"), "eye_closure": ("ps_R", "ps_L")}
 BASELINE_S = 0.6
+
+
+def _clip(rec: dict) -> dict:
+    # Accept the output of an offline tracker, never silently turn an untracked video into a fixture.
+    payload = rec.get("payload") or {}
+    if "tracking" not in payload:
+        if not all(k in payload for k in ("seed", "task", "peak_R", "peak_L")):
+            raise ToolInputError("tracking_required", "supply a tracked clip")
+        return motion_clip(rec)
+    clip = payload["tracking"]
+    if not isinstance(clip, dict) or not isinstance(clip.get("frames"), list) or not clip.get("tracker"):
+        raise ToolInputError("invalid_tracking", "expected tracked frames with a tracker version")
+    fps = clip.get("fps")
+    if type(fps) is not int or not 1 <= fps <= 240 or not 5 <= len(clip["frames"]) <= fps * 120:
+        raise ToolInputError("invalid_tracking", "invalid frame rate or duration")
+    needed = set(STABLE + ["ps_R", "pi_R", "ps_L", "pi_L"]) | set(MOVERS.get(payload.get("task"), ()))
+    frames = []
+    for i, frame in enumerate(clip["frames"]):
+        points = frame.get("landmarks") if isinstance(frame, dict) else None
+        valid = (isinstance(points, dict) and not frame.get("occluded") and not frame.get("dropped")
+                 and all(isinstance(points.get(k), (list, tuple)) and len(points[k]) == 2
+                         and all(type(v) in (int, float) and math.isfinite(v) for v in points[k]) for k in needed))
+        frames.append({"i": i, "t": i / fps, "dropped": not valid,
+                       "landmarks": {k: points[k] for k in needed} if valid else None})
+    return {"frames": frames, "fps": fps, "n_frames": len(frames)}
 
 
 def _signals(clip: dict, task: str) -> dict[str, Any]:
@@ -35,6 +60,8 @@ def _signals(clip: dict, task: str) -> dict[str, Any]:
     ref = {k: (mean(f["landmarks"][k][0] for f in base), mean(f["landmarks"][k][1] for f in base))
            for k in base[0]["landmarks"]}
     ic = dist(ref["en_R"], ref["en_L"])
+    if ic <= 1e-6:
+        raise ToolInputError("invalid_baseline", "intercanthal reference is degenerate")
     ap0 = mean((dist(f["landmarks"]["ps_R"], f["landmarks"]["pi_R"]) + dist(f["landmarks"]["ps_L"], f["landmarks"]["pi_L"])) / 2
                for f in base)
     kR, kL = MOVERS[task]
@@ -48,24 +75,40 @@ def _signals(clip: dict, task: str) -> dict[str, Any]:
         fit = rigid_fit_2d([tuple(L[k]) for k in STABLE], [ref[k] for k in STABLE], allow_scale=True)
         mR, mL = apply_fit([tuple(L[kR]), tuple(L[kL])], fit)
         ap = (dist(L["ps_R"], L["pi_R"]) + dist(L["ps_L"], L["pi_L"])) / 2
-        blink = ap < 0.5 * ap0
+        blink = task != "eye_closure" and ap * fit["scale"] < 0.5 * ap0
+        if fit["rmsd"] > 0.08 * ic or abs(math.degrees(fit["theta"])) > 25:
+            excluded.append({"i": f["i"], "t": f["t"], "reason": "unstable head alignment"})
+            series.append({"i": f["i"], "t": f["t"], "R": None, "L": None})
+            continue
         if blink:
             excluded.append({"i": f["i"], "t": f["t"], "reason": "blink"})
         head.append({"t": f["t"], "rotation_deg": math.degrees(fit["theta"]), "translation_px": math.hypot(fit["tx"], fit["ty"]),
                      "scale": fit["scale"]})
-        series.append({"i": f["i"], "t": f["t"], "R": dist(mR, ref[kR]) / ic, "L": dist(mL, ref[kL]) / ic,
-                       "blink": blink})
+        if task == "eye_closure":
+            def excursion(side):
+                upper, lower = "ps_" + side, "pi_" + side
+                return max(0.0, dist(ref[upper], ref[lower]) - fit["scale"] * dist(L[upper], L[lower])) / ic
+            right, left = excursion("R"), excursion("L")
+        else:
+            right, left = dist(mR, ref[kR]) / ic, dist(mL, ref[kL]) / ic
+        series.append({"i": f["i"], "t": f["t"], "R": right, "L": left, "blink": blink})
     return {"series": series, "excluded": excluded, "head": head, "intercanthal_px": ic}
 
 
 def _usable(series: list[dict], task: str) -> list[dict]:
-    return [s for s in series if s["R"] is not None and not (task == "brow" and s.get("blink"))]
+    usable = [s for s in series if s["R"] is not None and not s.get("blink")]
+    if (sum(s["t"] < BASELINE_S for s in usable) < 5 or
+            sum(s["t"] >= BASELINE_S for s in usable) < 5):
+        raise ToolInputError("insufficient_tracking", "retake with visible rest and movement phases")
+    return usable
 
 
 def motion_segment(ctx: ToolContext, inputs: dict) -> dict:
     rec = ctx.record(inputs["artifact_ref"], kinds=["video"])
     task = inputs.get("task") or rec["payload"].get("task")
-    clip = motion_clip(rec)
+    if task != rec["payload"].get("task"):
+        raise ToolInputError("task_mismatch", "clip and requested movement disagree")
+    clip = _clip(rec)
     sig = _signals(clip, task)
     use = _usable(sig["series"], task)
     comb = [(s["i"], s["t"], (s["R"] + s["L"]) / 2) for s in use]
@@ -76,7 +119,7 @@ def motion_segment(ctx: ToolContext, inputs: dict) -> dict:
     for k in range(len(comb)):
         win = [c for _, _, c in comb[max(0, k - 2): k + 3]]
         sm.append((comb[k][0], comb[k][1], sum(win) / len(win)))
-    peak = max(c for _, _, c in sm)
+    peak = max(c for _, t, c in sm if t >= BASELINE_S)
     phases: dict[str, Any] = {}
     if peak <= floor * 1.5:
         status = "no movement above the noise floor"
@@ -99,7 +142,9 @@ def motion_measure(ctx: ToolContext, inputs: dict) -> dict:
     rec = ctx.record(inputs["artifact_ref"], kinds=["video"])
     seg = inputs["segments"]
     task = seg.get("task") or rec["payload"].get("task")
-    clip = motion_clip(rec)
+    if task != rec["payload"].get("task") or seg.get("ref") != rec["ref"]:
+        raise ToolInputError("task_mismatch", "clip and requested movement disagree")
+    clip = _clip(rec)
     sig = _signals(clip, task)
     use = _usable(sig["series"], task)
     base = [s for s in use if s["t"] < BASELINE_S]
@@ -118,6 +163,8 @@ def motion_measure(ctx: ToolContext, inputs: dict) -> dict:
     else:
         t0, t1 = seg["phases"]["peak"]
         pk = [s for s in use if t0 <= s["t"] <= t1]
+        if len(pk) < 2:
+            raise ToolInputError("insufficient_peak", "a single frame cannot establish peak excursion")
         peak = {side: sorted(s[side] for s in pk)[len(pk) // 2] for side in ("R", "L")}
         ai, status = asymmetry_index(peak["L"], peak["R"], floor)
         out.update(peak={k: round(v, 5) for k, v in peak.items()}, asymmetry_index=None if ai is None else round(ai, 4),
@@ -163,7 +210,7 @@ def _segment_self_test() -> None:
 def specs() -> list[ToolSpec]:
     task = {"enum": list(MOVERS)}
     return [
-        ToolSpec(name="motion.segment", version="1.2.1", routes=["R4"],
+        ToolSpec(name="motion.segment", version="1.3.0", routes=["R4"],
                  description="Segment a standardized movement into baseline, onset, peak and return; mark dropped "
                              "frames and blinks.",
                  func=motion_segment, input_schema=obj({"artifact_ref": REF, "task": task}, ["artifact_ref"]),
@@ -174,7 +221,7 @@ def specs() -> list[ToolSpec]:
                                    ["status", "phases", "excluded_frames"]),
                  permitted_uses=["followup", "preop_review"], artifact_kinds=["video"], output_label="measured",
                  self_test=_segment_self_test, gpu_seconds=3.5, stop_conditions=["no movement above noise -> unmeasurable"]),
-        ToolSpec(name="motion.measure", version="1.3.1", routes=["R4"],
+        ToolSpec(name="motion.measure", version="1.4.0", routes=["R4"],
                  description="Head-motion-corrected bilateral excursion (fraction of intercanthal distance), noise "
                              "floor and asymmetry index; no clinical grade.",
                  func=motion_measure,

@@ -44,7 +44,7 @@ class ToolContext:
             p = ev.get("payload") or {}
             ref = p.get("ref")
             if ev.get("type") == "answer" and ref:
-                self.confirmations.setdefault(ref, {}).update(p.get("value") or {})
+                self.confirmations[ref] = dict(p.get("value") or {})
                 self.confirmations[ref]["confirmed_by"] = ev.get("actor")
             elif ev.get("type") == "landmark_edit" and ref:
                 for name, xy in (p.get("landmarks") or {}).items():
@@ -74,7 +74,11 @@ class ToolContext:
 
     # determinism -----------------------------------------------------------------------------
     def rng(self, *parts: Any) -> random.Random:
-        seed = sha256_hex("|".join(str(p) for p in (self.tool_version, *parts)))
+        # The consent/orientation gates changed, the synthetic annotation noise did not.
+        # Preserve paired before/after comparisons against the locked demonstration cohort.
+        namespace = {"photo.qc@1.3.0": "photo.qc@1.2.0",
+                     "rhino.landmarks@2.1.1": "rhino.landmarks@2.1.0"}.get(self.tool_version, self.tool_version)
+        seed = sha256_hex("|".join(str(p) for p in (namespace, *parts)))
         return random.Random(int(seed[:16], 16))
 
     # large outputs -----------------------------------------------------------------------------

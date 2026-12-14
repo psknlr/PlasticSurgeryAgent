@@ -14,7 +14,8 @@ from typing import Any, Optional
 
 from ..agents.drafting import coerce_llm_interpretations, summarize_for_prompt
 from ..agents.planner import PROPOSAL_SCHEMA, RulePlanner
-from .base import JSONProvider, LLMError, LLMUnavailable
+from ..schema import is_valid
+from .base import JSONProvider, LLMError, LLMUnavailable, LLMFormatError
 
 PLANNER_SYSTEM = """You are the planning component of PlastiCraft, a clinical workflow for plastic and \
 reconstructive surgery. For one case you propose the single next action; a server-side policy service \
@@ -68,12 +69,24 @@ class LLMPlanner:
         facts = {k: view.get(k) for k in PLANNER_VIEW_KEYS}
         facts["open_gaps"] = [{k: g.get(k) for k in ("gap_id", "type", "text", "route", "blocking", "asked")}
                               for g in view.get("open_gaps", [])]
+        gaps = {}
+        if self.provider.external:
+            for i, gap in enumerate(facts["open_gaps"]):
+                alias = f"G{i}"
+                gaps[alias] = (gap["gap_id"], gap["text"])
+                gap.update(gap_id=alias, text=gap["type"])
+            facts["budget"] = {k: facts["budget"].get(k) for k in ("used", "limits")}
         try:
             out = self.provider.complete_json(system=PLANNER_SYSTEM, user=json.dumps(facts, ensure_ascii=False),
                                               schema=PROPOSAL_SCHEMA, effort=self.effort, max_tokens=8000)
         except LLMError as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
             raise
+        if not is_valid(out, PROPOSAL_SCHEMA):
+            raise LLMFormatError("planner output violates the proposal schema")
+        for q in out["questions"]:
+            if q["gap_id"] in gaps:
+                q["gap_id"], q["text"] = gaps[q["gap_id"]]
         out.setdefault("branches", [])
         out.setdefault("questions", [])
         out.setdefault("rationale", "")
@@ -91,9 +104,24 @@ class LLMDraftModel:
             return []
         known = {s for c in claims for s in c.get("sources", [])}
         payload = {"purpose": run["purpose"], "routes": run["routes"], "findings": summarize_for_prompt(claims)}
+        aliases = {}
+        if self.provider.external:
+            aliases = {f"S{i}": ref for i, ref in enumerate(sorted(known))}
+            keys = {ref: alias for alias, ref in aliases.items()}
+            payload["findings"] = [
+                {"claim_id": f"C{i}", "route": c["route"], "kind": c["kind"], "label": c["label"],
+                 "value": c["value"] if type(c.get("value")) in (float, int) else None,
+                 "sources": [keys[s] for s in c["sources"][:6]]} for i, c in enumerate(claims[:40])]
         out = self.provider.complete_json(system=DRAFT_SYSTEM, user=json.dumps(payload, ensure_ascii=False),
                                           schema=DRAFT_SCHEMA, effort=self.effort, max_tokens=8000)
-        return coerce_llm_interpretations(out.get("interpretations"), run, known)
+        if not is_valid(out, DRAFT_SCHEMA) or len(out["interpretations"]) > 3:
+            raise LLMFormatError("invalid interpretations")
+        for item in out["interpretations"]:
+            if self.provider.external:
+                item["sources"] = [aliases.get(s, "unresolved") for s in item["sources"]]
+            if item["route"] not in run["routes"] or not item["sources"] or not set(item["sources"]) <= known:
+                raise LLMFormatError("interpretation outside the current evidence")
+        return coerce_llm_interpretations(out["interpretations"], run, known)
 
 
 class ScriptedProvider:

@@ -97,7 +97,7 @@ incomparable or uncertain, both frame numbers and a reason. Flag missing origina
 ### Escalation service · `plasticraft/agents/escalation.py`
 
 - **Objective.** Get a risk signal to a responsible human quickly.
-- **Result.** Approved guidance and contacts shown first; the care team paged with essential details only;
+- **Result.** Approved guidance and contacts shown first; simulated delivery of essential details, with a separate acknowledgement;
   backup notified when the acknowledgment deadline passes or a delivery fails.
 - **Never.** Clear an alert. Only the responsible clinician accepts and resolves it, and the run does not
   resume automatically.
@@ -111,6 +111,8 @@ incomparable or uncertain, both frame numbers and a reason. Flag missing origina
   with an explicit digest confirmation. Trainees work staged teaching cases. Quality staff manage pathway
   status.
 - **Never.** Show unsigned content to patients, or sign without the digest.
+- Surgeons may remove a finding or annotate it with a reason. Numerical changes require source correction.
+  Any annotation or resolution produces a new review digest. Patient text is generated from supported findings.
 
 ### Draft model (optional) · `plasticraft/llm/agents.py`
 

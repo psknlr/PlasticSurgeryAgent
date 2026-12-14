@@ -13,8 +13,12 @@ leaves the system. You can work with it three ways:
 It deploys to **https://plasti.impf.ai**, where people sign in with their impf.ai account (the TaoChronos console's
 accounts); see [Sign-in and deployment](#sign-in-and-deployment).
 
-> **Research prototype.** Every case, person, image, record and passage in this repository is synthetic. Nothing
-> here establishes clinical accuracy or safety, and it is not a medical device. Outputs require clinician review.
+> **Research prototype.** The demo uses synthetic cases and passages, a public 3D reference scan, and simulated
+> notifications and write-back. Do not enter real patient data into the shared demo. Clinical accuracy and safety
+> have not been established. The offline study reader processes only files supplied locally.
+
+[中文修订与验证说明](design/clinical_review_zh.md) · [Repeat the original 25 checks](tools/replay_review.py) ·
+[Offline study example](demo/study_example.json)
 
 ![Architecture](figures/architecture.svg)
 
@@ -63,6 +67,14 @@ python3 -m plasticraft chat --as syn-surgeon-lin --time 2026-12-01T09:00:00+08:0
 python3 -m plasticraft scenarios --all
 ```
 
+## Offline research replay
+
+Run `python -m plasticraft.study demo/study_example.json` to see a coded intake, time-limited retrieval and
+longitudinal outcome report. The optional `study` extra adds local image reading, scale calibration, mask comparison
+and paired landmark measurements. The CLI does not upload data or write to a case. The source labels, clinical
+authorization, annotations, reference masks and externally scored domains must come from the study team.
+[Manifest fields, limits and example commands](design/clinical_review_zh.md).
+
 ## 3D studio
 
 `#/studio` in the workspace implements the PlastiCraft 3D realism review on a public reference head scan:
@@ -95,7 +107,8 @@ python3 -B verify.py
 
 | Directory | Contents | Result |
 |---|---|---|
-| [`demo/`](demo) | Scenario engine (`engine.py --list` shows all 23) and 39 unit tests. They cover the review gate on all seven routine pathways, risk priority, one receipt for duplicate approvals, revisions, access, tools, retrieval, the API and this kit. | 23 scenarios, 144 checks; 39 tests pass on Python 3.10 and 3.13. The 7 API tests skip if FastAPI is absent. |
+| [Demo and tests](demo) | Workflow, review, delivery, retrieval, API, identity and offline study regressions. | 23 scenarios with 144 checks. Run discovery above for the current test count. API and image tests require their optional dependencies. |
+| [Independent replay](tools/replay_review.py) | Run from the repository root using `python -B tools/replay_review.py --strict`. This is also one test in the API suite. | 25 synthetic checks in groups A–H. |
 | [`contracts/`](contracts) | Two JSON Schemas (task envelope, evidence card), the design's two synthetic samples, and `verify.py` with 22 checks of timing, scope, versions and evidence status. Needs `jsonschema` 4.18 or later. | 22/22 |
 | [`design/`](design) | Candidate tools and stop conditions for the seven pathways, role instructions, 30 proposed integration tests, and an index of 43 candidate projects with access and licence notes. | — |
 | [`figures/`](figures) | Editable SVGs: architecture, agent loop, retrieval. | — |
@@ -135,9 +148,9 @@ patient> Show me my results
     may ask you to complete a short breathing questionnaire.
 ```
 
-If a patient writes that they suddenly feel worse, safety guidance comes first, the care team is paged with the
-essentials only, and no tool runs. A backup clinician is paged when the deadline passes. Only a clinician can clear
-an alert.
+When a risk rule fires, safety guidance takes priority. The simulator records primary and backup delivery attempts
+separately from acknowledgement. A failed delivery or missed acknowledgement may require manual intervention.
+An unresolved alert blocks further routine work for that case. No real clinician is paged.
 
 ## REST API
 
@@ -177,7 +190,7 @@ through a transactional outbox keyed by institution, task, revision, action, pay
 
 External workers receive a task envelope (see [`contracts/task_envelope.schema.json`](contracts/task_envelope.schema.json))
 and a signed token. The token grants only the tools that remain after intersecting user rights, policy, the task
-and resource grants. With the design's sample envelope, `photo.qc` 1.2.0 reports `no_scale` and the ruler retake
+and resource grants. With the design's sample envelope, `photo.qc` 1.3.0 reports `no_scale` and the ruler retake
 instruction, while any other tool is refused:
 
 ```json
@@ -219,7 +232,9 @@ Credentials for Claude:
 ant auth login   # or set ANTHROPIC_API_KEY
 ```
 
-If a provider is unavailable or refuses, the system falls back to the rules and records the reason.
+If a provider is unavailable or refuses, the supervisor records the fallback. Model interpretations require review.
+The health endpoint distinguishes requested and configured providers. Per-run metadata also records fallbacks.
+When model adapters are enabled, startup skips the preloaded demo runs to avoid sending any requests during seeding.
 
 ## Sign-in and deployment
 
@@ -235,7 +250,8 @@ workspace. Sign-in uses TaoChronos's console, which is also how chat.impf.ai sig
   Worker's token (`PLASTICRAFT_GATEWAY_TOKEN`). Each request also names the signed-in account (`X-PC-Account`),
   which the Worker takes from the console and never from the browser.
 - **Who you are inside.** In demo mode, a signed-in person picks one of the synthetic identities. Otherwise
-  `PLASTICRAFT_ACCOUNTS` decides which PlastiCraft user each account is.
+  the gateway maps accounts to identities in the configured directory. The default non-demo directory, case
+  store and knowledge base are empty. A mapping alone cannot create a clinician account. Use separate databases.
 
 `.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs two repository secrets:
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the account the console runs in. The console must also list
@@ -247,7 +263,7 @@ README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thin
 | Variable | Default | Purpose |
 |---|---|---|
 | `PLASTICRAFT_DB` | in memory | SQLite file for runs, audit, outbox and receipts |
-| `PLASTICRAFT_DEMO` | `1` | Demo endpoints: token directory, clock control, scenarios, synthetic capture |
+| `PLASTICRAFT_DEMO` | `1` | Use demo identities, cases, clock and endpoints. Setting 0 disables those fixtures. Institution adapters must be supplied separately. |
 | `PLASTICRAFT_SIGNING_SECRET` | random per process | HMAC key for approval signatures (a stand-in for the hospital's signing service) |
 | `PLASTICRAFT_TOKEN_SECRET` | random per process | HMAC key for scoped tool tokens |
 | `PLASTICRAFT_DEV_UNLOCKED` | off | Development only: skip the tool lockfile check. Tools without a passing self-test stay disabled. |

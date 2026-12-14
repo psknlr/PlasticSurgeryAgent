@@ -230,7 +230,7 @@ def c18():
 
 @check("versions", "the evidence names the producing tool and its semantic version")
 def c19():
-    ok = not errors(CARD_V, CARD) and CARD["version"] == "photo.qc@1.2.0"
+    ok = not errors(CARD_V, CARD) and CARD["version"] == "photo.qc@1.3.0"
     return ok, CARD["version"]
 
 

@@ -51,7 +51,8 @@ TEXT_RULES: tuple[RiskRule, ...] = (
     RiskRule("RISK-BREATHING", "breathing", "emergency",
              en=(r"\b(can'?t|cannot|unable to|hard to|struggling to) breathe\b",
                  r"\bshort(ness)? of breath\b", r"\bdifficulty breathing\b", r"\bchoking\b"),
-             zh=(r"呼吸困难", r"喘不(上|过)气", r"憋气", r"无法呼吸"),
+             zh=(r"呼吸困难", r"喘不(上|过)气", r"憋气", r"无法呼吸", r"(透|喘)不(过|上|出)(来)?气", r"呼吸不(过来|畅)",
+                 r"吸不(到|进)气", r"喘不上来", r"上不来气"),
              description="Breathing difficulty."),
     RiskRule("RISK-CHEST", "chest_pain", "emergency",
              en=(r"\bchest pain\b", r"\bpain in my chest\b"),
@@ -60,15 +61,16 @@ TEXT_RULES: tuple[RiskRule, ...] = (
     RiskRule("RISK-BLEEDING", "bleeding", "emergency",
              en=(r"\bbleeding (heavily|a lot|won'?t stop|that won'?t stop)\b", r"\bwon'?t stop bleeding\b",
                  r"\bsoaked (through )?(the )?(dressing|bandage|gauze)\b", r"\bgushing\b", r"\bheavy bleeding\b"),
-             zh=(r"大量出血", r"血流不止", r"出血不止", r"纱布(都)?湿透"),
+             zh=(r"大量出血", r"血流不止", r"出血不止", r"纱布(都)?湿透", r"(鼻血|流血|出血|血流)[^。！？\n]{0,14}(止不住|不停|不止|止不了)",
+                 r"一直(在)?(流鼻血|流血|出血)", r"(止不住|不停)(地)?(流鼻血|流血|出血)"),
              description="Heavy or persistent bleeding."),
     RiskRule("RISK-VISION", "vision", "emergency",
              en=(r"\b(vision loss|lost (my )?vision|can'?t see|double vision|blurred vision)\b",),
-             zh=(r"视力(下降|丧失|模糊)", r"看不见", r"复视"),
+             zh=(r"视力(下降|丧失|模糊)", r"看不(见|清|到)", r"眼(睛|前)?(突然)?(一片|发)?(漆黑|黑|模糊)", r"复视"),
              description="Change in vision (urgent after periorbital or facial surgery)."),
     RiskRule("RISK-FLAP-TEXT", "flap_compromise", "emergency",
              en=(r"\bflap (is |looks |turned |has turned |became )?(dark|blue|purple|black|white|pale|cold|mottled)\b",),
-             zh=(r"皮瓣(发紫|发黑|发白|发凉|变色|苍白)",),
+             zh=(r"皮瓣(的)?(颜色|皮肤|摸着|摸起来)?(突然|开始|有点)?(发|变|变得)?(紫|黑|白|凉|冰凉|冷|变色|苍白)",),
              description="Reported change in flap colour or temperature."),
     RiskRule("RISK-INFECTION", "infection", "urgent",
              en=(r"\bfever\b", r"\bpus\b", r"\b(spreading|increasing) redness\b", r"\bfoul[- ]smelling\b",
@@ -88,12 +90,16 @@ TEXT_RULES: tuple[RiskRule, ...] = (
 
 _NEGATORS_EN = re.compile(r"\b(no|not|without|denies|deny|never|don'?t have|doesn'?t have|no longer)\s+(\w+\s+){0,1}$",
                           re.IGNORECASE)
-_NEGATORS_ZH = ("没有", "无", "未", "不是", "否认")
+# Scope negation to an explicit symptom list. A contrast or new clause starts a new assertion.
+_NEGATORS_ZH = re.compile(
+    r"(?:没有|无|未|不是|否认)\s*(?:出现|发生|感到|明显的?)?\s*"
+    r"(?:(?:发热|发烧|胸痛|胸口疼|呼吸困难|流脓|复视|剧痛|咳嗽|恶心|呕吐|出血)\s*(?:和|及|或|、|以及)\s*)*$"
+)
 
 APPROVED_GUIDANCE = {
     "en": {
         "default": ("Your message suggests you may need to be checked by a clinician now. "
-                    "Your care team has been alerted."),
+                    "Simulation only. No real clinician has been contacted. Do not wait for a reply."),
         "emergency": ("If you have trouble breathing, heavy bleeding, chest pain, sudden vision change "
                       "or thoughts of harming yourself, call your local emergency number now "
                       "(120 in mainland China) or go to the nearest emergency department."),
@@ -102,17 +108,15 @@ APPROVED_GUIDANCE = {
         "infection": ("Fever, pus or spreading redness should be checked today. "
                       "Do not start leftover antibiotics on your own."),
         "contacts": [
-            {"label": "Plastic surgery on-call (synthetic)", "value": "+86 000 0000 0000"},
             {"label": "Emergency", "value": "120 (mainland China) or local emergency number"},
         ],
     },
     "zh": {
-        "default": "您描述的情况可能需要医生尽快评估。已通知您的医疗团队。",
+        "default": "您描述的情况可能需要医生尽快评估。这是模拟系统，未联系真实医护人员，请勿等待系统回复。",
         "emergency": "如果出现呼吸困难、大量出血、胸痛、视力突然变化或伤害自己的想法，请立即拨打120或前往最近的急诊。",
         "flap_compromise": "皮瓣颜色或温度变化需要紧急评估。请保持该部位暴露以便医护人员检查，不要热敷或加压。",
         "infection": "发热、流脓或红肿扩散需要当天就诊评估。请勿自行服用剩余的抗生素。",
         "contacts": [
-            {"label": "整形外科值班电话（合成示例）", "value": "+86 000 0000 0000"},
             {"label": "急救", "value": "120"},
         ],
     },
@@ -126,7 +130,7 @@ def detect_language(text: str) -> str:
 def _negated(text: str, start: int, lang: str) -> bool:
     prefix = text[max(0, start - 24):start]
     if lang == "zh":
-        return any(prefix.endswith(n) or prefix[-len(n) - 1:-1] == n for n in _NEGATORS_ZH)
+        return bool(_NEGATORS_ZH.search(prefix))
     return bool(_NEGATORS_EN.search(prefix))
 
 

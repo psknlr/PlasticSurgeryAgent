@@ -32,8 +32,9 @@ api = ["fastapi>=0.110", "uvicorn>=0.27"]
 contracts = ["jsonschema>=4.18"]
 # Optional Claude planner and draft model; also needs PLASTICRAFT_ALLOW_EXTERNAL_LLM=1.
 claude = ["anthropic>=2.20"]
+study = ["Pillow>=10"]
 # Everything needed to run every test, plus the linter used in development.
-dev = ["plasticraft[api,contracts]", "httpx>=0.27", "pyflakes>=3.0"]
+dev = ["plasticraft[api,contracts,study]", "httpx>=0.27", "pyflakes>=3.0"]
 
 [project.scripts]
 plasticraft = "plasticraft.cli:main"

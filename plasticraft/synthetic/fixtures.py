@@ -322,7 +322,8 @@ def _build_records() -> list[dict[str, Any]]:
                      payload={"surface": [tuple(round(c, 3) for c in p) for p in obs3d["surface"]],
                               "landmarks": {k: tuple(round(c, 3) for c in v) for k, v in obs3d["landmarks"].items()}}))
     # ---------------- SYN-06: facial motion ----------------
-    for key, task, pr, pl, t in (("SMILE", "smile", 0.12, 0.08, "10:05:00"), ("BROW", "brow", 0.010, 0.008, "10:07:00")):
+    for key, task, pr, pl, t in (("SMILE", "smile", 0.12, 0.08, "10:05:00"), ("BROW", "brow", 0.010, 0.008, "10:07:00"),
+                                ("CLOSE", "eye_closure", 0.90, 0.68, "10:09:00")):
         R.append(_record(f"SYN-06-VIDEO-{key}", "SYN-06", "video", "measured", event_at=_ts("2026-11-28", t),
                          first_seen_at=_ts("2026-11-28", "10:20:00"), title=f"Standardized {task} clip",
                          view="frontal", meta={"fps": motion.FPS, "width": 600, "height": 760, "has_scale": False},

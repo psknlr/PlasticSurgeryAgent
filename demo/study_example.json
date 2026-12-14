@@ -1,0 +1,27 @@
+{
+  "approved_for_research": true,
+  "as_of": "2026-12-01T10:00:00+08:00",
+  "index": {
+    "tenant": "SYN-LAB", "patient": "SYN-P1", "procedure": "rhinoplasty", "site": "nose",
+    "available_at": "2025-10-30T09:00:00+08:00", "revision": false, "breathing": "left"
+  },
+  "history": {"goal": "改善鼻通气", "revision": false, "breathing": "left"},
+  "candidates": [
+    {"tenant": "SYN-LAB", "patient": "SYN-P2", "case_id": "SYN-A", "approved": true, "consent": "granted",
+     "procedure": "rhinoplasty", "site": "nose", "revision": false, "breathing": "left",
+     "available_at": "2025-01-02T09:00:00+08:00", "outcome_at": "2026-01-12T09:00:00+08:00",
+     "outcome": "SYN-followed"},
+    {"tenant": "SYN-LAB", "patient": "SYN-P3", "case_id": "SYN-B", "approved": true, "consent": "withdrawn",
+     "procedure": "rhinoplasty", "site": "nose", "available_at": "2025-03-01T09:00:00+08:00"}
+  ],
+  "procedure_at": "2025-11-01T09:00:00+08:00",
+  "visits": [
+    {"at": "2025-10-30T09:00:00+08:00", "available_at": "2025-10-30T10:00:00+08:00",
+     "schnos": [4,3,2,3,2,2,2,2,3,2]},
+    {"at": "2026-05-01T09:00:00+08:00", "available_at": "2026-05-01T12:00:00+08:00",
+     "schnos": [1,2,1,1,2,2,1,1,1,2], "appearance_satisfaction": "recorded", "function_satisfaction": "recorded"},
+    {"at": "2026-11-02T09:00:00+08:00", "available_at": "2026-11-02T12:00:00+08:00",
+     "function_satisfaction": "recorded", "complication": false, "revision": false}
+  ],
+  "photos": []
+}

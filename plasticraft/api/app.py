@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 import os
 import queue
 import re
@@ -39,8 +40,8 @@ from ..identity import AuthError
 from ..retrieval.search import SearchScope
 from ..synthetic.fixtures import render_record, retake_upload
 from ..synthetic import faces, meshes
-from ..system import PlastiCraft
-from ..util import LiveClock, SimClock, parse_ts
+from ..system import PlastiCraft, demo_mode
+from ..util import Clock, LiveClock, SimClock, parse_ts
 from . import views
 from .seed import DEMO_END, seed_demo
 
@@ -50,10 +51,6 @@ STAFF = {Role.SURGEON.value, Role.FOLLOWUP_STAFF.value, Role.RESEARCHER.value, R
          Role.TRAINEE.value}
 CLINICAL = {Role.SURGEON.value, Role.FOLLOWUP_STAFF.value}
 AUDIT_ROLES = {Role.SURGEON.value, Role.QUALITY_OPS.value}
-
-
-def _demo_mode() -> bool:
-    return os.environ.get("PLASTICRAFT_DEMO", "1") not in ("0", "false", "no")
 
 
 ACCOUNT_RE = re.compile(r"usr_[0-9a-z]{26}")  # a TaoChronos account id, as the console's /auth/me gives it
@@ -109,10 +106,13 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
                accounts: Optional[dict[str, str]] = None) -> FastAPI:
     gateway, account_users = gateway_settings(gateway_token, accounts)
     owns_system = system is None
+    demo = demo_mode()
     if system is None:
-        clock: SimClock = LiveClock(sim_time or DEMO_END)
-        system = PlastiCraft(db_path=db_path or os.environ.get("PLASTICRAFT_DB", ":memory:"), clock=clock)
-        if seed and sim_time is None:
+        clock = LiveClock(sim_time or DEMO_END) if demo else Clock()
+        system = PlastiCraft.from_environment(db_path=db_path or os.environ.get("PLASTICRAFT_DB", ":memory:"),
+                                              clock=clock, include_fixtures=demo)
+        if (demo and seed and sim_time is None and system.supervisor.planner.name == "rules"
+                and system.supervisor.draft_model.name == "offline-draft"):
             seed_demo(system)
     sysm = system
 
@@ -123,13 +123,15 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
                 await asyncio.sleep(10)
                 try:
                     await asyncio.to_thread(sysm.escalations.tick)
-                except Exception:  # noqa: BLE001 - keep ticking
-                    pass
+                    await asyncio.to_thread(sysm.approvals.dispatch)
+                except Exception:
+                    logging.getLogger(__name__).exception("Background delivery check failed")
         task = asyncio.create_task(tick_loop())
         try:
             yield
         finally:
             task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
             if owns_system:  # a system passed in by the caller stays the caller's to close
                 sysm.close()
 
@@ -152,12 +154,14 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
             if account is None:
                 raise ApiError(401, "sign_in", "sign in with your impf.ai account")
             request.state.account = account
-            if not _demo_mode():  # the account decides who this is; demo tokens mean nothing here
+            if not demo:  # the account decides who this is; demo tokens mean nothing here
                 user_id = account_users.get(account)
                 p = sysm.identity.user(user_id) if user_id else None
                 if p is None or not sysm.identity.is_active(p.user_id):
                     raise ApiError(403, "no_role", "this account has no PlastiCraft role here; ask an administrator")
                 return replace(p, purposes=list(p.purposes), case_grants=list(p.case_grants))
+        if not demo:
+            raise ApiError(403, "gateway_required", "synthetic bearer identities are disabled")
         if not authorization or not authorization.lower().startswith("bearer "):
             raise ApiError(401, "unauthenticated", "send Authorization: Bearer <token>")
         try:
@@ -196,7 +200,8 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
                           "lockfile_problems": problems},
                 "planner": getattr(sysm.supervisor.planner, "name", "rules"),
                 "draft_model": getattr(sysm.supervisor.draft_model, "name", "offline"),
-                "demo_mode": _demo_mode(), "sign_in": "impf.ai" if gateway else None, "disclaimer": DISCLAIMER}
+                "models": sysm.supervisor.models, "synthetic_fixtures": sysm.include_fixtures,
+                "demo_mode": demo, "sign_in": "impf.ai" if gateway else None, "disclaimer": DISCLAIMER}
 
     @app.get("/v1/whoami", tags=["service"])
     def whoami(request: Request, p: Principal = Depends(principal)):
@@ -205,7 +210,7 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
 
     @app.get("/v1/directory", tags=["service"])
     def directory():
-        if not _demo_mode():
+        if not demo:
             raise ApiError(404, "not_found")
         return {"note": "Synthetic demo identities. In production the identity provider issues tokens.",
                 "users": sysm.identity.directory()}
@@ -225,7 +230,7 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
 
     @app.post("/v1/clock", tags=["service"])
     def set_clock(body: dict = Body(...), p: Principal = Depends(principal)):
-        if not _demo_mode() or not isinstance(sysm.clock, SimClock):
+        if not demo or not isinstance(sysm.clock, SimClock):
             raise ApiError(404, "not_found")
         need_role(p, {Role.SURGEON.value, Role.QUALITY_OPS.value}, "moving the simulated clock")
         mins = float(body.get("advance_minutes", 0))
@@ -234,7 +239,8 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
         sysm.clock.advance(minutes=mins)
         changed = sysm.escalations.tick()
         sysm.store.audit(action="clock.advanced", actor=p.user_id, tenant_id=p.tenant_id, detail={"minutes": mins})
-        return {"now": sysm.clock.now_str(), "escalations_moved_to_backup": [e["escalation_id"] for e in changed]}
+        return {"now": sysm.clock.now_str(), "escalations_moved_to_backup": [e["escalation_id"] for e in changed
+                                            if e["state"] == "backup_notified"]}
 
     # -- cases and records --------------------------------------------------------------------------------------
     @app.get("/v1/cases", tags=["cases"])
@@ -374,7 +380,17 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
 
     @app.get("/v1/runs/{run_id}/previews/{variant_id}.svg", tags=["runs"])
     def preview_svg(run_id: str, variant_id: str, p: Principal = Depends(principal)):
+        with sysm.store.run_lock(run_id):
+            return render_preview(run_id, variant_id, p)
+
+    def render_preview(run_id: str, variant_id: str, p: Principal):
         run = run_or_404(p, run_id)
+        if run["state"] in (S.REJECTED.value, S.CANCELLED.value, S.ESCALATE.value):
+            raise ApiError(410, "gone", "preview unavailable")
+        if run.get("preview_revoked_at") or not sysm.policy.consent_ok(sysm.case(run["case_ref"]), "image_generation")[0]:
+            raise ApiError(410, "gone", "preview consent withdrawn")
+        if sysm.escalations.for_case(p.tenant_id, run["case_ref"]):
+            raise ApiError(409, "active_escalation")
         gen = (sysm.store.kv_get(f"out:{run_id}:R7:generate") or {})
         if gen.get("purged"):
             raise ApiError(410, "gone", "consent withdrawn; previews were deleted")
@@ -388,8 +404,19 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
             if run["state"] != S.RELEASED.value or variant_id not in shown:
                 raise ApiError(404, "not_found")
         rec = sysm.record(output["ref"])
-        svg = render_record(rec, params_override=var["params"], label_override=f"{rec['case_ref']} · preview")
-        svg = svg.replace("</svg>", faces.preview_watermark(var["label"]) + "</svg>")
+        # Keep original pixels outside the confirmed polygon. Add the mandatory label last.
+        original = render_record(rec)
+        changed = render_record(rec, params_override=var["params"])
+        polygon = (output.get("region") or {}).get("polygon")
+        if not original or not changed or not polygon:
+            raise ApiError(409, "missing_preview_region")
+        points = " ".join(f"{float(x)},{float(y)}" for x, y in polygon)
+        # Only embed the changed body. It shares the original renderer's gradients and clip definitions.
+        body = changed.split("</defs>", 1)[1].rsplit("</svg>", 1)[0]
+        svg = (original.rsplit("</svg>", 1)[0]
+               + f'<defs><clipPath id="approved-zone"><polygon points="{points}"/></clipPath></defs>'
+               + f'<g clip-path="url(#approved-zone)">{body}</g>'
+               + faces.preview_watermark(var["label"]) + "</svg>")
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/runs/{run_id}/stream", tags=["runs"])
@@ -582,7 +609,7 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
     def run_scenario(name: str):
         """Runs one acceptance scenario in its own fresh, in-memory system (never against live data)."""
         from ..scenarios import SCENARIOS, run_scenario as _run
-        if not _demo_mode():
+        if not demo:
             raise ApiError(404, "not_found")
         if name not in SCENARIOS:
             raise ApiError(404, "not_found")
@@ -594,7 +621,7 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
 
         The client posts it to ``/v1/runs/{id}/events`` like any capture device would; nothing is stored here.
         """
-        if not _demo_mode():
+        if not demo:
             raise ApiError(404, "not_found")
         need_role(p, CLINICAL, "the demo capture device")
         base = sysm.record(str(body.get("replaces", "")))

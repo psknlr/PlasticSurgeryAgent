@@ -150,6 +150,9 @@ class IndependentReviewer:
                            "status": "open"})
         for c in claims:
             v = self._check_claim(c, P, recomputed, flags, disagreements, issues)
+            if (c.get("clinician") or {}).get("action") == "remove":
+                v["stance"] = Stance.INSUFFICIENT.value
+                v["reasons"].append("Excluded from both reports by the signing clinician.")
             verdicts[c["claim_id"]] = v
             for card in v.pop("_cards"):
                 cards.append(card)
@@ -207,6 +210,11 @@ class IndependentReviewer:
         d = c.get("details") or {}
         if c["kind"] == "change" and d.get("detectable") is False:
             reasons_contra.append("reported as a change although within measurement noise")
+        if c["route"] == "R1" and c["kind"] in ("change", "no_change"):
+            pairs = P["outputs"].get("R1", {}).get("qc", {}).get("pairs", [])
+            if not any(pair["pre"] == d.get("pre_ref") and pair["post"] == d.get("post_ref")
+                       and pair.get("consistent") is True for pair in pairs):
+                reasons_contra.append("photographic pair did not pass comparability checks")
         # knowledge-graph and outcome rules
         concepts = set(c.get("concepts") or []) | concepts_in(c["text"])
         self._kg_rules(c, concepts, source_types, reasons_contra, flags, cards, P)
@@ -215,6 +223,10 @@ class IndependentReviewer:
                 if concept in concepts or (concept == "recommendation" and RECOMMENDATION_RE.search(c["text"])) \
                         or (concept == "clinical_grade" and GRADE_RE.search(c["text"])):
                     reasons_contra.append(why)
+        if c.get("origin") == "draft_model" and d.get("llm"):
+            reasons_insuff.append("A generated interpretation requires independent adjudication.")
+            issues.append({"issue_id": f"ISSUE-LLM-{c['claim_id']}", "type": "unverified_interpretation",
+                           "route": c["route"], "claim_id": c["claim_id"], "text": c["text"], "status": "open"})
         # independent recomputation
         rec = self._recompute(c, P)
         if rec is not None:

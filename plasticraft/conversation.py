@@ -25,7 +25,7 @@ from typing import Any, Optional
 from .agents.writer import LABEL_NAMES
 from .domain import TERMINAL_STATES, Principal, Role, RunState
 from .retrieval.search import SearchScope
-from .risk import detect_language, guidance_for, scan_text
+from .risk import RiskFinding, detect_language, guidance_for, scan_text
 from .util import fmt_ts, parse_ts
 
 S = RunState
@@ -43,11 +43,11 @@ T: dict[str, dict[str, str]] = {
                            "“status”, or “approve” a draft.",
         "greet_trainee": "Ready for a staged teaching case. Say “start” to begin; you answer before any feedback.",
         "greet_staff": "Ready. Ask for “pathways”, or “suspend R7 <reason>” / “enable R7”.",
-        "escalated": "Your care team has been alerted.",
+        "escalated": "Simulated alert recorded.",
         "escalated_staff": "Escalation {esc} raised and routed to {to}; acknowledgement due by {deadline}.",
         "no_case": "Please tell me which case this is about (for example SYN-01).",
         "no_access": "You don't have access to that case.",
-        "preview_requested": "I've sent your request to your care team. A clinician first confirms the area to "
+        "preview_requested": "A simulated request was recorded. A clinician first confirms the area to "
                              "change. A preview is an illustration for discussion — it cannot predict your result.",
         "preview_no_consent": "Previews need your separate consent for image generation, and it isn't on file. Your "
                               "care team can discuss this with you.",
@@ -56,7 +56,7 @@ T: dict[str, dict[str, str]] = {
         "no_summary": "There is no signed summary for you yet. Your care team reviews results before you see them.",
         "summary_intro": "Summary signed by {signer} on {date}:",
         "recorded": "Thank you. I've recorded this in your own words for your care team (patient-reported, {time}).",
-        "forwarded": "I've passed your question to your care team. A clinician checks the answer before you see it.",
+        "forwarded": "A simulated question was recorded. A clinician checks the answer before you see it.",
         "explanation": "Approved information:",
         "help_patient": "I can help with: your signed summary, approved information about your care, recording how "
                         "you feel, a preview request (with consent) and withdrawing consent for previews.",
@@ -66,7 +66,7 @@ T: dict[str, dict[str, str]] = {
         "status_REVIEW_REQUIRED": "A clinician is reviewing the summary.",
         "status_PENDING_APPROVAL": "A clinician is reviewing the summary.",
         "status_RELEASED": "Your signed summary is available — ask me for “my summary”.",
-        "status_ESCALATE": "Your care team has been alerted and will contact you.",
+        "status_ESCALATE": "The simulated alert is open. Contact your clinical team directly.",
         "status_CANCELLED": "This request was stopped. Your care team can start a new one with you.",
         "status_BLOCKED_AUTH": "This request can't continue until your access is confirmed.",
         "status_BUDGET_STOP": "Your care team will continue this review.",
@@ -79,17 +79,17 @@ T: dict[str, dict[str, str]] = {
         "greet_clinician": "已就绪。可输入“review SYN-01 R1 R2 R6 随访”、回答待解决的问题、查询“状态”或“批准”草稿。",
         "greet_trainee": "分阶段教学病例已就绪。输入“开始”。您需先作答，之后才会看到反馈。",
         "greet_staff": "已就绪。可查询“pathways”，或“suspend R7 <原因>”/“enable R7”。",
-        "escalated": "已通知您的医疗团队。",
+        "escalated": "已记录模拟告警。",
         "escalated_staff": "已发起上报 {esc}，发送给 {to}；需在 {deadline} 前确认。",
         "no_case": "请告诉我是哪个病例（例如 SYN-01）。",
         "no_access": "您无权访问该病例。",
-        "preview_requested": "已将您的请求转交医疗团队。医生会先确认需要调整的部位。预览图仅用于沟通示意，无法预测手术结果。",
+        "preview_requested": "已记录模拟请求。医生会先确认需要调整的部位。预览图仅用于沟通示意，无法预测手术结果。",
         "preview_no_consent": "生成预览图需要您单独签署图像生成同意书，目前未见记录。医疗团队可以与您沟通此事。",
         "withdrawn": "已撤回您对图像生成的同意。预览相关工作已停止，不会保存任何预览图。",
         "no_summary": "目前还没有经医生签署的总结。结果会先由医疗团队审核，然后再向您展示。",
         "summary_intro": "{signer} 于 {date} 签署的总结：",
         "recorded": "谢谢。我已按您的原话为医疗团队记录（患者自述，{time}）。",
-        "forwarded": "已将您的问题转交医疗团队。答复经医生审核后才会向您展示。",
+        "forwarded": "已记录模拟问题。答复经医生审核后才会向您展示。",
         "explanation": "经审核的信息：",
         "help_patient": "我可以帮助您：查看已签署的总结、了解经审核的护理信息、记录您的感受、申请预览图（需同意书）以及撤回预览同意。",
         "status_RUNNING": "医疗团队正在审核。",
@@ -98,7 +98,7 @@ T: dict[str, dict[str, str]] = {
         "status_REVIEW_REQUIRED": "医生正在审核总结。",
         "status_PENDING_APPROVAL": "医生正在审核总结。",
         "status_RELEASED": "已签署的总结可以查看了，请说“我的总结”。",
-        "status_ESCALATE": "已通知医疗团队，他们会与您联系。",
+        "status_ESCALATE": "模拟告警尚未解除，请直接联系医护人员。",
         "status_CANCELLED": "该请求已停止。医疗团队可以与您重新发起。",
         "status_BLOCKED_AUTH": "在确认您的访问权限之前，该请求无法继续。",
         "status_BUDGET_STOP": "医疗团队将继续这项审核。",
@@ -149,7 +149,21 @@ PATIENT_EXPLANATIONS: dict[str, dict[str, str]] = {
 }
 
 PREVIEW_RE = re.compile(r"how (i|i'd|i would) (might )?look|preview|simulat|before.?and.?after image|预览|效果图|模拟", re.I)
-WITHDRAW_RE = re.compile(r"withdraw|revoke|stop using my (photo|image)|delete my preview|撤回|撤销|不同意", re.I)
+WITHDRAW_RE = re.compile(
+    r"\b(withdraw|revoke)\b.{0,40}\b(consent|permission|previews?|images?|photos?)\b|"
+    r"stop using my (photo|image)|delete my preview|"
+    r"(?:撤回|撤销|取消|不同意|停止|删除)[^，。！？,!?]{0,16}(?:预览|效果图|生成图|照片|图像|授权|同意)|"
+    r"(?:预览|效果图|照片|图像)[^，。！？,!?]{0,12}(?:撤回|撤销|不同意|删除)|"
+    r"^\s*(?:撤回|撤销|withdraw|revoke)[。.!！\s]*$", re.I)
+
+
+def withdrawing(text: str) -> bool:
+    clauses = re.split(r"[，。！？,!?;；]|\bbut\b|但是", text, flags=re.I)
+    return any(WITHDRAW_RE.search(c) and not re.search(
+        r"不(?:要|想|会|打算)?(?:撤回|撤销|取消|删除)|\b(?:not|never|don't)\s+(?:want to )?(?:withdraw|revoke|delete)",
+        c, re.I) for c in clauses)
+
+
 SUMMARY_RE = re.compile(r"\b(my )?(summary|results?|report)\b|what changed|结果|总结|报告", re.I)
 STATUS_RE = re.compile(r"\bstatus\b|progress|where are we|进度|状态", re.I)
 HELP_RE = re.compile(r"^\s*(help|hi|hello|hey|你好|帮助)\b", re.I)
@@ -252,6 +266,9 @@ class ConversationAgent:
         # 1. safety first, for every role
         findings = scan_text(text, source="conversation")
         if findings:
+            if (conv.get("case_ref") and principal.role in (Role.PATIENT.value, Role.PROXY.value)
+                    and withdrawing(text)):
+                self.sup.withdraw_previews(principal, conv["case_ref"])
             reply = self._escalate(conv, principal, text, findings, lang)
         else:
             reply = self._route(conv, principal, text, lang)
@@ -270,11 +287,10 @@ class ConversationAgent:
         case_ref = conv.get("case_ref")
         esc_ids: list[str] = []
         if case_ref and self._can_see_case(principal, self.sys.case(case_ref)):
-            # Routine work on the case stops: the message is recorded on every open run of the case (each one
-            # escalates, cancels queued work and suppresses previews); one alert per case is raised.
+            # Send the event once. The supervisor cancels sibling runs under a case-level lock.
             closed = {s.value for s in TERMINAL_STATES}
             active = [r for r in self.store.list_runs(case_ref=case_ref, tenant_id=principal.tenant_id, limit=200)
-                      if r["state"] not in closed]
+                      if r["state"] not in closed and r["state"] != S.BLOCKED_AUTH.value]
             n = len(conv["messages"])
             for r in active:
                 st, resp = self.sup.append_events(r["run_id"], principal, [{
@@ -284,7 +300,8 @@ class ConversationAgent:
                     esc_ids += resp["run"].get("escalations", [])
                     if r.get("created_by") == principal.user_id:
                         self._link(conv, r["run_id"])
-            if not active:
+                    break
+            if not esc_ids:
                 case = self.sys.case(case_ref)
                 route = "R7" if PREVIEW_RE.search(text) else case.get("default_route", "R2")
                 purpose = "aesthetic_preview" if route == "R7" else ("followup" if principal.role != Role.TRAINEE.value
@@ -303,12 +320,9 @@ class ConversationAgent:
                               "primary": esc.get("primary") if principal.role in (Role.SURGEON.value,
                                                                                   Role.FOLLOWUP_STAFF.value) else None})
         lines = list(guidance["lines"])
-        if esc_ids:
-            if not any(self._t(lang, "escalated") in ln for ln in lines):
-                lines.append(self._t(lang, "escalated"))
-        else:
-            lines.append({"en": "If you are a patient of this service, call the on-call number below.",
-                          "zh": "如果您是本院患者，请拨打下方值班电话。"}.get(lang, ""))
+        if any(c.get("state") in ("delivery_failed", "manual_required") for c in cards):
+            lines.append("模拟通知未送达或未确认，请直接联系医护人员。" if lang == "zh" else
+                         "Simulated delivery or acknowledgement failed. Contact your clinical team directly.")
         return {"text": "\n".join(lines), "cards": cards}
 
     # -- routing by role -----------------------------------------------------------------------------
@@ -328,8 +342,14 @@ class ConversationAgent:
         if not case_ref:
             return {"text": self._t(lang, "no_case")}
         case = self.sys.case(case_ref)
-        if WITHDRAW_RE.search(text) and principal.role == Role.PATIENT.value:
+        if withdrawing(text) and principal.role in (Role.PATIENT.value, Role.PROXY.value):
             return self._withdraw(conv, principal, case, lang)
+        active = self.sys.escalations.for_case(principal.tenant_id, case_ref)
+        if active:
+            if REPORT_RE.search(text):
+                self._record_report(conv, principal, case, text, lang)
+            g = guidance_for([RiskFinding(**finding) for finding in active["findings"]], lang)
+            return {"text": "\n".join(g["lines"]), "cards": [{"type": "guidance", **g}]}
         if PREVIEW_RE.search(text):
             return self._preview_request(conv, principal, case, lang)
         if STATUS_RE.search(text):
@@ -345,16 +365,7 @@ class ConversationAgent:
         return {"text": self._t(lang, "help_patient")}
 
     def _withdraw(self, conv: dict, principal: Principal, case: dict, lang: str) -> dict:
-        self.sys.update_case(case["case_ref"], {"consents": {"image_generation": {
-            "status": "withdrawn", "recorded_at": self.clock.now_str(), "by": principal.user_id}}})
-        n = len(conv["messages"])
-        for r in self.store.list_runs(case_ref=case["case_ref"], tenant_id=principal.tenant_id):
-            if "R7" in r.get("routes", []) and r["state"] not in {s.value for s in TERMINAL_STATES}:
-                self.sup.append_events(r["run_id"], principal, [{
-                    "event_id": f"EV-{conv['conversation_id']}-{n:03d}-{r['run_id']}-W", "type": "withdrawal",
-                    "payload": {"scope": "image_generation"}}], expected_revision=None, advance=False)
-        self.store.audit(action="consent.withdrawn", actor=principal.user_id, tenant_id=principal.tenant_id,
-                         case_ref=case["case_ref"], detail={"scope": "image_generation", "channel": "conversation"})
+        self.sup.withdraw_previews(principal, case["case_ref"])
         return {"text": self._t(lang, "withdrawn"), "cards": [{"type": "consent", "scope": "image_generation",
                                                                "status": "withdrawn"}]}
 
@@ -393,7 +404,7 @@ class ConversationAgent:
     def _released_for_patient(self, principal: Principal, case: dict) -> Optional[dict]:
         best = None
         for r in self.store.list_runs(case_ref=case["case_ref"], tenant_id=principal.tenant_id, limit=200):
-            if r["state"] == S.RELEASED.value and (r.get("draft") or {}).get("patient"):
+            if r["state"] == S.RELEASED.value and not r.get("preview_revoked_at") and (r.get("draft") or {}).get("patient"):
                 if best is None or (r.get("released_at") or "") > (best.get("released_at") or ""):
                     best = r
         return best
@@ -743,6 +754,8 @@ class ConversationAgent:
 def _parse_orientation(text: str) -> Optional[dict]:
     t = text.lower()
     mirrored = None
+    if re.search(r"unsure|uncertain|not sure|不确定|不清楚", t):
+        return {"mirrored": "unknown", "side": None}
     if re.search(r"not mirrored|no[, ]+not mirrored|unmirrored|未镜像|没有镜像|非镜像", t):
         mirrored = "no"
     elif re.search(r"\bmirrored\b|镜像", t):
@@ -754,7 +767,7 @@ def _parse_orientation(text: str) -> Optional[dict]:
     side = "right" if re.search(r"\bright\b|右", t) else ("left" if re.search(r"\bleft\b|左", t) else None)
     if mirrored is None and side is None:
         return None
-    out: dict[str, Any] = {"mirrored": mirrored or "no"}
+    out: dict[str, Any] = {"mirrored": mirrored or "unknown"}
     if side:
         out["side"] = side
     return out

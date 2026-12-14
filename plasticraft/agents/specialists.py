@@ -401,7 +401,7 @@ def r3_findings(v: BranchView) -> dict:
             text=(f"Locked prediction {cal['lock_id']} (scenario {cal['scenario']}) vs post-operative scan: mean "
                   f"surface distance {m['mean_surface_distance']:.2f} mm, 95th-percentile Hausdorff "
                   f"{m['hausdorff_95']:.2f} mm, mean landmark error {m['landmark_error_mean']:.2f} mm — "
-                  + ("within the validation limits." if ok else "OUTSIDE the validation limits.")),
+                  + ("within the synthetic study limits." if ok else "OUTSIDE the synthetic study limits.")),
             value=m, unit="mm", sources=[cal["observed_ref"], cal["lock_id"]],
             concepts=["calibration", "simulation"], audience="clinician",
             details={"lock_verified": cal["lock_verified"], "checks": cal["checks"],
@@ -614,7 +614,7 @@ def r7_findings(v: BranchView) -> dict:
                 f["claims"].append(new_claim(
                     claim_id=f"C-R7-{r['variant_id']}", route="R7", kind="preview",
                     label=DataLabel.GENERATED_PREVIEW.value,
-                    text=(f"Preview {r['variant_id']} (seed {var.get('seed')}): change confined to the confirmed "
+                    text=(f"Preview {r['variant_id']} (seed {var.get('seed')}): parameter changes reviewed for the confirmed "
                           f"{(gen.get('region') or {}).get('name')} region (protected landmarks moved ≤ "
                           f"{r['protected_max_dev_px']} px); visibly labelled '{var.get('label')}'."),
                     sources=[gen["ref"], r["variant_id"]], concepts=["preview"], audience="both",
@@ -623,7 +623,7 @@ def r7_findings(v: BranchView) -> dict:
                              "region": (gen.get("region") or {}).get("name")}, revision=v.revision))
             else:
                 f["limits"].append(_limit("R7", f"Preview {r['variant_id']} suppressed by the independent "
-                                                f"pixel-protection review: {'; '.join(r.get('reasons', []))}.",
+                                                f"landmark and parameter review: {'; '.join(r.get('reasons', []))}.",
                                           gen.get("ref"), kind="suppressed"))
         f["limits"].append(_limit("R7", "Previews are illustrations, never stored as clinical measurements or "
                                         "evidence of benefit.", kind="scope"))

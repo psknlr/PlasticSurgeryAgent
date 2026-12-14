@@ -55,7 +55,10 @@ def generate_clip(*, task: str = "smile", seed: int = 6, duration_s: float = 4.5
         elif task == "brow":
             params["brow_R"] = peak_R * ic * env
             params["brow_L"] = peak_L * ic * env
-        if blink_at_s is not None and abs(t - blink_at_s) < 0.12:
+        elif task == "eye_closure":
+            params["aperture_R"] = max(0.05, 1.0 - peak_R * env)
+            params["aperture_L"] = max(0.05, 1.0 - peak_L * env)
+        if task != "eye_closure" and blink_at_s is not None and abs(t - blink_at_s) < 0.12:
             closure = 1.0 - abs(t - blink_at_s) / 0.12
             params["aperture_R"] = params["aperture_L"] = max(0.05, 1.0 - closure)
         if i in dropped:

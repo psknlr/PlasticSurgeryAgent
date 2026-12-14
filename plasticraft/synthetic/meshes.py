@@ -50,13 +50,17 @@ def twin_nodes(grid: Optional[dict] = None) -> list[tuple[float, float]]:
     return [(g["x0"] + i * g["h"], g["y0"] + j * g["h"]) for j in range(g["ny"]) for i in range(g["nx"])]
 
 
-def solve_closure(scenario: str = "A", *, params: Optional[dict] = None, grid: Optional[dict] = None) -> dict[str, Any]:
+def solve_closure(scenario: str = "A", *, params: Optional[dict] = None, grid: Optional[dict] = None,
+                  reference_surface: Optional[list] = None) -> dict[str, Any]:
     """Solve the membrane model for one closure scenario. Returns fields and diagnostics."""
     p = {**TWIN_DEFAULTS, **(params or {})}
     g = grid or TWIN_GRID
     nx, ny, h = g["nx"], g["ny"], g["h"]
     nodes = twin_nodes(g)
     N = len(nodes)
+    # This is a height-field membrane approximation. Require a registered, ordered scan.
+    z0 = ([p[2] for p in reference_surface] if reference_surface is not None
+          else [cheek_height(x, y) for x, y in nodes])
     ang = math.radians(p.get("tension_angle_deg", TWIN_SCENARIOS.get(scenario, {}).get("tension_angle_deg", 0.0)))
     tv = (math.cos(ang), math.sin(ang))
     cx, cy = p["defect_center"]
@@ -87,7 +91,10 @@ def solve_closure(scenario: str = "A", *, params: Optional[dict] = None, grid: O
             ii, jj = i + di, j + dj
             if 0 <= ii < nx and 0 <= jj < ny:
                 o = jj * nx + ii
-                lst.append((o, 0.5 * (k[idx] + k[o])))
+                # On the supplied surface penalise gradients per unit of resting edge length.
+                # Flat geometry gives the former uniform-grid stencil exactly.
+                edge_factor = h * h / (h * h + (z0[idx] - z0[o]) ** 2)
+                lst.append((o, 0.5 * (k[idx] + k[o]) * edge_factor))
         nbrs.append(lst)
     free = [idx for idx in range(N) if not fixed[idx]]
     red = [idx for idx in free if ((idx % nx) + (idx // nx)) % 2 == 0]
@@ -126,7 +133,7 @@ def solve_closure(scenario: str = "A", *, params: Optional[dict] = None, grid: O
     outside = [s for s, dflag in zip(strain, in_defect) if not dflag]
     max_strain = max(outside) if outside else 0.0
     imax = max((i for i in range(N) if not in_defect[i]), key=lambda i: strain[i])
-    surface = [(x + ux[i], y + uy[i], cheek_height(x, y)) for i, (x, y) in enumerate(nodes)]
+    surface = [(x + ux[i], y + uy[i], z0[i]) for i, (x, y) in enumerate(nodes)]
     return {
         "scenario": scenario, "params": {kk: (list(v) if isinstance(v, tuple) else v) for kk, v in p.items()},
         "tension_vector": [round(tv[0], 4), round(tv[1], 4)],
@@ -136,7 +143,7 @@ def solve_closure(scenario: str = "A", *, params: Optional[dict] = None, grid: O
         "lid_margin_down_mm": lid_down, "lid_profile": lid,
         "max_strain": max_strain, "max_strain_at": [round(nodes[imax][0], 1), round(nodes[imax][1], 1)],
         "grid": dict(g),
-        "landmarks": _twin_landmarks(nodes, ux, uy, nx, ny),
+        "landmarks": _twin_landmarks(nodes, surface),
     }
 
 
@@ -157,11 +164,10 @@ def _equivalent_strain(ux, uy, nx, ny, h) -> list[float]:
     return out
 
 
-def _twin_landmarks(nodes, ux, uy, nx, ny) -> dict[str, tuple[float, float, float]]:
+def _twin_landmarks(nodes, surface) -> dict[str, tuple[float, float, float]]:
     def at(x, y):
         best = min(range(len(nodes)), key=lambda i: (nodes[i][0] - x) ** 2 + (nodes[i][1] - y) ** 2)
-        bx, by = nodes[best]
-        return (bx + ux[best], by + uy[best], cheek_height(bx, by))
+        return surface[best]
     return {"lid_margin_mid": at(3.0, 30.0), "lateral_canthus": at(30.0, 30.0),
             "malar_point": at(18.0, -8.0), "nasolabial_point": at(-30.0, -20.0)}
 

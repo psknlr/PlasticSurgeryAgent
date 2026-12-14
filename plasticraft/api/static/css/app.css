@@ -116,8 +116,9 @@ textarea { width: 100%; resize: vertical; }
 select { padding-right: 24px; }
 
 /* layout ------------------------------------------------------------------------------------- */
-#app { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100vh; }
-#main { display: grid; grid-template-columns: 284px minmax(0, 1fr) auto; min-height: 0; }
+.research-notice { padding: 5px 12px; font: 600 12px/1.45 var(--font); text-align: center; background: #ffedcc; color: #653911; }
+#app { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); height: 100vh; }
+#main { grid-row: 4; display: grid; grid-template-columns: 284px minmax(0, 1fr) auto; min-height: 0; }
 #main.no-side { grid-template-columns: minmax(0, 1fr) auto; }
 .content { overflow: auto; padding: 18px 24px 80px; min-width: 0; }
 .content:focus { outline: none; }

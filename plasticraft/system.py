@@ -18,6 +18,7 @@ from .agents.supervisor import Supervisor
 from .conversation import ConversationAgent
 from .domain import ROUTE_ORDER, Principal
 from .identity import IdentityService, ScopedTokenSigner
+from .llm import make_draft_model, make_planner
 from .policy import PolicyService
 from .retrieval import KnowledgeBase, KnowledgeGraph
 from .store import Store
@@ -29,16 +30,43 @@ from .util import Clock, SimClock
 PATHWAY_STATUSES = ("enabled", "pilot", "research_only", "suspended", "disabled")
 
 
+def demo_mode() -> bool:
+    return os.environ.get("PLASTICRAFT_DEMO", "1").strip().lower() in ("1", "true", "yes")
+
+
 class PlastiCraft:
+    @classmethod
+    def from_environment(cls, **kwargs: Any) -> "PlastiCraft":
+        """Entrypoint for the server and CLI. Direct construction stays offline for tests."""
+        kwargs.setdefault("include_fixtures", demo_mode())
+        planner, plan_reason = make_planner()
+        draft, draft_reason = make_draft_model()
+        system = cls(planner=planner, draft_model=draft, **kwargs)
+        system.supervisor.models = {
+            "planner": {"requested": os.getenv("PLASTICRAFT_PLANNER", "rules"), "active": planner.name,
+                        "detail": plan_reason},
+            "draft": {"requested": os.getenv("PLASTICRAFT_DRAFT_MODEL", "offline"), "active": draft.name,
+                      "detail": draft_reason},
+        }
+        return system
+
     def __init__(self, *, db_path: str = ":memory:", clock: Optional[Clock] = None, sim_time: Optional[str] = None,
-                 planner: Any = None, draft_model: Any = None, run_self_tests: bool = True,
+                 include_fixtures: bool = True, planner: Any = None, draft_model: Any = None, run_self_tests: bool = True,
                  enforce_lock: Optional[bool] = None, notifier: Optional[Notifier] = None,
                  token_secret: Optional[bytes] = None, signing_secret: Optional[bytes] = None):
         self.clock: Clock = clock or (SimClock(sim_time) if sim_time else Clock())
         self.store = Store(db_path, clock=self.clock)
-        self.identity = IdentityService(self.clock)
+        self.include_fixtures = include_fixtures
+        mode = "synthetic" if include_fixtures else "unpopulated"
+        with self.store.transaction():
+            previous = self.store.kv_get("system:dataset")
+            if (previous and previous != mode) or (not previous and not include_fixtures and
+                                                   self.store.list_runs(limit=1)):
+                raise ValueError("Use separate databases for synthetic and non-demo workspaces.")
+            self.store.kv_set("system:dataset", mode)
+        self.identity = IdentityService(self.clock, include_fixtures=include_fixtures)
         self.policy = PolicyService(self.identity, self.clock, pathway_override=self._pathway_override)
-        self.kb = KnowledgeBase()
+        self.kb = KnowledgeBase() if include_fixtures else KnowledgeBase([])
         self.kg = KnowledgeGraph(self.kb.passages)
         if enforce_lock is None and os.environ.get("PLASTICRAFT_DEV_UNLOCKED") == "1":
             enforce_lock = False
@@ -61,7 +89,7 @@ class PlastiCraft:
 
     # -- cases and records ---------------------------------------------------------------------
     def case(self, case_ref: str) -> Optional[dict]:
-        base = F.cases().get(case_ref)
+        base = F.cases().get(case_ref) if self.include_fixtures else None
         if base is None:
             return None
         override = self.store.kv_get(f"case:{case_ref}") or {}
@@ -83,7 +111,7 @@ class PlastiCraft:
 
     def cases(self, principal: Optional[Principal] = None) -> list[dict]:
         out = []
-        for ref in F.cases():
+        for ref in (F.cases() if self.include_fixtures else {}):
             c = self.case(ref)
             if principal is not None:
                 if c["tenant_id"] != principal.tenant_id or not principal.has_case(ref):
@@ -95,7 +123,7 @@ class PlastiCraft:
         return out
 
     def case_records(self, case_ref: str) -> list[dict]:
-        return F.case_records(case_ref) + self.store.case_records(case_ref)
+        return (F.case_records(case_ref) if self.include_fixtures else []) + self.store.case_records(case_ref)
 
     def record(self, ref: str) -> Optional[dict]:
         case_ref = "-".join(ref.split("-")[:2])
@@ -124,4 +152,5 @@ class PlastiCraft:
         return self.identity.resolve(token)
 
     def close(self) -> None:
+        self.supervisor.close()
         self.store.close()

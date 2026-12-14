@@ -61,7 +61,9 @@ def make_specs(kb: KnowledgeBase, kg: KnowledgeGraph) -> list[ToolSpec]:
             return {"case_ref": case, "stage": st, "released": False, "material": None, "citations": [],
                     "task": None, "feedback": None, "retry_allowed": False, "gaps": gaps}
         spec = stages[st]
-        p = kb.by_id[spec["passage"]]
+        p = kb.by_id.get(spec["passage"])
+        if not p:
+            raise ToolInputError("material_missing", "approved teaching material unavailable")
         out: dict[str, Any] = {"case_ref": case, "stage": st, "released": True, "material": p["text"],
                                "section": p["section"], "citations": [{"passage_id": p["passage_id"],
                                                                        "locator": f"{p['doc_id']} · {p['section']}"}],
@@ -149,7 +151,7 @@ def make_specs(kb: KnowledgeBase, kg: KnowledgeGraph) -> list[ToolSpec]:
                                    "depth": {"type": "integer", "minimum": 1, "maximum": 2}}, ["concept"]),
                  output_schema=obj({"concept": STR, "edges": item, "nodes": item, "assessed_by": item}, ["edges", "nodes"]),
                  permitted_uses=R6_PURPOSES, artifact_kinds=[], output_label="literature", self_test=_kg_self_test),
-        ToolSpec(name="tutor.stage", version="1.1.0", routes=["R6"],
+        ToolSpec(name="tutor.stage", version="1.1.1", routes=["R6"],
                  description="Staged teaching: release only the requested stage, cite it, give feedback with one retry, "
                              "record gaps.",
                  func=tutor_stage,
@@ -168,4 +170,10 @@ def make_specs(kb: KnowledgeBase, kg: KnowledgeGraph) -> list[ToolSpec]:
 
 def specs(knowledge: Any = None) -> list[ToolSpec]:
     kb, kg = (knowledge or (KnowledgeBase(), KnowledgeGraph()))
-    return make_specs(kb, kg)
+    tools = make_specs(kb, kg)
+    if knowledge and not kb.passages:
+        # Run software self-tests against isolated fixtures, never seed them into the active index.
+        tests = {s.name: s.self_test for s in make_specs(KnowledgeBase(), KnowledgeGraph())}
+        for spec in tools:
+            spec.self_test = tests[spec.name]
+    return tools

@@ -315,7 +315,7 @@ export function main(createSession) {
     }
     if (sampleMode) {
       title="公开头模试建";
-      tip="本机使用五张合成缩略图试建。放大仅用于演示，不增加照片细节。";
+      tip="本机使用公开头部扫描的五张渲染缩略图试建。放大仅用于演示，不增加照片细节。";
     }
     text("signal",title); text("hint",tip);
     controls();
@@ -681,7 +681,6 @@ export function main(createSession) {
   video.onloadeddata=controls;
   video.onresize=()=>{ if (stream) {text("pixel",video.videoWidth+" × "+video.videoHeight);box();} };
   new ResizeObserver(()=>{ box(); if (!$("head").hidden) drawTarget(mesh,active()); }).observe($("stage"));
-  if (/^\/face(?:\/|$)/.test(location.pathname)) $("home").href=new URL("../../",import.meta.url).href;
   $("boot").hidden=true; $("studio").hidden=false;
   render();
   fetch(new URL("./canonical_face.json",import.meta.url),{mode:"same-origin",redirect:"error"})

@@ -116,7 +116,8 @@ export function measurementBlock(report, mesh, grades, verified) {
   for (const v of views) {
     if (v.localised !== true || v.rejection_reasons?.length || !within(v.ssim, limits.holdout_ssim, 1) ||
         !within(v.parallax?.pixels, 500, Infinity) || !within(v.parallax?.error_median_mm, 0, limits.holdout_depth_mm) ||
-        ((v.view !== "side" || "landmark_median_mm" in v) && !within(v.landmark_median_mm, 0, limits.holdout_landmark_mm))) {
+        // landmarks are graded on the front and oblique hold-outs only (plasticraft/twin/qa.py: LANDMARK_VIEWS)
+        (v.view !== "side" && !within(v.landmark_median_mm, 0, limits.holdout_landmark_mm))) {
       return "A hold-out view lacks grade A evidence.";
     }
     for (const r of ["nose", "eyes", "lips", "chin"]) {

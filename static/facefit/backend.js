@@ -54,8 +54,6 @@ export function createSession(mode="quick") {
       const {width,height}=image,full=mode==="full",minSize=full?960:540;
       if(save && (Math.max(width,height)>4032 || Math.min(width,height)<minSize))
         return rejected(id,"照片短边至少需要 "+minSize+" 像素，长边最多 4032 像素");
-      if(save && full && list().some(r=>r.id!==id && (r.width!==width||r.height!==height)))
-        return rejected(id,"请保持同一镜头、方向与分辨率");
       detector??=createEstimator().catch(()=>{detector=null;throw Error("无法加载本机识别组件。请确认网络畅通，使用新版 Chrome、Safari 或 Edge 后重试。");});
       const estimator=await detector;
       session();
@@ -65,6 +63,9 @@ export function createSession(mode="quick") {
       const t=auto?nearest(plan,rows,seen):plan.find(t=>t.id===id);
       if(!t) return rejected(id,"没有可用的匹配机位，请选择指定角度单独补拍",seen);
       id=t.id;
+      // Checked once the slot is known: only the photo being replaced may differ in size.
+      if(save && full && list().some(r=>r.id!==id && (r.width!==width||r.height!==height)))
+        return rejected(id,"请保持同一镜头、方向与分辨率",seen);
       const dy=t.yaw-seen.yaw, dp=t.pitch-seen.pitch;
       if(Math.abs(dy)>t.tol_yaw) return rejected(id,"相机向受拍者"+(dy>0?"左":"右")+"侧移动约 "+Math.round(Math.abs(dy))+"°",seen);
       if(Math.abs(dp)>t.tol_pitch) return rejected(id,"请"+(dp>0?"升高":"降低")+"相机约 "+Math.round(Math.abs(dp))+"°",seen);

@@ -2,12 +2,17 @@
 import * as T from "../vendor/three/three.min.js";
 import {parseTwinGlb,verifyAsset} from "../js/twin_evidence.js";
 const report={"schema": "plasticraft.twin/1", "grade": {"grade": "A", "facts": {"check_error_mm": 0.1109, "holdout_depth_mm": 0.0415, "holdout_region_p90_mm": 0.4054, "holdout_ssim": 0.9481, "holdout_landmark_mm": 2.061, "measured_fraction": 0.7725494269589003, "registered_fraction": 1.0}, "worst_region": "lips", "limits": {"A": {"check_error_mm": 0.5, "holdout_depth_mm": 0.5, "holdout_region_p90_mm": 1.0, "holdout_ssim": 0.8, "holdout_landmark_mm": 3.0, "measured_fraction": 0.6, "registered_fraction": 0.9}, "B": {"check_error_mm": 1.0, "holdout_depth_mm": 1.0, "holdout_region_p90_mm": 2.0, "holdout_ssim": 0.7, "holdout_landmark_mm": 4.0, "measured_fraction": 0.4, "registered_fraction": 0.75}}, "at_least": ["holdout_ssim", "measured_fraction", "registered_fraction"], "reasons": ["all grade A limits met"]}, "subject": {"kind": "face", "synthetic": true}, "topology": {"template": "MediaPipe canonical face mesh (Apache-2.0), Loop-subdivided", "level": 3, "vertices": 28881, "triangles": 57472, "landmark_vertices": "vertex i < 468 is face-mesh landmark i at every level"}, "units": {"glb": "metres", "ply": "millimetres", "reports": "millimetres"}, "qa": {"apex_evidence": {"ok": false, "reasons": ["missing low right profile", "missing low left profile", "anterior extreme is inferred or has low confidence", "template tip is inferred or has low confidence", "insufficient direct support in the 3 mm tip neighbourhood"], "retakes": [{"ring": "low", "yaw_deg": -78, "pitch_deg": -16}, {"ring": "low", "yaw_deg": 78, "pitch_deg": -16}], "extreme_vertex": 18176, "radius_mm": 3.0, "local_vertices": 50, "supported_fraction": 0.22, "extreme_supported": false, "template_tip_supported": false}, "camera_coverage": {"ok": true, "reasons": [], "retakes": [], "usable_views": 33, "distinct_views": 33, "excluded_views": 0, "rings": {"low": {"count": 10, "max_gap_deg": 15.27, "views_deg": [[-64.16, -20.47], [-51.29, -23.33], [-36.49, -23.3], [-21.84, -24.08], [-7.58, -23.88], [7.69, -24.45], [22.68, -24.35], [37.07, -23.86], [51.07, -21.5], [65.91, -21.64]]}, "level": {"count": 12, "max_gap_deg": 15.49, "views_deg": [[-77.89, 0.79], [-62.77, -1.39], [-49.4, -2.38], [-35.5, -3.68], [-20.19, -3.6], [-7.31, -3.7], [7.64, -4.35], [21.69, -4.31], [34.98, -3.82], [50.47, -3.02], [63.86, -1.39], [77.79, -0.69]]}, "high": {"count": 11, "max_gap_deg": 26.79, "views_deg": [[-74.1, 19.77], [-47.3, 16.86], [-32.63, 16.9], [-19.82, 15.9], [-6.77, 14.88], [7.86, 15.09], [20.71, 15.65], [33.88, 16.02], [48.07, 17.38], [61.83, 17.28], [74.59, 18.87]]}}, "limits": {"min_views": 20, "min_ring": 5, "min_separation_deg": 6.0, "max_gap_deg": 36.0, "level_pitch_deg": [-10, 12]}}, "grade": {"grade": "A", "facts": {"check_error_mm": 0.1109, "holdout_depth_mm": 0.0415, "holdout_region_p90_mm": 0.4054, "holdout_ssim": 0.9481, "holdout_landmark_mm": 2.061, "measured_fraction": 0.7725494269589003, "registered_fraction": 1.0}, "worst_region": "lips", "limits": {"A": {"check_error_mm": 0.5, "holdout_depth_mm": 0.5, "holdout_region_p90_mm": 1.0, "holdout_ssim": 0.8, "holdout_landmark_mm": 3.0, "measured_fraction": 0.6, "registered_fraction": 0.9}, "B": {"check_error_mm": 1.0, "holdout_depth_mm": 1.0, "holdout_region_p90_mm": 2.0, "holdout_ssim": 0.7, "holdout_landmark_mm": 4.0, "measured_fraction": 0.4, "registered_fraction": 0.75}}, "at_least": ["holdout_ssim", "measured_fraction", "registered_fraction"], "reasons": ["all grade A limits met"]}}, "files": {"twin.glb": "631bd84f52c47c345f2611c15f6b6ffd0e8c9af8b0847a685a38b7d80bf83b78"}, "refine": {"passes": []}};
-const rows=await (await fetch("./sample-views.json")).json();
+let rows = [];
+async function fetchOk(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw Error(url + " " + response.status);
+  return response;
+}
 const $ = (q) => document.querySelector(q);
 const names = { low: "下层", level: "平视", high: "上层" };
 
 function describe(report) {
-  $("#source").textContent = report.subject.synthetic ? "合成样本" : "本地重建";
+  $("#source").textContent = report.subject.synthetic ? "公开扫描渲染样本" : "本地重建";
   const coverage = report.qa.camera_coverage;
   const ok = coverage?.ok === true;
   $("#status").classList.toggle("warn", !ok);
@@ -208,7 +213,7 @@ async function viewer(g) {
 }
 
 async function load() {
-  const bytes=await (await fetch("./sample.glb")).arrayBuffer();
+  const bytes=await (await fetchOk("./sample.glb")).arrayBuffer();
   if (!await verifyAsset(bytes, report.files?.["twin.glb"])) throw Error();
   const g = parseTwinGlb(bytes);
   if (report.schema !== "plasticraft.twin/1" || report.units?.glb !== "metres" || g.extras.units !== "metres" ||
@@ -238,6 +243,8 @@ function show(i) {
  $('#why').textContent=r.ok?(i>35?'独立核验照。该图像不参与几何拟合和纹理融合。':'通过单帧与机位检查。还需复核整组照片的对焦、标定与实际相机方位。'):i===0?'人脸在本帧的有效范围不足。换到稍靠前的角度，保留下颌及标定卡。':i===11?'未能稳定检测到侧脸。向正面移回一小步，停稳后再拍摄。':'拍摄方位偏离目标。相机向受拍者右侧移动，保持当前高度。';
  document.querySelectorAll('#slots button').forEach((b,j)=>{b.setAttribute('aria-pressed',i===j);b.classList.toggle('sel',i===j);});
 }
+async function photos() {
+ rows = await (await fetchOk("./sample-views.json")).json();
 for(let g=0;g<4;g++){
  const div=document.createElement('div');
  div.innerHTML='<span>'+['低位','平视','高位','核验'][g]+'</span>'; if(g===3)div.className='held';
@@ -247,5 +254,11 @@ for(let g=0;g<4;g++){
  b.onclick=()=>show(i);div.append(b)}
  $('#slots').append(div)
 }
-show(17);$('#down').onclick=()=>document.querySelector('main').scrollIntoView();
+show(17);
+}
+photos().catch(() => {
+  $("#why").classList.add("bad");
+  $("#why").textContent = "示例照片未能加载。请刷新页面，或从采集页重新打开。";
+});
+$('#down').onclick=()=>document.querySelector('main').scrollIntoView();
 $('#return').onclick=()=>document.querySelector('main').scrollIntoView();

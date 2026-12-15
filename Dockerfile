@@ -1,5 +1,5 @@
 # PlastiCraft's API and workspace server, as deploy/cloudflare runs it in a Cloudflare container behind the Worker that
-# signs people in at the workspace's own hostname (SITE_URL; plasti.impf.ai is the public capture page on GitHub Pages).
+# serves plasti.impf.ai (SITE_URL): the public capture page, and the workspace for people it has signed in.
 # The Worker starts it with PLASTICRAFT_GATEWAY_TOKEN and sends that token
 # with every request it forwards; the server answers nothing else (plasticraft/api/app.py, GatewayOnly). The demo's data
 # are synthetic and live in memory: a container that went to sleep starts again from the seeded demo.

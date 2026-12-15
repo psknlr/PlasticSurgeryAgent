@@ -7,6 +7,10 @@ Every downloaded file is checked against ``web/facefit/assets.lock.json``. Each 
 * the face landmark model from the URL the twin worker pins (``plasticraft/twin/models.py``);
 * the guide, the sample head and its views, which were made for this project, from this repository's
   published ``gh-pages`` copy.
+
+``--workspace`` adds the signed-in workspace's own files (``plasticraft/api/static``) under ``static/``, for the one
+Cloudflare Worker that serves both at plasti.impf.ai (``deploy/cloudflare``): the capture page keeps ``/`` and
+``static/facefit/``, the workspace's files sit beside them, and the files both use must be the same bytes.
 """
 from __future__ import annotations
 
@@ -78,7 +82,7 @@ def copy(src: Path, dst: Path) -> None:
     shutil.copyfile(src, dst)
 
 
-def stage(root: Path, assets: Path | None, cname: str | None = None) -> None:
+def stage(root: Path, assets: Path | None, cname: str | None = None, workspace: bool = False) -> None:
     dest = root / "static/facefit"
     for name in CODE:
         copy(SOURCE / name, dest / name)
@@ -109,9 +113,27 @@ def stage(root: Path, assets: Path | None, cname: str | None = None) -> None:
     nested = dest / "index.html"
     html = nested.read_text(encoding="utf-8")
     nested.write_text(html.replace("./static/facefit/", "./"), encoding="utf-8")
+    if workspace:
+        add_workspace(root)
+        return
     (root / ".nojekyll").touch()
     if cname:  # GitHub Pages keeps a custom domain only while the published tree carries this file
         (root / "CNAME").write_text(cname + "\n", encoding="ascii")
+
+
+def add_workspace(root: Path) -> None:
+    """The workspace's files under ``root/static``, beside the capture page's. A file the capture page already
+    has there (three.js, the twin evidence script) must be byte for byte the workspace's own."""
+    for src in sorted(STATIC.rglob("*")):
+        if "__pycache__" in src.parts or src.is_dir():
+            continue
+        dst = root / "static" / src.relative_to(STATIC)
+        if dst.exists() or dst.is_symlink():
+            if dst.is_symlink() or not dst.is_file() or dst.read_bytes() != src.read_bytes():
+                raise ValueError(f"static/{src.relative_to(STATIC).as_posix()} differs between the capture page "
+                                 "and the workspace")
+            continue
+        copy(src, dst)
 
 
 def main() -> None:
@@ -119,16 +141,20 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True, help="a new static site directory")
     parser.add_argument("--assets", type=Path, help="offline cache of the public static/facefit assets")
     parser.add_argument("--cname", help="custom domain to keep when this tree is published to GitHub Pages")
+    parser.add_argument("--workspace", action="store_true",
+                        help="add the signed-in workspace's files, for the Cloudflare Worker (deploy/cloudflare)")
     args = parser.parse_args()
     out = args.out.absolute()
     if out.exists() or out.is_symlink():
         parser.error("Use a new output directory")
     if args.cname is not None and not HOST.fullmatch(args.cname):
         parser.error("--cname takes a host name such as example.org")
+    if args.cname is not None and args.workspace:
+        parser.error("--cname is for GitHub Pages; the Worker's hostname is deploy/cloudflare's SITE_URL")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         built = Path(tmp) / "dist"
-        stage(built, args.assets, args.cname)
+        stage(built, args.assets, args.cname, workspace=args.workspace)
         built.rename(out)
     print(f"Ready: {out}")
 

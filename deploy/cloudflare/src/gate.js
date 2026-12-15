@@ -1,13 +1,16 @@
-// PlastiCraft's signed-in workspace (deploy.sh sets its hostname from SITE_URL) — the Worker's answers, apart from the
-// container the API runs in (index.js); tested under Node (test/gate.test.mjs).
+// PlastiCraft at one hostname (deploy.sh: SITE_URL, plasti.impf.ai) — the Worker's answers, apart from the container
+// the API runs in (index.js); tested under Node (test/gate.test.mjs).
 //
+//   /, /index.html        the public capture page (web/facefit, built by tools/build_browser.py): for anyone, with no
+//                         sign-in, and the camera allowed; it reads and keeps photographs on the device
 //   /auth/…, /account/…   the TaoChronos console's sign-in, passed on to it through the service binding CONSOLE as
 //                         TaoChronos's own site passes it (cloud/site/src/account.js in psknlr/TaoChronos): the
 //                         browser's origin, fetch metadata, agent, address and account cookies in; the answer and the
 //                         account cookies (__Host-tcs, the session; __Host-tcb, the browser's binding to a code) out.
 //                         `__Host-` cookies have no Domain: a session made here is this origin's and nobody else's
 //   /signin               the sign-in page, for anyone
-//   /static/…             the workspace's files: Cloudflare serves them without this Worker (wrangler.toml, _headers)
+//   /static/…             the files of both: Cloudflare serves them without this Worker (wrangler.toml, _headers)
+//   /workspace            the signed-in workspace's page
 //   everything else       for a signed-in person only. The session is asked of the console (GET /auth/me) and the
 //                         answer kept for a minute: a session ended stops within that minute, and at once on the
 //                         instance its sign-out passed through. Signed out, a page is sent to /signin and an API call
@@ -43,10 +46,21 @@ export const CSP_DOCS = [
   "img-src 'self' data: https://fastapi.tiangolo.com https://cdn.redoc.ly", "font-src 'self' https://fonts.gstatic.com",
   "connect-src 'self'", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'",
 ].join("; ");
+// The capture page's own policy, the one its HTML carries (web/facefit/index.html), and no framing: only this origin's
+// files, WebAssembly for the face model, the camera's frames as blob: media, and no requests anywhere else.
+export const CSP_CAPTURE = [
+  "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "connect-src 'self'", "img-src 'self' blob: data:",
+  "media-src 'self' blob:", "style-src 'self' 'unsafe-inline'", "object-src 'none'", "base-uri 'none'",
+  "form-action 'none'", "frame-ancestors 'none'",
+].join("; ");
 // Everything else the API answers (JSON, event streams, SVG renders) is never a page to run anything in.
 export const CSP_DATA = "default-src 'none'; frame-ancestors 'none'; sandbox";
+// What a page may ask the browser for: nothing, or this origin's camera (the capture page, and the workspace's own
+// photograph capture). No page here uses a microphone: the capture page's spoken cues only play.
+export const NO_DEVICES = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+export const CAMERA = "camera=(self), microphone=(), geolocation=(), payment=(), usb=()";
 
-export function secured(res, env, csp) {
+export function secured(res, env, csp, devices = NO_DEVICES) {
   const out = new Response(res.body, res);
   out.headers.delete("Set-Cookie");
   out.headers.set("Strict-Transport-Security", `max-age=${Number(env.HSTS_MAX_AGE) || 86400}`);
@@ -54,7 +68,7 @@ export function secured(res, env, csp) {
   out.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   out.headers.set("X-Frame-Options", "DENY");
   out.headers.set("Cross-Origin-Opener-Policy", "same-origin");
-  out.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+  out.headers.set("Permissions-Policy", devices);
   out.headers.set("Content-Security-Policy", csp);
   return out;
 }
@@ -159,6 +173,9 @@ export async function signedIn(request, env, deps = {}) {
 }
 
 // ------------------------------------------------------------------ the routes
+/** The workspace's page: where the sign-in page sends a person by default (plasticraft/api/static/js/next.js). */
+export const WORKSPACE = "/workspace";
+
 /** A page the browser navigates to (not a script's call): it may be sent on to /signin. */
 function navigation(request) {
   if (!["GET", "HEAD"].includes(request.method)) return false;
@@ -177,11 +194,12 @@ function foreign(request, url) {
   return Boolean(origin) && origin !== url.origin;
 }
 
-/** One of the workspace's own pages, from the static files, never kept by a cache. */
-async function page(request, env, path) {
+/** One of the site's pages, from the static files, never kept by a cache. */
+async function page(request, env, path, csp = CSP_PAGE, devices = NO_DEVICES) {
+  if (!["GET", "HEAD"].includes(request.method)) return secured(json({ error: "method" }, 405, { Allow: "GET, HEAD" }), env, CSP_DATA);
   const res = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: "GET" }));
-  if (!res.ok) return json({ error: "not_found" }, 404);
-  const out = secured(new Response(request.method === "HEAD" ? null : res.body, res), env, CSP_PAGE);
+  if (!res.ok) return secured(json({ error: "not_found" }, 404), env, CSP_DATA);
+  const out = secured(new Response(request.method === "HEAD" ? null : res.body, res), env, csp, devices);
   out.headers.set("Content-Type", "text/html; charset=utf-8");
   out.headers.set("Cache-Control", "no-store");
   return out;
@@ -203,6 +221,7 @@ export async function route(request, env, deps = {}) {
   if (url.pathname.startsWith("/auth/") || url.pathname === "/account" || url.pathname.startsWith("/account/")) {
     return ACCOUNT_PATH.test(url.pathname) ? proxy(request, env, url, deps) : json({ error: "not_found" }, 404);
   }
+  if (url.pathname === "/" || url.pathname === "/index.html") return page(request, env, "/index.html", CSP_CAPTURE, CAMERA);
   if (url.pathname === "/signin") return page(request, env, "/static/signin.html");
 
   let account;
@@ -215,12 +234,12 @@ export async function route(request, env, deps = {}) {
   if (!account) {
     if (navigation(request)) {
       const next = url.pathname + url.search;
-      return secured(new Response(null, { status: 302, headers: { Location: next === "/" ? "/signin" : `/signin?next=${encodeURIComponent(next)}`, "Cache-Control": "no-store" } }), env, CSP_DATA);
+      return secured(new Response(null, { status: 302, headers: { Location: next === WORKSPACE ? "/signin" : `/signin?next=${encodeURIComponent(next)}`, "Cache-Control": "no-store" } }), env, CSP_DATA);
     }
     return secured(json({ error: "sign_in", reason: "sign in with your impf.ai account at /signin" }, 401), env, CSP_DATA);
   }
   if (foreign(request, url)) return secured(json({ error: "origin", reason: "changes are taken from this site's own pages only" }, 403), env, CSP_DATA);
-  if (url.pathname === "/" || url.pathname === "/index.html") return page(request, env, "/static/index.html");
+  if (url.pathname === WORKSPACE) return page(request, env, "/static/index.html", CSP_PAGE, CAMERA);
 
   // the API's: everything the browser sent, less its cookies and any X-PC-… header of its own, with the account
   const headers = new Headers(request.headers);

@@ -1,7 +1,7 @@
 // Pure timing and geometry rules from the standalone capture station.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { advice, nextTarget, stable, stableSamples } from "../../plasticraft/api/static/guided/guide.js";
+import { advice, autoShot, nextTarget, stable, stableSamples, TRIES } from "../../plasticraft/api/static/guided/guide.js";
 
 const result = {ok: true, yaw: -8, pitch: 2, roll: 0};
 
@@ -17,6 +17,17 @@ test("automatic shutter needs consecutive, fresh, settled observations over at l
   }
   assert.equal(stableSamples(history, result, 2600).length, 1);
   assert.equal(stableSamples(history, result, 500).length, 1);
+});
+
+test("the station's shutter fires by itself only when on, settled, rested, at an empty slot, before two misses", () => {
+  const history = [0, 250, 500].reduce((h, ms) => stableSamples(h, result, ms), []);
+  const ready = {on: true, history, now: 3000, cooldown: 2000, saved: false, misses: 0};
+  assert.equal(autoShot(ready), true);
+  assert.equal(TRIES, 2);
+  assert.equal(autoShot({...ready, misses: 1}), true);
+  for (const change of [{on: false}, {history: history.slice(1)}, {now: 1999}, {saved: true}, {misses: TRIES}]) {
+    assert.equal(autoShot({...ready, ...change}), false, JSON.stringify(change));
+  }
 });
 
 test("a sweep through a valid angular window cannot trigger an automatic shot", () => {

@@ -35,8 +35,8 @@ function fixture(t){
     hidden:false,getElementById:id=>el[id],createElement:()=>new Element(),createElementNS:()=>new Element(),
   });
   Object.assign(el.video,{videoWidth:1920,videoHeight:1080,clientWidth:360,clientHeight:320});
-  const requests=[], events=[], tracks=[], saved=[];
-  let queued=null, clock=1000, override=null, pendingPreview=null;
+  const requests=[], events=[], tracks=[], saved=[], tries=[];
+  let queued=null, clock=1000, override=null, pendingPreview=null, refusals=0;
   const mediaDevices={
     async getUserMedia(request){
       requests.push(request);
@@ -73,11 +73,14 @@ function fixture(t){
       state:()=>({mode,targets:plan,shots,...evaluate(mode,Object.values(shots))}),
       async inspect(blob,id,{save}){
         if(!save && pendingPreview) await pendingPreview;
+        const seen={id,yaw:0,pitch:0,roll:0,face_box:[.125,.2,.25,.6]};
         if(save){
+          tries.push(id);
+          if(refusals>0){refusals--;return {...seen,ok:false,reasons:["整幅画面失焦或曝光异常，请调整光线并重新对焦"]};}
           saved.push(id);
           shots[id]={...plan.find(t=>t.id===id),blob};
         }
-        return {ok:true,id,yaw:0,pitch:0,roll:0,face_box:[.125,.2,.25,.6]};
+        return {...seen,ok:true};
       },
       close(){},
     };
@@ -102,8 +105,9 @@ function fixture(t){
     const fire=queued;queued=null;clock+=270;
     await fire();await flush();
   }
-  return {el,click,open,frame,selected,requests,events,tracks,saved,stream,document,
-    intercept:handler=>{override=handler;},defer:p=>{pendingPreview=p;}};
+  return {el,click,open,frame,selected,requests,events,tracks,saved,tries,stream,document,
+    intercept:handler=>{override=handler;},defer:p=>{pendingPreview=p;},refuse:n=>{refusals=n;},
+    running:()=>!!queued};
 }
 
 test("preselecting either camera is local until consent; quick and full have distinct defaults",async t=>{
@@ -120,26 +124,29 @@ test("preselecting either camera is local until consent; quick and full have dis
   assert.ok(el.video.srcObject);
 });
 
-test("a live swap closes the old lens first, clears green and pauses the automatic shutter",async t=>{
+test("a live swap closes the old lens first and clears green; the new framing must hold still before a shot",async t=>{
   const {el,open,click,frame,selected,requests,tracks,events,saved}=fixture(t);
   await open();selected("user");
   assert.equal(el.video.classList.mirrored,true);
   await frame();await frame();await frame();
+  assert.deepEqual(saved,["quick-front"]);
+  // Moments after a shot the shutter rests, so green alone does not take the next one.
+  await frame();await frame();await frame();
   assert.equal(el.signal.textContent,"很好，可以了");
-  el.auto.checked=true;
+  assert.equal(saved.length,1);
   click("rearLens");await flush();
   selected("environment");
   assert.deepEqual(events,["request user","stop user","request environment"]);
   assert.equal(requests[1].video.facingMode.exact,"environment");
   assert.equal(requests[1].audio,false);
   assert.equal(el.video.classList.mirrored,false);
-  assert.equal(el.auto.checked,false);
+  assert.equal(el.auto.checked,true);
   assert.ok(!el.stage.classList.aligned);
   await frame();await frame();
   assert.notEqual(el.signal.textContent,"很好，可以了");
+  assert.equal(saved.length,1);
   await frame();
-  assert.equal(el.signal.textContent,"很好，可以了");
-  assert.deepEqual(saved,[]);
+  assert.equal(saved.length,2);
   click("stop");
   assert.equal(el.video.srcObject,null);
   assert.ok(tracks.every(track=>track.readyState==="ended"));
@@ -206,7 +213,7 @@ test("camera refusal never starts video or blocks the local photo importer",asyn
   assert.equal(el.capture.disabled,false);
 });
 
-test("stale preview from the previous camera cannot turn the new framing green",async t=>{
+test("stale preview from the previous camera can neither turn the new framing green nor fire the shutter",async t=>{
   const {el,open,click,frame,defer,saved}=fixture(t);
   await open();await frame();await frame();
   let release;
@@ -220,8 +227,9 @@ test("stale preview from the previous camera cannot turn the new framing green",
   assert.deepEqual(saved,[]);
   await frame();await frame();
   assert.notEqual(el.signal.textContent,"很好，可以了");
+  assert.deepEqual(saved,[]);
   await frame();
-  assert.equal(el.signal.textContent,"很好，可以了");
+  assert.deepEqual(saved,["quick-front"]);
 });
 
 test("only the selfie preview reflects an off-centre face within the video, including letterboxing",async t=>{
@@ -259,18 +267,94 @@ test("playback failure releases the unusable track and restores the working lens
   selected("user");
 });
 
-test("device disconnect disables automatic capture; an old ended callback cannot close its replacement",async t=>{
-  const {el,tracks,open,click}=fixture(t);
+test("device disconnect stops the camera and keeps the shutter setting; an old ended callback cannot close its replacement",async t=>{
+  const {el,tracks,open,click,running,saved}=fixture(t);
   await open();
   const oldEnd=tracks[0].onended;
   click("rearLens");await flush();
   oldEnd();
   assert.equal(el.video.srcObject.getVideoTracks()[0],tracks[1]);
-  el.auto.checked=true;
   tracks[1].readyState="ended";
   tracks[1].onended();
   assert.equal(el.video.srcObject,null);
-  assert.equal(el.auto.checked,false);
+  assert.equal(running(),false);
+  assert.deepEqual(saved,[]);
+  assert.equal(el.auto.checked,true);
   assert.ok(!el.notice.hidden && el.notice.textContent);
   assert.ok(!el.capture.disabled);
+});
+
+test("the shutter fires by itself once the angle has been right and still for half a second",async t=>{
+  const {el,open,frame,saved}=fixture(t);
+  await open();
+  assert.equal(el.auto.checked,true);
+  assert.equal(el.toggle.hidden,false);
+  await frame();await frame();
+  assert.deepEqual(saved,[]);
+  assert.equal(el.hint.textContent,"角度已对准，保持不动即自动拍摄。");
+  await frame();
+  assert.deepEqual(saved,["quick-front"]);
+  assert.equal(el.count.textContent,"1 / 9 张");
+  assert.equal(el.notice.textContent,"照片已收录，请移至下一机位。");
+});
+
+test("automatic capture walks the whole set, then closes the camera without replacing a photograph",async t=>{
+  const {el,open,frame,saved,tries,running}=fixture(t);
+  await open();
+  for (let i=0;i<80 && running();i++) await frame();
+  assert.equal(saved.length,9);
+  assert.equal(new Set(saved).size,9);
+  assert.deepEqual(tries,saved);
+  assert.equal(el.count.textContent,"9 / 9 张");
+  assert.equal(el.video.srcObject,null);
+  assert.equal(running(),false);
+});
+
+test("switched off, nothing is taken by itself; switched on, it waits for a fresh half second",async t=>{
+  const {el,open,frame,saved}=fixture(t);
+  await open();
+  el.auto.checked=false;el.auto.onchange();
+  for (let i=0;i<6;i++) await frame();
+  assert.deepEqual(saved,[]);
+  assert.equal(el.signal.textContent,"很好，可以了");
+  assert.equal(el.hint.textContent,"请保持不动，点击拍摄。");
+  assert.equal(el.auto.checked,false);
+  el.auto.checked=true;el.auto.onchange();
+  assert.notEqual(el.signal.textContent,"很好，可以了");
+  await frame();await frame();
+  assert.deepEqual(saved,[]);
+  await frame();
+  assert.deepEqual(saved,["quick-front"]);
+});
+
+test("two failed automatic tries pause it at that slot; a tap still works and switching it on again re-arms it",async t=>{
+  const {el,open,frame,click,saved,tries,refuse}=fixture(t);
+  await open();refuse(9);
+  await frame();await frame();await frame();
+  assert.deepEqual(tries,["quick-front"]);
+  assert.match(el.notice.textContent,/^未保存。/);
+  assert.doesNotMatch(el.notice.textContent,/暂停/);
+  for (let i=0;i<6 && tries.length<2;i++) await frame();
+  assert.equal(tries.length,2);
+  assert.match(el.notice.textContent,/此机位暂停自动拍摄/);
+  for (let i=0;i<10;i++) await frame();
+  assert.equal(tries.length,2);
+  assert.equal(el.signal.textContent,"很好，可以了");
+  assert.equal(el.hint.textContent,"自动拍摄未通过，请按提示调整后点击拍摄。");
+  assert.equal(el.auto.checked,true);
+  refuse(0);
+  click("capture");await flush();
+  assert.deepEqual(saved,["quick-front"]);
+  // The next slot is armed again; two refusals pause it there too.
+  refuse(2);
+  for (let i=0;i<20 && tries.length<5;i++) await frame();
+  assert.equal(tries.length,5);
+  assert.equal(saved.length,1);
+  for (let i=0;i<10;i++) await frame();
+  assert.equal(tries.length,5);
+  // Switching it off and on again re-arms the slot.
+  el.auto.checked=false;el.auto.onchange();el.auto.checked=true;el.auto.onchange();
+  for (let i=0;i<8 && saved.length<2;i++) await frame();
+  assert.equal(tries.length,6);
+  assert.equal(saved.length,2);
 });

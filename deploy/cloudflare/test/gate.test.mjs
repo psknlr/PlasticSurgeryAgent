@@ -1,9 +1,11 @@
 // The Worker's answers (src/gate.js), with the console, the static files and the container played here.
 //   node --test deploy/cloudflare/test/*.test.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { ACCOUNT_PATH, CSP_DATA, CSP_DOCS, CSP_PAGE, accountCookies, route } from "../src/gate.js";
+import { ACCOUNT_PATH, CAMERA, CSP_CAPTURE, CSP_DATA, CSP_DOCS, CSP_PAGE, NO_DEVICES, WORKSPACE, accountCookies, route } from "../src/gate.js";
+import { WORKSPACE as SIGNED_IN_PAGE } from "../../../plasticraft/api/static/js/next.js";
 
 const SITE = "https://workspace.example";
 const TOKEN = "A".repeat(43);
@@ -96,11 +98,35 @@ test("what the console does not take is refused here", async () => {
   assert.equal((await r.json()).error, "unavailable");
 });
 
+test("the capture page is everyone's: no sign-in, no question to the console, its own policy and the camera", async () => {
+  const { env, deps, asked } = world();
+  for (const [path, cookie] of [["/", ""], ["/index.html", ""], ["/", signedInCookie]]) {
+    const res = await route(get(path, { "Sec-Fetch-Mode": "navigate", Cookie: cookie }), env, deps);
+    assert.equal(res.status, 200, path);
+    assert.equal(asked.assets.at(-1), "/index.html", "the capture page's entry, not the workspace's");
+    assert.equal(res.headers.get("Content-Security-Policy"), CSP_CAPTURE);
+    assert.equal(res.headers.get("Permissions-Policy"), CAMERA);
+    assert.equal(res.headers.get("Cache-Control"), "no-store");
+    assert.equal(res.headers.get("X-Frame-Options"), "DENY");
+  }
+  assert.equal(asked.console.length, 0);
+  assert.equal(asked.forward.length, 0);
+  const head = await route(new Request(SITE + "/", { method: "HEAD" }), env, deps);
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  const post = await route(new Request(SITE + "/", { method: "POST", body: "{}" }), env, deps);
+  assert.equal(post.status, 405);
+  assert.equal(asked.forward.length, 0, "a page's address is not the API's");
+});
+
 test("signed out: pages go to the sign-in page, API calls are told to sign in, nothing reaches the API", async () => {
   const { env, deps, asked } = world();
-  const home = await route(get("/", { "Sec-Fetch-Mode": "navigate" }), env, deps);
+  const home = await route(get(WORKSPACE, { "Sec-Fetch-Mode": "navigate" }), env, deps);
   assert.equal(home.status, 302);
-  assert.equal(home.headers.get("Location"), "/signin");
+  assert.equal(home.headers.get("Location"), "/signin", "the sign-in page goes to the workspace by default");
+  assert.equal(SIGNED_IN_PAGE, WORKSPACE);
+  const deep = await route(get("/workspace?case=SYN-01", { "Sec-Fetch-Mode": "navigate" }), env, deps);
+  assert.equal(deep.headers.get("Location"), "/signin?next=%2Fworkspace%3Fcase%3DSYN-01");
   const docs = await route(get("/docs?tag=runs", { Accept: "text/html,application/xhtml+xml" }), env, deps);
   assert.equal(docs.headers.get("Location"), "/signin?next=%2Fdocs%3Ftag%3Druns");
   for (const cookie of ["", "__Host-tcs=short", `__Host-tcs=${"C".repeat(43)}`]) {
@@ -115,6 +141,7 @@ test("signed out: pages go to the sign-in page, API calls are told to sign in, n
   assert.equal(page.status, 200);
   assert.deepEqual(asked.assets, ["/static/signin.html"]);
   assert.equal(page.headers.get("Content-Security-Policy"), CSP_PAGE);
+  assert.equal(page.headers.get("Permissions-Policy"), NO_DEVICES, "signing in needs no camera");
   assert.equal(page.headers.get("Cache-Control"), "no-store");
   assert.match(page.headers.get("Strict-Transport-Security"), /max-age=86400/);
 });
@@ -134,10 +161,12 @@ test("signed in: the API gets the account and none of the browser's cookies or X
   assert.equal(res.headers.get("Content-Security-Policy"), CSP_DATA);
   const docs = await route(get("/docs", { Cookie: signedInCookie }), env, deps);
   assert.equal(docs.headers.get("Content-Security-Policy"), CSP_DOCS);
-  const home = await route(get("/", { Cookie: signedInCookie, "Sec-Fetch-Mode": "navigate" }), env, deps);
+  const home = await route(get(WORKSPACE, { Cookie: signedInCookie, "Sec-Fetch-Mode": "navigate" }), env, deps);
   assert.equal(home.status, 200);
   assert.equal(asked.assets.at(-1), "/static/index.html");
   assert.equal(home.headers.get("Content-Security-Policy"), CSP_PAGE);
+  assert.equal(home.headers.get("Permissions-Policy"), CAMERA, "the workspace photographs a capture itself");
+  assert.equal(asked.forward.length, 2, "the workspace's page is the Worker's, not the API's");
 });
 
 test("a session is asked about once a minute, and forgotten when a sign-out passes", async () => {
@@ -183,4 +212,71 @@ test("plain http is sent to https", async () => {
   assert.equal(res.headers.get("Location"), "https://workspace.example/v1/cases?x=1");
   const local = await route(new Request("http://localhost:8787/v1/cases"), env, deps);
   assert.equal(local.status, 401, "wrangler dev serves http: no redirect there");
+});
+
+// ------------------------------------------------------------------ the files Cloudflare serves without the Worker
+/** _headers as Cloudflare reads it: rules of a path and its lines; "Name: value" sets, "! Name" removes. */
+function headerRules(text) {
+  const rules = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("/")) rules.push({ path: line, set: [], unset: [] });
+    else if (line.startsWith("! ")) rules.at(-1).unset.push(line.slice(2).trim());
+    else {
+      const at = line.indexOf(":");
+      rules.at(-1).set.push([line.slice(0, at).trim(), line.slice(at + 1).trim()]);
+    }
+  }
+  return rules;
+}
+
+/** The headers a file gets: every matching rule in order, each removing then setting; a header set again appends. */
+function headersFor(rules, path) {
+  const out = new Headers();
+  const seen = new Set();
+  for (const rule of rules) {
+    const pattern = new RegExp(`^${rule.path.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+    if (!pattern.test(path)) continue;
+    for (const name of rule.unset) out.delete(name);
+    for (const [name, value] of rule.set) {
+      if (seen.has(name.toLowerCase())) out.append(name, value);
+      else { out.set(name, value); seen.add(name.toLowerCase()); }
+    }
+  }
+  return out;
+}
+
+test("the files Cloudflare serves carry the Worker's own policies: the workspace's, and the capture page's", () => {
+  const rules = headerRules(readFileSync(new URL("../_headers", import.meta.url), "utf8"));
+  for (const path of ["/static/js/app.js", "/static/index.html", "/static/signin.html", "/static/vendor/three/three.min.js"]) {
+    const h = headersFor(rules, path);
+    assert.equal(h.get("Content-Security-Policy"), CSP_PAGE, path);
+    assert.equal(h.get("Permissions-Policy"), CAMERA, path);
+    assert.equal(h.get("X-Frame-Options"), "DENY", path);
+    assert.equal(h.get("Strict-Transport-Security"), "max-age=86400", path);
+  }
+  for (const path of ["/static/facefit/index.html", "/static/facefit/sample.html", "/static/facefit/main.js",
+    "/static/facefit/wasm/vision_wasm_internal.wasm"]) {
+    const h = headersFor(rules, path);
+    assert.equal(h.get("Content-Security-Policy"), CSP_CAPTURE, path);
+    assert.equal(h.get("Permissions-Policy"), CAMERA, path);
+    assert.equal(h.get("X-Content-Type-Options"), "nosniff", path);
+  }
+  const pdf = headersFor(rules, "/static/facefit/guide.pdf");
+  assert.equal(pdf.get("Content-Security-Policy"), null, "a browser's PDF viewer runs under no page's policy");
+  assert.equal(pdf.get("X-Frame-Options"), "DENY");
+  assert.equal(headersFor(rules, "/index.html").get("Content-Security-Policy"), null, "the Worker serves the entry (run_worker_first)");
+});
+
+test("the capture page's policy is the one its own HTML carries, and nothing frames it", () => {
+  for (const page of ["index.html", "sample.html"]) {
+    const html = readFileSync(new URL(`../../../web/facefit/${page}`, import.meta.url), "utf8");
+    const meta = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+    assert.equal(CSP_CAPTURE, `${meta}; frame-ancestors 'none'`, page);
+  }
+  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  const first = JSON.parse(config.match(/^run_worker_first = (\[.*\])$/m)[1]);
+  for (const path of ["/", "/index.html", "/signin", WORKSPACE]) assert.ok(first.includes(path), path);
+  assert.ok(!first.some((p) => p.startsWith("/static")), "the files are Cloudflare's to serve");
 });

@@ -677,7 +677,10 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
     if os.path.isfile(os.path.join(STATIC, "index.html")):
         app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+        # The workspace's page. /workspace is its address behind the Cloudflare Worker, which serves the public capture
+        # page at / (deploy/cloudflare); here both answer it, so the sign-in page's link works in either place.
         @app.get("/", include_in_schema=False)
+        @app.get("/workspace", include_in_schema=False)
         def index():
             return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-store"})
 

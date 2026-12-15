@@ -46,6 +46,19 @@ nav a{font-size:14px;font-weight:520;gap:6px}
 .workspace{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(376px,1fr);gap:18px;align-items:start}
 .panel,#review{background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:0 3px 10px #24423704;padding:20px}
 .camera{position:sticky;top:12px;padding:10px;min-width:0}
+.lensBar,.lenses{display:flex;align-items:center;gap:6px}
+.lensBar{justify-content:space-between;padding:0 4px 9px 9px;font-size:13px;color:#42665e}
+.lenses{gap:3px;background:#edf3f0;padding:3px;border-radius:12px;flex-shrink:0}
+.lenses button{background:transparent;color:#43645d;border:1px solid transparent;min-height:40px;font-size:14px;padding:7px 13px;gap:5px;border-radius:10px}
+.lenses button[aria-pressed="true"]{background:#fff;color:#086453;border-color:#b2d6cb;box-shadow:0 1px 3px #122c2210}
+.lenses button:disabled:not([aria-pressed="true"]){opacity:.58}
+#lensLock{font-size:13px;margin:0 8px 10px}
+#video.mirrored{transform:scaleX(-1)}
+@media(max-width:410px){
+  .lensBar{font-size:12px;padding:0 0 7px 4px}
+  .lenses button{font-size:13px;padding:7px 8px;gap:3px}
+  .lenses button svg{width:16px;height:16px}
+}
 .stage{height:clamp(330px,49dvh,548px);position:relative;isolation:isolate;background:radial-gradient(ellipse at 48% 47%,#184b46,#102f30 74%);color:#fff;overflow:hidden;border-radius:13px}
 #head,#video,#still{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #video,#still{background:#0b2727}

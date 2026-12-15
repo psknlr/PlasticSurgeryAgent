@@ -1,5 +1,6 @@
 // Browser-only capture. JPEG pixels and result blobs stay in memory on this tab.
 import { createVoice, instruction, phrases } from "./voice.js";
+import { cameraDenied, openCamera, release } from "./camera.js";
 
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value || ""; };
@@ -148,11 +149,15 @@ async function demoPhoto(row,min) {
   } finally { bitmap.close(); canvas.width=canvas.height=0; }
 }
 
-function main(createSession) {
+export function main(createSession) {
   let app=createSession("quick"), state=app.state(), index=0, mesh=null;
   let sampleMode=false, consent=false, waiting=false, busy=false, cancel=false, selected=false, sessionOpen=true;
   let epoch=0, stream=null, timer, history=[], cooldown=0, last=null, result=null, dispose=null;
   const video=$("video"), dialog=$("confirm");
+  let preference="user", camera=null, changing=false;
+  const shotCameras=new Map();
+  const pinned=()=>state.mode==="full" ? shotCameras.values().next().value : null;
+  const lensName=side=>side==="user" ? "前置" : side==="environment" ? "后置" : "系统";
   const locked=()=>busy || waiting || dialog.open;
   const active=()=>state.targets[index];
   const minSide=()=>state.mode === "quick" ? 540 : 960;
@@ -222,6 +227,8 @@ function main(createSession) {
     if (locked()) return;
     const change=()=>{
       stop(); app.close(); consent=false; sampleMode=false;
+      shotCameras.clear();
+      if (mode!==state.mode) preference=mode==="quick" ? "user" : "environment";
       invalidate(); $("errors").hidden=true; $("errorList").replaceChildren(); notice();
       app=createSession(mode); state=app.state(); index=0; selected=false; render();
     };
@@ -231,6 +238,14 @@ function main(createSession) {
 
   function controls() {
     const disabled=busy || waiting;
+    const pin=pinned(), selectedLens=camera ? camera.facing : preference;
+    $("lensBar").hidden=sampleMode;
+    $("lensLock").hidden=!pin;
+    text("lensState",waiting ? (changing ? "切换中…" : "开启中…") : pin ? "本组已锁定" : stream ? "切换镜头" : "选择镜头");
+    for (const [id,lens] of [["frontLens","user"],["rearLens","environment"]]) {
+      $(id).setAttribute("aria-pressed",String(selectedLens===lens));
+      $(id).disabled=disabled || sampleMode || !!pin;
+    }
     for (const id of ["quick","full","import","remove"]) $(id).disabled=disabled;
     $("reset").disabled=disabled || (!consent && !sampleMode && !Object.keys(state.shots).length);
     $("voice").hidden=sampleMode;
@@ -240,8 +255,8 @@ function main(createSession) {
     $("import").disabled=disabled || sampleMode;
     $("remove").disabled=disabled || sampleMode;
     $("capture").disabled=disabled || sampleMode || !!stream && video.readyState<2;
-    text("cameraLabel",waiting ? "等待授权…" : !stream ? "开启相机" : saved() ? "重拍此张" : steady(history) ? "拍摄" : "手动试拍");
-    $("stop").hidden=!stream; $("stop").disabled=busy;
+    text("cameraLabel",waiting ? (changing ? "切换中…" : "开启中…") : !stream ? "开启相机" : saved() ? "重拍此张" : steady(history) ? "拍摄" : "手动试拍");
+    $("stop").hidden=!stream && !waiting; $("stop").disabled=busy;
     $("remove").hidden=!saved() || !!stream;
     $("toggle").hidden=!stream; $("auto").disabled=disabled || !!saved();
     if (saved()) $("auto").checked=false;
@@ -265,7 +280,9 @@ function main(createSession) {
     if (el.hidden) return;
     const w=video.clientWidth,h=video.clientHeight,k=Math.min(w/video.videoWidth,h/video.videoHeight);
     const W=video.videoWidth*k, H=video.videoHeight*k;
-    Object.assign(el.style,{left:((w-W)/2+b[0]*W)+"px",top:((h-H)/2+b[1]*H)+"px",width:b[2]*W+"px",height:b[3]*H+"px"});
+    // Mirror the overlay with the preview, leaving raw image pixels and pose signs alone.
+    const x=camera?.facing==="user" ? 1-b[0]-b[2] : b[0];
+    Object.assign(el.style,{left:((w-W)/2+x*W)+"px",top:((h-H)/2+b[1]*H)+"px",width:b[2]*W+"px",height:b[3]*H+"px"});
     el.classList.toggle("good",last.ok && steady(history));
   }
 
@@ -374,7 +391,7 @@ function main(createSession) {
     $("head").hidden=!!stream || !still.hidden;
     if (!$("head").hidden) drawTarget(mesh,t);
     $("stage").classList.toggle("live",!!stream);
-    text("mode",stream ? "实时取景" : saved() ? "本机照片" : "角度示意");
+    text("mode",stream ? (camera?.facing==="user" ? "前置 · 镜像预览" : lensName(camera?.facing)+"相机") : saved() ? "本机照片" : "角度示意");
     text("pixel",stream ? video.videoWidth+" × "+video.videoHeight : saved() ? saved().width+" × "+saved().height : "");
     updatePose(null);
   }
@@ -384,12 +401,18 @@ function main(createSession) {
     if (shooting) voice.beginCapture(); else voice.hush();
   }
 
+  function detach() {
+    const previous=stream; stream=camera=null;
+    release(previous);
+    video.srcObject=null;
+    video.classList.toggle("mirrored",false);
+  }
+
   function stop(shooting=false) {
     reset(shooting);
+    waiting=changing=false;
     $("auto").checked=false;
-    const previous=stream; stream=null;
-    previous?.getTracks().forEach(track=>track.stop());
-    video.srcObject=null;
+    detach();
     if (sessionOpen) render();
   }
 
@@ -398,29 +421,71 @@ function main(createSession) {
     if (stream && !locked() && !document.hidden) timer=setTimeout(preview,delay);
   }
 
-  async function start() {
-    if (locked()) return;
-    if (!navigator.mediaDevices?.getUserMedia || !isSecureContext) {
+  function chooseLens(side) {
+    if (locked() || pinned() || sampleMode || camera?.facing===side) return;
+    if (stream) return start(side);
+    preference=side;
+    notice(); controls();
+  }
+  $("frontLens").onclick=()=>chooseLens("user");
+  $("rearLens").onclick=()=>chooseLens("environment");
+
+  async function start(side=preference) {
+    if (locked() || !consent || sampleMode || !sessionOpen || document.hidden) return;
+    const devices=navigator.mediaDevices;
+    if (!devices?.getUserMedia || !isSecureContext) {
       notice("当前浏览器不支持相机。请使用 HTTPS 并允许相机权限，或直接导入照片。"); return;
     }
-    reset(); notice(); waiting=true; controls();
-    const token=epoch;
-    try {
-      const media=await navigator.mediaDevices.getUserMedia({
-        video:{facingMode:{ideal:"environment"},width:{ideal:3840},height:{ideal:2160}},audio:false
-      });
-      if (token!==epoch || document.hidden) { media.getTracks().forEach(t=>t.stop()); return; }
-      stream=media;
-      const track=media.getVideoTracks()[0];
+    const previous=camera;
+    reset(); notice(); waiting=true; changing=!!previous;
+    $("auto").checked=false;
+    // Release first: many mobile devices cannot use both cameras concurrently.
+    detach(); render();
+    const token=epoch, active=()=>token===epoch && sessionOpen && !document.hidden;
+    async function connect(target,prior,pin) {
+      const acquired=await openCamera(devices,target,{previous:prior,pin,active});
+      if (!acquired) return false;
+      const {media,track}=acquired;
+      if (!active()) { release(media); return false; }
+      stream=media; camera=acquired.camera;
       track.onended=()=>{ if (stream===media) { stop(); notice("相机已断开，请重新开启。"); } };
+      video.classList.toggle("mirrored",camera.facing==="user");
       video.srcObject=media; video.hidden=false;
       await video.play();
-      if (token!==epoch) return;
+      if (!active()) return false;
+      if (track.readyState==="ended") throw Error("相机已断开");
+      preference=camera.facing || target;
       render();
-      if (track.getSettings?.().facingMode==="user") notice("已选择前置相机。为避免镜像，请优先使用未镜像的后置相机照片。");
-    } catch {
-      if (token===epoch) { stop(); notice("无法使用相机。请检查浏览器权限，也可直接导入照片。"); }
-    } finally { waiting=false; controls(); schedule(); }
+      return true;
+    }
+    try {
+      if (!await connect(side,previous,pinned())) return;
+      if (!camera.facing) notice("浏览器未提供镜头方向，正在使用系统相机。请确认取景。");
+      else if (camera.facing!==side) notice(lensName(side)+"镜头不可用，已打开"+lensName(camera.facing)+"相机。");
+      else if (previous) notice("已切换到"+lensName(side)+"相机。已拍照片保留，请重新对准。",true);
+    } catch (e) {
+      if (!active()) return;
+      detach();
+      if (previous && !cameraDenied(e)) {
+        try {
+          if (await connect(preference,null,previous))
+            notice(lensName(side)+"镜头不可用，已恢复原相机。请确认取景后再拍摄。");
+          return;
+        } catch {
+          if (!active()) return;
+        }
+      }
+      stop();
+      notice(cameraDenied(e) ? "相机访问被拒绝，请允许相机权限或直接导入照片。" :
+        pinned() ? "原镜头不可用，请重新连接同一镜头。已拍照片仍保留。" :
+        "无法打开相机。请检查设备或选择其他镜头，也可导入照片。");
+    } finally {
+      if (token===epoch) {
+        waiting=changing=false;
+        if (!active()) stop();
+        else { controls(); schedule(); }
+      }
+    }
   }
 
   async function preview() {
@@ -456,6 +521,7 @@ function main(createSession) {
 
   async function take(files,decode=photo) {
     if (locked() || (!stream && !files?.length)) return;
+    const liveCamera=files ? null : camera;
     reset(!files); busy=true; cancel=false;
     const token=epoch, id=active().id, batch=files?.length>1;
     const auto=!!files && (batch || (state.mode === "quick" && !selected && !saved()));
@@ -474,6 +540,10 @@ function main(createSession) {
           const result=await app.inspect(bytes,id,{save:true,auto});
           if (!result.ok) throw Error(result.reasons?.map(s=>instruction(s,state.mode==="quick")).join(" · ") || "未满足当前机位条件，请重新拍摄。");
           accepted++;
+          if (state.mode==="full") {
+            if (liveCamera) shotCameras.set(result.id,liveCamera);
+            else shotCameras.delete(result.id);
+          }
           invalidate();
           state=app.state();
           const matched=state.targets.findIndex(t=>t.id===result.id);
@@ -589,6 +659,7 @@ function main(createSession) {
     if (list.length && consent && !sampleMode) take(list);
   };
   $("remove").onclick=()=>ask("移除当前照片？","本机已生成的预览和采集包也会清空。已下载的文件不受影响。","移除",()=>{
+    shotCameras.delete(active().id);
     app.remove(active().id); invalidate(); state=app.state(); selected=true; render(); notice();
   });
   $("auto").onchange=()=>{ history=[]; updatePose(last); };
@@ -608,6 +679,7 @@ function main(createSession) {
   });
   window.addEventListener("pageshow",e=>{ if (e.persisted) location.reload(); });
   video.onloadeddata=controls;
+  video.onresize=()=>{ if (stream) {text("pixel",video.videoWidth+" × "+video.videoHeight);box();} };
   new ResizeObserver(()=>{ box(); if (!$("head").hidden) drawTarget(mesh,active()); }).observe($("stage"));
   $("boot").hidden=true; $("studio").hidden=false;
   render();

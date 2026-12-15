@@ -37,7 +37,7 @@ MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/fa
 LIMIT = 32 * 1024 * 1024
 HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 CODE = (
-    "archive.js", "backend.js", "fit.js", "fit_geometry.js", "fit_texture.js", "index.html",
+    "archive.js", "backend.js", "camera.js", "fit.js", "fit_geometry.js", "fit_texture.js", "index.html",
     "main.js", "pixels.js", "policy.js", "pose.js", "viewer.js", "sample.html", "sample.js",
     "style.css", "credits.txt", "voice.js", "voice_clips.js",
 )

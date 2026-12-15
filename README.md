@@ -8,7 +8,8 @@ leaves the system. You can work with it three ways:
 - **in conversation**: patients, proxies, clinicians, trainees and quality staff, in the terminal or the browser;
 - **through a REST API**: server-sent events, plus a task API for external workers;
 - **in a visual clinical workspace**: landmark overlays, wound series, flap monitoring, lit 3D surface maps,
-  motion trajectories, evidence graphs and labelled previews, plus a 3D studio that renders skin realistically.
+  motion trajectories, evidence graphs and labelled previews, plus a 3D studio that renders skin realistically and
+  metric 3D twins of the face reconstructed from phone photographs.
 
 It deploys to **https://plasti.impf.ai**, where people sign in with their impf.ai account (the TaoChronos console's
 accounts); see [Sign-in and deployment](#sign-in-and-deployment).
@@ -80,6 +81,79 @@ The R3 and R5 surfaces use the same renderer, with a skin preview, and R7 opens 
 The head is *Infinite, 3D Head Scan* by Lee Perry-Smith (CC BY 3.0, via three.js). three.js is MIT. Both are
 vendored by `tools/vendor_3d.sh`, which pins versions and checksums.
 
+## 3D twins from phone photographs
+
+A *twin* is a metric 3D model of a patient's face. It is reconstructed on the clinic's own CPU from about forty
+photographs taken with an ordinary phone, and it reports how far it can be trusted.
+[design/photo_to_twin.md](design/photo_to_twin.md) explains the design and what the 24 public projects in
+*Multi-view 3D reconstruction with a smartphone* contribute to it. It also reports the measured results.
+
+![The twin viewer showing a bench twin with its grade and evidence](design/figures/twin_viewer.jpg)
+
+- **Capture** (`#/capture/<case>`). Consent comes first. The printed kit has a ChArUco scale card and a separate
+  check strip (`tools/twin_kit.py`). The photographs are three rings of 12 stills at 0.45–0.7 m plus three
+  hold-outs, and each one is checked for sharpness and exposure as it arrives. The browser re-encodes every
+  photograph, which drops its EXIF, and hashes it. The server refuses a frame that still carries EXIF or that the
+  manifest does not name.
+- **Reconstruction** (`plasticraft/twin/`, one module per stage):
+  - frame quality, then camera poses with COLMAP (pycolmap) and the metric scale from the card;
+  - MediaPipe landmarks, which place one fixed-topology face template, so vertex *i* is the same anatomical point
+    on every twin;
+  - photometric refinement on quadric patches, then the appearance bake;
+  - export as GLB in three levels of detail, PLY and `twin.json`.
+- **Evidence and grade.** The hold-out photographs and the check strip never shape the twin. They set its grade (A,
+  B or C) against fixed limits on:
+  - the strip's error;
+  - depth and image similarity against the hold-out photographs;
+  - landmark distance;
+  - the share of frames the cameras registered;
+  - the share of the surface the photographs measured.
+
+  Each vertex is marked *measured* or *inferred* and has a confidence.
+- **Viewer** (`#/twin/<id>`):
+  - six renderings: photoreal, as photographed, shape, confidence, provenance and regions;
+  - seven standard views;
+  - a measuring tool, which refuses a grade C twin;
+  - each hold-out photograph beside the twin rendered from the same camera, with their colour difference and the
+    parallax depth;
+  - the grade with its evidence.
+
+  The demo seeds a finished twin for case SYN-01, so the viewer works without the toolchain.
+
+The bench has exact ground truth: four synthetic phone captures of a public head scan, three handheld and one on a
+tripod. On it:
+
+- the median surface error was 0.07–0.08 mm, and the 95th percentile 0.88–0.95 mm;
+- size was right to within 0.05 %;
+- every twin graded A, in about 4 minutes on a 4-core CPU.
+
+The bench has one subject who never moves, so it favours the method. The design note lists what it cannot show.
+
+The API server needs none of the reconstruction packages. Without them it still accepts and checks captures and
+serves finished twins, and it answers a reconstruction request with `501`. The worker's packages are NumPy, SciPy,
+OpenCV, pycolmap and MediaPipe (BSD and Apache-2.0), hash-locked for CPython 3.12 on x86-64 Linux. OpenCV and
+MediaPipe also load `libgl1`, `libglib2.0-0`, `libegl1` and `libgles2`. To install them, fetch the face landmark
+model (checked against its pinned SHA-256), render a bench capture and reconstruct it:
+
+```bash
+pip install --require-hashes -r deploy/requirements-twin.txt
+```
+
+```bash
+python -m plasticraft.twin fetch-models
+```
+
+```bash
+python -m plasticraft.twin.bench --out bench1 --seed 1 --scenario handheld
+```
+
+```bash
+python -m plasticraft.twin run bench1/capture --out twin1 --truth bench1/truth
+```
+
+Rendering the bench needs Node with Playwright and Chromium. To measure repeatability, reconstruct three captures
+of one face and run `python -m plasticraft.twin compare twin1 twin2 twin3`.
+
 ## Engineering kit
 
 These are the design's commands (p. 26). Each directory stands on its own.
@@ -95,9 +169,9 @@ python3 -B verify.py
 
 | Directory | Contents | Result |
 |---|---|---|
-| [`demo/`](demo) | Scenario engine (`engine.py --list` shows all 23) and 39 unit tests. They cover the review gate on all seven routine pathways, risk priority, one receipt for duplicate approvals, revisions, access, tools, retrieval, the API and this kit. | 23 scenarios, 144 checks; 39 tests pass on Python 3.10 and 3.13. The 7 API tests skip if FastAPI is absent. |
-| [`contracts/`](contracts) | Two JSON Schemas (task envelope, evidence card), the design's two synthetic samples, and `verify.py` with 22 checks of timing, scope, versions and evidence status. Needs `jsonschema` 4.18 or later. | 22/22 |
-| [`design/`](design) | Candidate tools and stop conditions for the seven pathways, role instructions, 30 proposed integration tests, and an index of 43 candidate projects with access and licence notes. | — |
+| [`demo/`](demo) | Scenario engine (`engine.py --list` shows all 23) and 73 unit tests. They cover the review gate on all seven routine pathways, risk priority, one receipt for duplicate approvals, revisions, access, tools, retrieval, the API, sign-in, this kit and the 3D twins: their contracts, their API and the reconstruction's maths. | 23 scenarios, 144 checks; 73 tests pass on Python 3.10, 3.11 and 3.13. Without FastAPI the 28 API, sign-in and twin API tests skip. Without the reconstruction packages the 8 twin maths tests skip, and without `jsonschema` one schema test skips. |
+| [`contracts/`](contracts) | Four JSON Schemas (task envelope, evidence card, capture manifest, twin report), four synthetic samples, and `verify.py` with 34 checks of timing, scope, versions, evidence status, captures and twins. Needs `jsonschema` 4.18 or later. | 34/34 |
+| [`design/`](design) | Candidate tools and stop conditions for the seven pathways, role instructions, 30 proposed integration tests, an index of 43 candidate projects with access and licence notes, and the photo-to-twin design. | — |
 | [`figures/`](figures) | Editable SVGs: architecture, agent loop, retrieval. | — |
 
 ## Conversation
@@ -173,6 +247,7 @@ through a transactional outbox keyed by institution, task, revision, action, pay
 | Knowledge | `GET /v1/knowledge/search`, `GET /v1/knowledge/graph` |
 | Safety and governance | `GET /v1/escalations`, `POST /v1/escalations/{id}/acknowledge`, `/resolve`, `GET /v1/pathways`, `PUT /v1/pathways/{route}`, `GET /v1/tools`, `GET /v1/tools/{name}` |
 | Cases and media | `GET /v1/cases`, `GET /v1/cases/{ref}`, `GET /v1/records/{ref}`, `GET /v1/artifacts/{id}`, `GET /v1/assets/{ref}.svg`, `GET /v1/runs/{id}/previews/{variant}.svg` |
+| Twins | `GET /v1/twins/protocol`, `POST /v1/twins` (a capture manifest), `PUT /v1/twins/{id}/frames/{file}`, `POST /v1/twins/{id}/reconstruct` (`501` without the reconstruction packages), `GET /v1/twins`, `GET /v1/twins/{id}`, `/report`, `/files/{path}`, `DELETE /v1/twins/{id}` (surgeons) |
 | Service | `GET /v1/healthz`, `/v1/meta`, `/v1/metrics`, `/v1/whoami`, `/v1/clock`, `/v1/scenarios`; demo only: `/v1/directory`, `POST /v1/clock`, `POST /v1/scenarios/{name}/run`, `POST /v1/demo/capture` |
 
 External workers receive a task envelope (see [`contracts/task_envelope.schema.json`](contracts/task_envelope.schema.json))
@@ -251,6 +326,8 @@ README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thin
 | `PLASTICRAFT_SIGNING_SECRET` | random per process | HMAC key for approval signatures (a stand-in for the hospital's signing service) |
 | `PLASTICRAFT_TOKEN_SECRET` | random per process | HMAC key for scoped tool tokens |
 | `PLASTICRAFT_DEV_UNLOCKED` | off | Development only: skip the tool lockfile check. Tools without a passing self-test stay disabled. |
+| `PLASTICRAFT_TWIN_DIR` | a new temporary directory | Where captures, stage results and twins are kept |
+| `PLASTICRAFT_TWIN_MODELS` | `~/.cache/plasticraft/twin` | Where `python -m plasticraft.twin fetch-models` puts the face landmark model |
 | `PLASTICRAFT_PLANNER`, `PLASTICRAFT_DRAFT_MODEL` | `rules`, `offline` | Model providers (see above) |
 | `PLASTICRAFT_GATEWAY_TOKEN` | off | Behind the sign-in gateway: answer only requests with this token in `X-PC-Gateway` and a signed-in account in `X-PC-Account` (32+ characters; the Worker sets it) |
 | `PLASTICRAFT_ACCOUNTS` | none | Outside demo mode behind the gateway: a JSON object mapping each impf.ai account to a PlastiCraft user, `{"usr_…": "U-SURG-01"}`; other accounts are refused |
@@ -269,6 +346,7 @@ README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thin
 | Claimed privileges are stripped; tools are the intersection of rights, policy, task and resource grants | `demo/test_access.py`, `demo/test_api.py` |
 | Tools without a self-test, or whose code differs from the approved lockfile, are disabled | `demo/test_tools.py` |
 | Retrieval reports contrary evidence and exceptions, and refuses out-of-scope, superseded and injected passages | `demo/test_retrieval.py` |
+| A twin's grade follows from its own facts under fixed limits, and a missing fact fails its limit. A capture is refused without consent to reconstruct, with a field the manifest does not define (a name, a place, a device serial), or with a frame that carries EXIF or that the manifest does not name. Only surgeons erase a twin | `demo/test_twin.py`, `demo/test_twin_api.py`, `contracts/verify.py` C23–C34 |
 | Only signed-in impf.ai accounts reach the workspace and API; the server answers its gateway alone, and a browser cannot name the account | `demo/test_signin.py`, `deploy/cloudflare/test/gate.test.mjs` |
 
 ## Repository layout
@@ -280,9 +358,15 @@ plasticraft/            the package (engine: standard library only)
   retrieval/            BM25 + hashed n-gram vectors, rank fusion, rerank, exceptions, knowledge graph
   synthetic/            synthetic cases, images, meshes and motion clips with real geometry
   llm/                  rules, on-premises and Claude providers
+  twin/                 3D twins from phone photographs: capture rules and jobs (standard library), the
+                        reconstruction stages (deploy/requirements-twin.txt), bench/ (synthetic captures with
+                        ground truth)
   api/                  FastAPI service, the web workspace and its sign-in page (static/)
 demo/  contracts/  design/  figures/    the engineering kit (see above)
-deploy/                 hashed lockfiles; cloudflare/: the plasti.impf.ai Worker, its tests and deploy script
+tools/                  vendor_3d.sh (the 3D studio's assets), twin_kit.py (the printed capture kit),
+                        twin_canonical_face.py (the twin's template topology)
+deploy/                 hashed lockfiles (requirements-twin.txt: the reconstruction worker's); cloudflare/: the
+                        plasti.impf.ai Worker, its tests and deploy script
 Dockerfile              the API server's image, as the Worker runs it
 .github/workflows/      ci.yml (tests, the image), deploy.yml (Cloudflare, from main)
 ```
@@ -291,7 +375,7 @@ Development checks:
 
 ```bash
 python3 -m pip install -e ".[dev]"
-python3 -m pyflakes plasticraft demo contracts
+python3 -m pyflakes plasticraft demo contracts tools
 ```
 
 ```bash

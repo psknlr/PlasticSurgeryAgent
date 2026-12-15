@@ -832,3 +832,100 @@ code.receipt { font-size: 11px; overflow-wrap: anywhere; }
 .signin-turnstile:empty { display: none; }
 .signin-codes { font-family: var(--mono); display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; padding: 12px 14px; background: var(--surface-2); border-radius: 8px; margin-bottom: 6px; }
 .signin-foot { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+
+/* 3D twins: viewer, evidence, reconstruction progress ------------------------------------------------------ */
+.twin-grade { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 1px 8px 1px 2px; font-size: 12px; font-weight: 600; background: var(--surface-3); color: var(--ink); white-space: nowrap; }
+.twin-grade b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 11px; color: #fff; background: var(--ink-3); }
+.twin-grade:not(.big) { padding: 1px 2px; }
+.twin-grade.g-A b { background: var(--good-ink); }
+.twin-grade.g-B b { background: var(--info); }
+.twin-grade.g-C b { background: var(--serious); color: var(--ink); }
+.twin-grade.big { font-size: 13px; padding: 3px 12px 3px 3px; }
+.twin-grade.big b { width: 24px; height: 24px; font-size: 13px; }
+.twin-gradebox p { margin: 6px 0; }
+.twin-reasons { margin: 0 0 6px; padding-left: 18px; }
+.twin-sec { border-top: 1px solid var(--line); padding-top: 4px; }
+.twin-sec:first-of-type { border-top: 0; }
+.twin-holdouts { display: grid; gap: 10px; }
+.twin-holdout .kv { grid-template-columns: max-content 1fr; margin: 4px 0 0; }
+.twin-holdout .kv > span { color: var(--ink-2); }
+.twin-holdout .kv > b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.twin .kv > span { color: var(--ink-2); }
+.twin .kv > b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.twin-evidence { display: block; width: 100%; padding: 0; margin-top: 4px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #111; cursor: zoom-in; min-height: 40px; }
+.twin-evidence img { display: block; width: 100%; height: auto; }
+.twin-lightbox { width: min(1500px, 96vw); }
+.twin-lightbox .row { justify-content: space-between; margin-bottom: 8px; }
+.twin-lightbox h2 { margin: 0; font-size: 16px; }
+.twin-lightbox-img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.twin-legend { min-height: 34px; margin-top: 6px; }
+.twin-key { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; }
+.twin-key i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.twin-light input { width: 110px; }
+.twin .mesh3d-marker.hidden { opacity: 0; }
+.twin-stages { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 4px; font-size: 13px; }
+.twin-stages li { display: flex; align-items: center; gap: 8px; color: var(--ink-3); }
+.twin-stages li.done { color: var(--ink-2); }
+.twin-stages li.on { color: var(--ink); font-weight: 600; }
+.twin-stages .dot { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-2); }
+.twin-log { font: 11px/1.45 var(--mono); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
+.ok-text { color: var(--good-ink); }
+.warn-text { color: var(--critical-ink); display: inline-flex; align-items: center; gap: 4px; }
+.strong { font-weight: 600; }
+:root[data-theme="dark"] .ok-text { color: #4cc95e; }
+:root[data-theme="dark"] .warn-text { color: #f08a8a; }
+
+/* phone capture -------------------------------------------------------------------------------------------- */
+.capture { max-width: 920px; }
+.capture-steps { list-style: none; display: flex; gap: 6px; padding: 0; margin: 4px 0 14px; flex-wrap: wrap; }
+.capture-steps li { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-3); padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--surface-2); }
+.capture-steps li .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-3); font-size: 11px; font-weight: 600; }
+.capture-steps li.on { color: var(--ink); font-weight: 600; background: var(--surface-3); }
+.capture-steps li.on .n { background: var(--brand-2); color: var(--brand-2-ink); }
+.capture-steps li.done { color: var(--ink-2); }
+.capture-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
+.capture-card h2 { margin: 0 0 8px; font-size: 18px; }
+.capture-card .row h2 { margin: 0; }
+.capture-scopes { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 10px 0; display: grid; gap: 6px; }
+.capture-scopes legend { font-size: 12px; color: var(--ink-2); padding: 0 4px; }
+label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.4; }
+label.check input { margin-top: 3px; flex: none; width: 16px; height: 16px; }
+label.check.strong { font-weight: 600; margin: 10px 0 4px; }
+.capture-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.capture-kit { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.capture-sheet img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; display: block; }
+.capture-checks { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+.capture-camera { display: grid; gap: 8px; margin-top: 10px; }
+.capture-viewport { position: relative; background: #000; border-radius: 10px; overflow: hidden; max-height: 62vh; display: grid; place-items: center; }
+.capture-video { width: 100%; max-height: 62vh; object-fit: contain; display: block; }
+.capture-guide { position: absolute; right: 8px; top: 8px; width: 120px; background: rgba(0, 0, 0, 0.45); border-radius: 8px; padding: 4px; }
+.capture-dial { width: 100%; height: auto; display: block; }
+.capture-dial .head { fill: none; stroke: #fff; stroke-width: 1.6; }
+.capture-dial .todo { fill: rgba(255, 255, 255, 0.35); }
+.capture-dial .done { fill: #4cc95e; }
+.capture-dial .now { fill: #fff; stroke: #257de0; stroke-width: 2; }
+.capture-say { font-size: 14px; line-height: 1.45; }
+.capture-status { font-size: 13px; min-height: 18px; display: flex; align-items: center; gap: 4px; }
+.capture-controls { display: flex; align-items: center; justify-content: center; gap: 18px; }
+.capture-controls > .ghost { min-width: 120px; }
+.capture-shutter { width: 68px; height: 68px; border-radius: 50%; padding: 5px; border: 3px solid var(--ink); background: var(--surface); display: grid; place-items: center; }
+.capture-shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--brand-2); }
+.capture-shutter:disabled span { background: var(--surface-3); }
+.capture-counter { font-size: 13px; margin: 12px 0 6px; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.capture-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.capture-thumb { margin: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface-2); }
+.capture-thumb img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; background: #000; }
+.capture-thumb figcaption { padding: 4px 6px; display: grid; gap: 3px; font-size: 12px; }
+.capture-thumb select { font-size: 11px; padding: 2px 4px; min-height: 0; width: 100%; }
+.capture-thumb.holdout { border: 2px solid var(--s7); }
+.capture-thumb.skip { opacity: 0.5; }
+.capture-thumb.warn { border-color: var(--serious); }
+.capture-import { margin-top: 10px; }
+.capture-import .btn-link { cursor: pointer; }
+.capture-progress { width: 100%; height: 10px; margin: 10px 0 4px; accent-color: var(--brand-2); }
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 700px) {
+  .capture-kit { grid-template-columns: minmax(0, 1fr); }
+  .capture-card { padding: 12px; }
+  .capture-guide { width: 92px; }
+}

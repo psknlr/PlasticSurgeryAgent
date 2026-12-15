@@ -41,6 +41,7 @@ from ..synthetic.fixtures import render_record, retake_upload
 from ..synthetic import faces, meshes
 from ..system import PlastiCraft
 from ..util import LiveClock, SimClock, parse_ts
+from . import twins as twin_api
 from . import views
 from .seed import DEMO_END, seed_demo
 
@@ -106,7 +107,7 @@ class ApiError(Exception):
 
 def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None, seed: bool = True,
                system: Optional[PlastiCraft] = None, gateway_token: Optional[str] = None,
-               accounts: Optional[dict[str, str]] = None) -> FastAPI:
+               accounts: Optional[dict[str, str]] = None, twin_store: Optional[Any] = None) -> FastAPI:
     gateway, account_users = gateway_settings(gateway_token, accounts)
     owns_system = system is None
     if system is None:
@@ -633,6 +634,13 @@ def create_app(*, db_path: Optional[str] = None, sim_time: Optional[str] = None,
                                 "median_minutes_to_acknowledge": sorted(ack)[len(ack) // 2] if ack else None},
                 "tool_latency_ms": {k: {"n": len(v), "median": sorted(v)[len(v) // 2]} for k, v in
                                     sorted(tool_ms.items())}}
+
+    # -- 3D twins from phone photographs (plasticraft/api/twins.py) -------------------------------------------------
+    store = twin_api.mount(app, system=sysm, principal=principal, need_role=need_role, case_or_404=case_or_404,
+                           error=ApiError, demo_mode=_demo_mode, store=twin_store)
+    if owns_system and seed and sim_time is None and _demo_mode() and not store.list("SYN-LAB"):
+        twin_api.seed_demo_twin(store, tenant_id="SYN-LAB", case_ref="SYN-01", created_by="plasticraft-bench",
+                                now=sysm.clock.now_str())
 
     # -- web workspace ----------------------------------------------------------------------------------------------
     if os.path.isfile(os.path.join(STATIC, "index.html")):

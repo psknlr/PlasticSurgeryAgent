@@ -36,7 +36,7 @@
   <div class="heading">
     <div>
       <h1>三维面部采集</h1>
-      <p>移动相机，保持人物静止。用多角度照片生成可旋转的面部模型。</p>
+      <p id="modeGuide">固定手机，按自己的左右方向转脸。绿框出现时保持不动。</p>
     </div>
     <div class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5q0 7 8 10 8-3 8-10V6ZM8 12l3 3 5-6"/></svg>照片仅在本机处理</div>
   </div>
@@ -70,7 +70,17 @@
           <img id="still" alt="所选机位的本地照片" hidden>
           <video id="video" playsinline muted hidden></video>
           <div id="box" hidden></div>
-          <div class="overlay"><span id="mode">角度示意</span><span id="pixel"></span></div>
+          <div class="overlay">
+            <div class="stageInfo"><span id="mode">角度示意</span><span id="pixel"></span></div>
+            <button type="button" id="voice" aria-label="语音提示" aria-pressed="false" title="点击试听并开启中文拍摄提示">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9h4l5-4v14l-5-4H4Z"/>
+                <path class="waves" d="M16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
+                <path class="mute" d="m17 10 4 4m0-4-4 4"/>
+              </svg>
+              <b id="voiceText">语音提示</b>
+            </button>
+          </div>
           <div class="label"><span id="current"></span><span id="angle"></span></div>
         </div>
         <div class="instructions">
@@ -78,6 +88,7 @@
             <div id="quality" hidden><i></i><i></i><i></i></div>
           </div>
           <p id="hint"></p>
+          <p id="voiceStatus" hidden role="status"></p>
         </div>
         <div class="actions">
           <button id="capture" class="primary">
@@ -118,7 +129,7 @@
           <p id="progress" role="status" hidden></p>
         </section>
         <section class="panel pose">
-          <div class="spread"><h2>相机方位</h2><small>以受拍者左右为准</small></div>
+          <div class="spread"><h2 id="poseTitle">相机方位</h2><small id="poseNote">以受拍者左右为准</small></div>
           <div class="angles">
             <svg id="arc" viewBox="0 0 226 136" role="img" aria-label="相机俯视示意图，外圈为目标，相机实时方位以橙点表示">
               <path d="M17 42 A98 98 0 0 0 209 42" fill="none" stroke="#c5d5d1" stroke-width="2"/>
@@ -129,13 +140,13 @@
                 <ellipse cx="113" cy="24" rx="16" ry="20"/>
                 <path d="M109 43l4 6 4-6M97 18q-7-5-5 4t5 6m32-10q7-5 5 4t-5 6"/>
               </g>
-              <g font-size="11" fill="#5a756e" text-anchor="middle"><text x="19" y="23">右侧</text><text x="207" y="23">左侧</text></g>
+              <g font-size="11" fill="#5a756e" text-anchor="middle"><text id="arcRight" x="19" y="23">右侧</text><text id="arcLeft" x="207" y="23">左侧</text></g>
               <circle id="goal" fill="#fff" stroke="#08745d" stroke-width="3" r="7"/>
               <circle id="now" fill="#f3a348" stroke="#825622" stroke-width="1.3" r="4.5" visibility="hidden"/>
             </svg>
             <table><thead><tr><th></th><th>目标</th><th>估计</th></tr></thead><tbody>
               <tr><th>水平</th><td id="targetYaw"></td><td id="yaw"></td></tr>
-              <tr><th>高度</th><td id="targetPitch"></td><td id="pitch"></td></tr>
+              <tr><th id="vertical">高度</th><td id="targetPitch"></td><td id="pitch"></td></tr>
             </tbody></table>
           </div>
         </section>

@@ -1,4 +1,6 @@
 // Browser-only capture. JPEG pixels and result blobs stay in memory on this tab.
+import { createVoice, instruction, phrases } from "./voice.js";
+
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value || ""; };
 const rings = {low:"低位", level:"平视", high:"高位", holdout:"核验"};
@@ -8,8 +10,8 @@ const error = e => e?.message || "处理失败，请检查浏览器版本和可�
 export function label(t) {
   if (t.role === "holdout") return "核验 · " + checks[t.view];
   if (t.ring !== "quick") return rings[t.ring] + " " + Number(t.id.split("-")[1]) + " 号位";
-  if (!t.yaw) return t.pitch < -8 ? "低位" : t.pitch > 8 ? "高位" : "正面";
-  return (t.yaw < 0 ? "右" : "左") + (Math.abs(t.yaw) > 65 ? "侧面" : "斜面");
+  if (!t.yaw) return t.pitch < 0 ? "抬头" : t.pitch > 0 ? "低头" : "正面";
+  return t.yaw < 0 ? "左转" : "右转";
 }
 
 export function angle(n, vertical = false) {
@@ -17,6 +19,12 @@ export function angle(n, vertical = false) {
   const v = Math.round(Math.abs(n));
   if (!v) return vertical ? "平视" : "正面";
   return (vertical ? (n > 0 ? "上" : "下") : (n > 0 ? "左" : "右")) + v + "°";
+}
+
+export function turn(t) {
+  if (t.yaw) return t.yaw<0 ? phrases.faceLeft : phrases.faceRight;
+  if (t.pitch) return t.pitch<0 ? phrases.faceUp : phrases.faceDown;
+  return "请正对镜头";
 }
 
 export function chooseNext(state, previous = -1) {
@@ -46,7 +54,7 @@ export function settle(samples, result, time) {
 export const steady = samples => samples.length >= 3 && samples.at(-1).time - samples[0].time >= 500;
 
 // Draw the public canonical mesh only, at the current target camera orientation.
-// The camera always moves around the face; it is the opposite of turning the subject.
+// Camera pose is the inverse of the head turn shown in quick mode.
 function drawTarget(mesh, t) {
   const canvas = $("head"), w = canvas.clientWidth, h = canvas.clientHeight;
   if (!w || !h) return;
@@ -132,6 +140,20 @@ function main(createSession) {
   const active=()=>state.targets[index];
   const minSide=()=>state.mode === "quick" ? 540 : 960;
   const saved=()=>state.shots[active().id];
+  // Keep internal camera coordinates unchanged for export. Quick mode displays
+  // the subject's own motion in every diagram, instruction and angle readout.
+  const displayed=degrees=>state.mode==="quick" && Number.isFinite(degrees) ? -degrees : degrees;
+
+  const voice=createVoice(mode=>{
+    const button=$("voice"), on=mode==="on", pending=mode==="pending";
+    button.setAttribute("aria-pressed",String(on));
+    button.setAttribute("aria-busy",String(pending));
+    button.title=on || pending ? "关闭语音提示" : "点击试听并开启中文拍摄提示";
+    text("voiceText",on ? "语音已开" : pending ? "试听中…" : "语音提示");
+    $("voiceStatus").hidden=mode!=="unavailable";
+    text("voiceStatus",mode==="unavailable" ? "语音未能播放。请按文字提示拍摄，也可点击语音提示重试。" : "");
+  });
+  $("voice").onclick=voice.toggle;
 
   function ask(title,description,cta,run,authorization=false) {
     if (locked()) return;
@@ -194,6 +216,7 @@ function main(createSession) {
     const disabled=busy || waiting;
     for (const id of ["quick","full","import","remove"]) $(id).disabled=disabled;
     $("reset").disabled=disabled || (!consent && !sampleMode && !Object.keys(state.shots).length);
+    $("voice").hidden=sampleMode;
     $("sample").disabled=disabled;
     $("sample").hidden=state.mode!=="quick" || !!stream || !!(Object.keys(state.shots).length && !sampleMode);
     text("sample", sampleMode ? "退出试建" : "用公开头模试建");
@@ -226,30 +249,35 @@ function main(createSession) {
     const w=video.clientWidth,h=video.clientHeight,k=Math.min(w/video.videoWidth,h/video.videoHeight);
     const W=video.videoWidth*k, H=video.videoHeight*k;
     Object.assign(el.style,{left:((w-W)/2+b[0]*W)+"px",top:((h-H)/2+b[1]*H)+"px",width:b[2]*W+"px",height:b[3]*H+"px"});
-    el.classList.toggle("good",last.ok);
+    el.classList.toggle("good",last.ok && steady(history));
   }
 
   function updatePose(r) {
-    last=r; const hold=steady(history), t=active(), obs=r || (!stream && saved());
-    text("yaw",angle(obs?.yaw)); text("pitch",angle(obs?.pitch,true));
+    last=r; const hold=steady(history), t=active(), obs=r || (!stream && saved()), quick=state.mode==="quick";
+    text("yaw",angle(displayed(obs?.yaw))); text("pitch",angle(displayed(obs?.pitch),true));
     const valid=Number.isFinite(obs?.yaw);
     $("now").setAttribute("visibility",valid ? "visible" : "hidden");
-    if (valid) mark($("now"),obs.yaw);
+    if (valid) mark($("now"),displayed(obs.yaw));
     $("quality").querySelectorAll("i").forEach((dot,i)=>dot.classList.toggle("on",hold || i<Math.min(2,history.length)));
+    $("quality").classList.toggle("aligned",hold);
+    $("stage").classList.toggle("aligned",hold);
     box();
     let title,tip;
     if (stream) {
-      title=!r ? "正在分析相机画面…" : !r.ok ? r.reasons?.[0] || "请调整机位" : hold ? "已对准，保持不动" : "请保持机位稳定";
-      tip=!r ? "首次使用需加载检测模型，请稍候。" : hold ? ($("auto").checked ? "即将自动拍摄" : "可以拍摄，正式照片会再次检查。") :
-        r.reasons?.slice(1).join(" · ") || (valid ? "当前估计　" + angle(r.yaw) + " ／ " + angle(r.pitch,true) : "可手动试拍，按全分辨率照片复核。");
+      title=!r ? "正在分析相机画面…" : !r.ok ? instruction(r.reasons?.[0] || "请调整机位",quick) : hold ? phrases.ready : "请保持稳定";
+      tip=!r ? "首次使用需加载检测模型，请稍候。" : hold ? ($("auto").checked ? "即将自动拍摄" : "请保持不动，点击拍摄。") :
+        r.ok ? "已到目标角度，请保持不动，等待绿框。" :
+        r.reasons?.slice(1).map(s=>instruction(s,quick)).join(" · ") || (quick ? "以自己的左右为准，保持手机位置不变。" : "请保持头部不动，由拍摄者移动相机。");
     } else if (saved()) {
       title="已采集 · " + label(t);
-      tip="估计方位 " + angle(saved().yaw) + " ／ " + angle(saved().pitch,true) + "。可选择其他机位，或替换此张。";
+      tip="估计方位 " + angle(displayed(saved().yaw)) + " ／ " + angle(displayed(saved().pitch),true) + "。可选择其他机位，或替换此张。";
     } else {
-      title=t.role === "holdout" ? "单独拍摄" + checks[t.view] + "核验照" : !t.yaw ? (t.pitch < -8 ? "降低相机，从下向上拍" : t.pitch > 8 ? "升高相机，从上向下拍" : "先拍摄一张正面照") :
+      title=quick ? turn(t)+(t.yaw || t.pitch ? "约 "+Math.abs(Math.round(t.yaw || t.pitch))+"°" : "") :
+        t.role === "holdout" ? "单独拍摄" + checks[t.view] + "核验照" :
         "相机移至受拍者" + (t.yaw < 0 ? "右侧 " : "左侧 ") + Math.abs(Math.round(t.yaw)) + "°";
       tip=t.role === "holdout" ? "选择对应机位逐张导入。核验照不能复用拟合照。" :
-        "距离约 45–70 厘米，光线均匀，保持相同镜头与自然表情。";
+        quick ? "距离约 45–70 厘米。固定手机，按自己的左右方向转脸。" :
+        "距离约 45–70 厘米。头部和标定卡保持不动，移动相机。";
     }
     if (sampleMode) {
       title="公开头模试建";
@@ -266,8 +294,14 @@ function main(createSession) {
     text("count",count+" / "+state.targets.length+" 张");
     $("bar").style.width=100*count/state.targets.length+"%";
     $("workstation").hidden=quick;
-    text("order",quick ? "先拍正面和左右斜面，至少 3 张。可继续补拍侧面、低位和高位，改善轮廓。" :
-      "先固定标定卡与检验条。低位从 1 到 12，平视反向，高位再从 1 到 12。另拍 3 张核验照。");
+    text("modeGuide",quick ? "固定手机，按自己的左右方向转脸。绿框出现时保持不动。" : "头部、标定卡与检验条保持不动，由拍摄者移动相机。");
+    text("order",quick ? "先拍正面，再向自己的左、右两侧各转脸约 30°，至少 3 张。可继续补拍至 9 张。" :
+      "头部、标定卡与检验条保持不动，移动相机。低位从 1 到 12，平视反向，高位再从 1 到 12。另拍 3 张核验照。");
+    text("poseTitle",quick ? "面部朝向" : "相机方位");
+    text("poseNote",quick ? "以自己的左右为准" : "以受拍者左右为准");
+    text("vertical",quick ? "俯仰" : "高度");
+    text("arcRight",quick ? "右转" : "右侧"); text("arcLeft",quick ? "左转" : "左侧");
+    $("arc").setAttribute("aria-label",(quick?"面部朝向":"相机方位")+"示意图，外圈为目标，橙点为实时方位");
     text("required",sampleMode && state.ready ? "公开头模示例。退出试建后可使用自己的照片。" : !count ? "常规预览没有长度标定，请勿用于医学测量。" : state.ready ? "可以生成无尺度外观模型。点选机位可查看或重拍。" : state.reasons.join(" · ") || "待补齐有效机位");
     text("zipHint",state.exportReady ? "可导出全部照片与采集清单。请私密保管。" : state.exportReasons?.join(" · "));
     const gaps=state.profiles || [];
@@ -278,8 +312,9 @@ function main(createSession) {
       ? "鼻尖视角可能不足。建议补拍低位"+gaps.map(g=>g.label).join("、")+"，镜头比平视低约 16°，侧向约 78°。仅为角度估计，最终以工作站检查为准。"
       : "鼻尖复核需要两侧低位侧面照。尽量拍齐低位 1 号和 12 号位，保持鼻尖轮廓清晰。");
     $("profileHint").classList.toggle("attention",showGaps);
-    text("current",label(t)); text("angle",(!quick ? angle(t.yaw)+" ／ " : t.yaw ? Math.abs(t.yaw)+"° ／ " : "")+angle(t.pitch,true));
-    text("targetYaw",angle(t.yaw)); text("targetPitch",angle(t.pitch,true));
+    text("current",quick ? "目标 · "+label(t) : label(t));
+    text("angle",quick ? Math.abs(Math.round(t.yaw || t.pitch))+"°" : angle(t.yaw)+" ／ "+angle(t.pitch,true));
+    text("targetYaw",angle(displayed(t.yaw))); text("targetPitch",angle(displayed(t.pitch),true));
     $("targets").replaceChildren(); $("dots").replaceChildren();
     for (const ring of new Set(state.targets.map(x=>x.ring))) {
       const row=document.createElement("div");
@@ -293,26 +328,26 @@ function main(createSession) {
       state.targets.forEach((x,i)=>{
         if (x.ring!==ring) return;
         const done=!!state.shots[x.id], btn=document.createElement("button"); pos++;
-        const desc=label(x)+" "+angle(x.yaw)+" "+angle(x.pitch,true)+(done ? " 已采集" : " 待采集");
+        const desc=label(x)+" "+angle(displayed(x.yaw))+" "+angle(displayed(x.pitch),true)+(done ? " 已采集" : " 待采集");
         btn.title=desc; btn.setAttribute("aria-label",desc); btn.classList.toggle("saved",done);
         if (i===index) btn.setAttribute("aria-current","step");
         btn.dataset.slot=x.id;
         btn.textContent=quick ? label(x) : ring==="holdout" ? checks[x.view] : String(pos);
         if (quick) {
           const sub=document.createElement("small");
-          sub.textContent=x.yaw ? Math.round(Math.abs(x.yaw))+"°" : angle(x.pitch,true);
+          sub.textContent=Math.round(Math.abs(x.yaw || x.pitch))+"°";
           btn.append(sub);
         }
         btn.onclick=()=>{ if (!locked()) { reset(); index=i; selected=true; notice(); render(); schedule(); } };
         row.append(btn);
         if (ring === t.ring) {
           const dot=document.createElementNS("http://www.w3.org/2000/svg","circle");
-          mark(dot,x.yaw); dot.setAttribute("r","3"); dot.setAttribute("fill",done ? "#11816a" : "#b6c9c1");
+          mark(dot,displayed(x.yaw)); dot.setAttribute("r","3"); dot.setAttribute("fill",done ? "#11816a" : "#b6c9c1");
           $("dots").append(dot);
         }
       });
     }
-    const [x,y]=mark($("goal"),t.yaw);
+    const [x,y]=mark($("goal"),displayed(t.yaw));
     $("ray").setAttribute("x2",x); $("ray").setAttribute("y2",y);
     const still=$("still");
     if (still.hasAttribute("src")) { URL.revokeObjectURL(still.src); still.removeAttribute("src"); }
@@ -327,12 +362,13 @@ function main(createSession) {
     updatePose(null);
   }
 
-  function reset() {
+  function reset(shooting=false) {
     epoch++; clearTimeout(timer); history=[]; last=null;
+    if (shooting) voice.beginCapture(); else voice.hush();
   }
 
-  function stop() {
-    reset();
+  function stop(shooting=false) {
+    reset(shooting);
     $("auto").checked=false;
     const previous=stream; stream=null;
     previous?.getTracks().forEach(track=>track.stop());
@@ -381,6 +417,7 @@ function main(createSession) {
       const now=performance.now();
       history=now-sampled < 1400 ? settle(history,r,sampled) : [];
       updatePose(r);
+      if (!document.hidden) voice.guide(r,steady(history),state.mode==="quick");
       if (steady(history) && $("auto").checked && now>=cooldown && !saved()) {
         await take(); return;
       }
@@ -402,7 +439,7 @@ function main(createSession) {
 
   async function take(files) {
     if (locked() || (!stream && !files?.length)) return;
-    reset(); busy=true; cancel=false;
+    reset(!files); busy=true; cancel=false;
     const token=epoch, id=active().id, batch=files?.length>1;
     const auto=!!files && (batch || (state.mode === "quick" && !selected && !saved()));
     const list=files || [null], failures=[];
@@ -418,7 +455,7 @@ function main(createSession) {
           const bytes=await (item ? photo(item,minSide()) : snapshot());
           if (token!==epoch || cancel) break;
           const result=await app.inspect(bytes,id,{save:true,auto});
-          if (!result.ok) throw Error(result.reasons?.join(" · ") || "未满足当前机位条件，请重新拍摄。");
+          if (!result.ok) throw Error(result.reasons?.map(s=>instruction(s,state.mode==="quick")).join(" · ") || "未满足当前机位条件，请重新拍摄。");
           accepted++;
           invalidate();
           state=app.state();
@@ -432,8 +469,10 @@ function main(createSession) {
         if (batch) await new Promise(resolve=>setTimeout(resolve,0));
       }
       if (!sessionOpen) return;
-      if (saved()) stop();
+      const announce=!files && stream && token===epoch && !document.hidden;
+      if (saved()) stop(announce);
       render();
+      if (announce) voice.captured(accepted>0,!!saved(),active().role==="holdout");
       if (batch) {
         notice((cancel||token!==epoch && accepted+failures.length<list.length ? "导入已停止。" : "")+"已收录 "+accepted+" 张，未收录 "+failures.length+" 张。",!!accepted);
         $("errors").hidden=!failures.length; $("errors").open=!accepted;
@@ -490,7 +529,7 @@ function main(createSession) {
     if (locked() || stream || state.mode!=="quick") return;
     if (sampleMode) { switchMode("quick"); return; }
     if (Object.keys(state.shots).length) return;
-    sampleMode=true; busy=true; controls(); updatePose(null);
+    voice.hush(); sampleMode=true; busy=true; controls(); updatePose(null);
     notice("正在加载 5 张公开头模照片…");
     try {
       const files=await Promise.all([1,2,3,4,5].map(async n=>{
@@ -537,14 +576,18 @@ function main(createSession) {
     app.remove(active().id); invalidate(); state=app.state(); selected=true; render(); notice();
   });
   $("auto").onchange=()=>{ history=[]; updatePose(last); };
-  $("stop").onclick=stop;
+  $("stop").onclick=()=>stop();
   $("cancel").onclick=()=>{ cancel=true; };
   $("build").onclick=()=>build();
   $("archive").onclick=()=>build(true);
   $("back").onclick=()=>{ back(); $("captureArea").scrollIntoView({block:"start"}); };
-  document.addEventListener("visibilitychange",()=>{ if (document.hidden && (stream || waiting)) stop(); });
+  document.addEventListener("visibilitychange",()=>{
+    if (!document.hidden) return;
+    voice.disable();
+    if (stream || waiting) stop();
+  });
   window.addEventListener("pagehide",()=>{
-    sessionOpen=false; stop(); dispose?.(); invalidate(); app.close();
+    sessionOpen=false; voice.disable(); stop(); dispose?.(); invalidate(); app.close();
     if ($("still").hasAttribute("src")) URL.revokeObjectURL($("still").src);
   });
   window.addEventListener("pageshow",e=>{ if (e.persisted) location.reload(); });

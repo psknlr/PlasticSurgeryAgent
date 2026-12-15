@@ -11,8 +11,8 @@ release. Reconstruction files have separate access controls and do not constitut
   motion trajectories, evidence graphs and labelled previews, plus a 3D studio that renders skin realistically and
   metric 3D twins of the face reconstructed from phone photographs.
 
-It deploys to **https://plasti.impf.ai**, where people sign in with their impf.ai account (the TaoChronos console's
-accounts); see [Sign-in and deployment](#sign-in-and-deployment).
+The [public capture page](https://plasti.impf.ai/) runs face detection and preview generation in the browser.
+The clinical workspace and API require a separate [signed-in deployment](#sign-in-and-deployment).
 
 > **Research prototype.** The demo uses synthetic cases and passages, a public 3D reference scan, and simulated
 > notifications and write-back. Do not enter real patient data into the shared demo. Clinical accuracy and safety
@@ -113,7 +113,9 @@ process files locally after installation and model download. Keep their inputs, 
 
 ### Public, device-local capture · 网页采集
 
-[Open PlastiCraft Face](https://plasticraft-face.neat-morel-1224.chatgpt.site/) on a phone or desktop.
+[Open PlastiCraft Face](https://plasti.impf.ai/) on a phone or desktop. Tap 语音提示 for Mandarin audio cues.
+Quick capture prompts you to turn your head. The three-ring protocol asks the photographer to move instead.
+When framing and pose are stable, the indicator turns green and the page says “很好，可以了” once.
 Choose 用公开头模试建 for a five-image synthetic example. The separate static app uses on-device detection,
 multi-view fitting and texture projection. Photos stay in this tab until the user saves a file.
 The GLB is an **unscaled, inferred surface**. For reconstruction with physical references, export a
@@ -338,8 +340,9 @@ When model adapters are enabled, startup skips the preloaded demo runs to avoid 
 
 ## Sign-in and deployment
 
-At https://plasti.impf.ai a Cloudflare Worker ([`deploy/cloudflare`](deploy/cloudflare/README.md)) serves the
-workspace. Sign-in uses TaoChronos's console, which is also how chat.impf.ai signs people in:
+The current public hostname plasti.impf.ai is assigned to the browser-only capture page. It has no clinical API.
+The alternative [Cloudflare Worker](deploy/cloudflare/README.md) serves a signed-in workspace.
+Choose a separate hostname for that service before running its deployment. Sign-in uses the TaoChronos console.
 
 - **One account.** You sign in with the same impf.ai account as at console.impf.ai and chat.impf.ai. The sign-in page
   (`/signin`) offers a password, an emailed code, a passkey, recovery codes and password reset, using the console's
@@ -355,7 +358,7 @@ workspace. Sign-in uses TaoChronos's console, which is also how chat.impf.ai sig
 
 `.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs two repository secrets:
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the account the console runs in. The console must also list
-`https://plasti.impf.ai` in its `CONSOLE_ORIGIN`, and its Turnstile widget must list the hostname. The deployment
+the chosen workspace origin in `CONSOLE_ORIGIN`, and its Turnstile widget must list the hostname. The deployment
 README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thing locally with a stand-in console.
 
 ## Configuration

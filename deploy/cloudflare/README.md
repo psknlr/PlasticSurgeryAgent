@@ -1,4 +1,7 @@
-# PlastiCraft on Cloudflare: https://plasti.impf.ai
+# PlastiCraft signed-in workspace on Cloudflare
+
+> The public hostname `plasti.impf.ai` currently serves the device-local [capture page](../../design/browser_capture_zh.md).
+> The examples below describe the alternative full workspace. Configure a different hostname consistently in the Worker, workflow, console and Turnstile before using them. Preserve the capture site’s DNS records.
 
 One Worker serves the site. People sign in with their **impf.ai account**: the accounts of the TaoChronos console
 (console.impf.ai), the same ones that sign in at chat.impf.ai. The API runs in a container that starts when it is

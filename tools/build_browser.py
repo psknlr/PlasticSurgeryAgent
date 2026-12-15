@@ -16,7 +16,7 @@ RELEASE = "https://plasticraft-face.neat-morel-1224.chatgpt.site/static/facefit/
 CODE = (
     "archive.js", "backend.js", "fit.js", "fit_geometry.js", "fit_texture.js", "index.html",
     "main.js", "pixels.js", "policy.js", "pose.js", "viewer.js", "sample.html", "sample.js",
-    "style.css", "credits.txt",
+    "style.css", "credits.txt", "voice.js", "voice_clips.js",
 )
 ASSETS = {
     "face_landmarker.task", "guide.pdf", "sample.glb", "sample-views.json", "vision_bundle.mjs",

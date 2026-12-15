@@ -45,7 +45,7 @@ export function evaluate(mode,rows) {
   if(!fitting.some(f=>Math.abs(f.yaw)<=15 && Math.abs(f.pitch)<=17)) reasons.push("请补充平视正面照");
   for(const [sign,side] of [[-1,"右"],[1,"左"]])
     if(!fitting.some(f=>sign*f.yaw>=15 && sign*f.yaw<=65 && Math.abs(f.pitch)<=28))
-      reasons.push("请补充受拍者"+side+"侧约 30° 的斜面照");
+      reasons.push(mode==="quick" ? "请向"+(sign<0?"左":"右")+"转脸约 30° 补拍" : "请补充受拍者"+side+"侧约 30° 的斜面照");
   if(fitting.length<3 && !reasons.length) reasons.push("至少需要三个不同角度");
   if(mode==="full") {
     if(fitting.length<30) exportReasons.push("拟合照至少还需 "+(30-fitting.length)+" 张");

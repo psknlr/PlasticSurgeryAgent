@@ -57,14 +57,16 @@ nav a{font-size:14px;font-weight:520;gap:6px}
 .label span:last-child{border-radius:0 9px 9px 0;color:#a3f0d7}
 .overlay span:empty{display:none}
 #mode:before{display:inline-block;content:"";width:7px;height:7px;margin-right:6px;border-radius:50%;background:#8eb6aa}
-.live #mode:before{background:#5cecab}
+.live #mode:before{background:#ffd276}
+.live.aligned #mode:before{background:#5cecab}
 #box{position:absolute;border:2px solid #ffd276;border-radius:36%;pointer-events:none}
 #box.good{border-color:#70fbca}
 .instructions,.subrow,.camera .actions,.camera details,.callout,#cancel{margin:14px 10px}
 #hint{min-height:21px;font-size:13px;margin-top:3px}
 #quality{display:flex;gap:4px}
 #quality i{height:6px;width:19px;border-radius:5px;background:#dee8e4}
-#quality i.on{background:#078063}
+#quality i.on{background:#d18c2c}
+#quality.aligned i.on{background:#078063}
 .actions{display:flex;gap:10px}
 .actions button{flex:1}
 #stop{flex:0 0 auto}
@@ -178,3 +180,14 @@ dialog input{margin-top:3px}
 .quick [data-slot="quick-left75"]{order:9}
 #profileHint{margin:10px 0 0;background:#edf4f1;color:#355b50;line-height:1.55}
 #profileHint.attention{background:#fff2df;color:#764119}
+.overlay{align-items:flex-start}
+.stageInfo{display:flex;flex-wrap:wrap;gap:5px}
+.stageInfo span{max-width:100%;white-space:nowrap}
+#voice{pointer-events:auto;flex:none;min-height:42px;gap:5px;padding:7px 11px;
+  font-size:13px;color:#f0fff9;background:#071e1fda;border:1px solid #ffffff75;border-radius:12px}
+#voice b{font-weight:560}
+#voice[aria-pressed=true]{color:#062c27;background:#a7f2d5;border-color:#c4ffef}
+#voice[aria-pressed=false] .waves,#voice[aria-pressed=true] .mute{display:none}
+#voice:hover{border-color:white}
+#voiceStatus{font-size:13px;color:#8a4b16;margin-top:4px}
+@media(max-width:440px){.stageInfo{flex-direction:column;align-items:flex-start}}

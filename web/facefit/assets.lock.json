@@ -1,9 +1,4 @@
 {
-  "examples/view-1.jpg": "5445c62fc337a01f7cf182195ae72b01da0b6a0f39826bdc8fbf248b703a395a",
-  "examples/view-2.jpg": "e9d1df2a4aa460b28c61a102bc789fc4e57b166177dd61789a853489d0c73b2f",
-  "examples/view-3.jpg": "c1df638190233bb81c11377aabfd6c9b6f848581213b4500bea0b29497c946ec",
-  "examples/view-4.jpg": "66cc33aed95b432443b0ad47223e20c1cf0ae363acb1ab8d2788d317586a449f",
-  "examples/view-5.jpg": "b04fed5845dd4857dc5df4f06bc85e8ff8be2732a61616c235194d4a1f58cf21",
   "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
   "guide.pdf": "29d67fe2ae07e4739c4d00765201a29930bfc19d14868242690a281fd78a7352",
   "sample-views.json": "3a8bd21447e1f05323e27de643f319f45d094348aba7e71d7a0d8a5b35eaa74b",

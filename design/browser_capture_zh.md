@@ -2,7 +2,7 @@
 
 [打开网页](https://plasti.impf.ai/) · [工作站回放](https://plasti.impf.ai/static/facefit/sample.html) · [拍摄指南和标定卡](https://plasti.impf.ai/static/facefit/guide.pdf)
 
-用手机系统浏览器打开，首次运行需下载同站点的识别组件。页面公开，访客相册和实时取景由访客设备处理。用「用公开头模试建」可先体验，示例采用 Lee Perry-Smith 的公开头模渲染图。示例与个人照片分开运行。
+用手机系统浏览器打开，首次运行需下载同站点的识别组件。页面公开，访客相册和实时取景由访客设备处理。点击「用公开头模试建」即可体验。试建从 Lee Perry-Smith 公开头模回放中选取五张合成缩略图，跳过独立核验照。每张缩略图由 378 × 504 等比放大至 756 × 1008 像素，仅供演示，无法恢复拍摄细节。个人照片使用独立导入流程，快速模式短边至少 540 像素，三圈模式至少 960 像素，尺寸不足会要求重拍。
 
 ## 选择拍摄方式
 
@@ -69,9 +69,11 @@ python -m plasticraft.twin.bench --out bench52 --scenario tripod --seed 52
 python -m plasticraft.twin run web-capture --out bench-result --truth bench52/truth
 ```
 
-## 独立静态构建
+## GitHub Pages 静态构建
 
-在仓库根目录运行以下命令。默认下载固定散列的公开运行时及示例资源。离线构建可加 `--assets /path/to/previous-dist/static/facefit`，同样验证每个文件的 SHA-256。输入只允许清单中的公开素材。工具拒绝覆盖已有输出目录。
+公开站使用 [GitHub Pages 发布分支](https://github.com/psknlr/PlasticSurgeryAgent/tree/gh-pages) 的根目录。网页从当前站点读取识别模型、程序、中文语音及示例。项目路径 `/PlasticSurgeryAgent/` 和独立域名根路径 `/` 使用同一份构建。
+
+在源码仓库根目录运行以下命令。构建脚本默认从本仓库 `gh-pages` 分支的 `static/facefit/` 下载公开运行时及示例资源，按 `web/facefit/assets.lock.json` 校验散列。离线构建可加 `--assets /path/to/previous-dist/static/facefit`，同样验证每个文件的 SHA-256。输入只允许清单中的公开素材。工具拒绝覆盖已有输出目录。
 
 ```bash
 node --test demo/js/*.test.mjs
@@ -79,4 +81,4 @@ python tools/build_browser.py --out dist
 python -m http.server --directory dist --bind 127.0.0.1 8080
 ```
 
-发布时仅将上述新建的 dist 作为 HTTPS 站点根目录。确保 JS、MJS 和 WebAssembly 的 MIME 类型正确，站点允许第一方相机访问。网站本身无需数据库、上传地址、第三方分析脚本或在线推理接口。自托管时请保留素材和许可证声明，避免注入读取照片的第三方脚本。公开运行时使用 MediaPipe Tasks Vision 0.10.32 与仓库内 Three.js r187。
+发布时复制新建的 dist 目录内容，包含隐藏文件 `.nojekyll`。自定义域名的 `CNAME` 由发布分支单独管理，更新构建时应保留。只发布静态文件，避免混入源代码目录或采集数据。确保 JS、MJS 和 WebAssembly 的 MIME 类型正确，站点允许第一方相机访问。网站本身无需数据库、上传地址、第三方分析脚本或在线推理接口。自托管时请保留素材和许可证声明，避免注入读取照片的第三方脚本。公开运行时使用 MediaPipe Tasks Vision 0.10.32 与仓库内 Three.js r187。

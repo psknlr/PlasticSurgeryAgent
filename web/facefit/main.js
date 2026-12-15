@@ -131,6 +131,23 @@ async function photo(file,min) {
   finally { bitmap.close(); }
 }
 
+// Only public replay thumbnails use the 2x display size. User imports always
+// go through photo(), which checks their native dimensions before encoding.
+async function demoPhoto(row,min) {
+  if (row?.role!=="capture" || !row.ok || typeof row.data!=="string") throw Error("示例帧不可用");
+  const data=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
+  const bitmap=await createImageBitmap(new Blob([data],{type:"image/jpeg"}));
+  const canvas=document.createElement("canvas");
+  try {
+    if (bitmap.width!==378 || bitmap.height!==504) throw Error("示例帧尺寸不匹配");
+    canvas.width=2*bitmap.width; canvas.height=2*bitmap.height;
+    const ctx=canvas.getContext("2d",{alpha:false});
+    ctx.imageSmoothingQuality="high";
+    ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    return await jpeg(canvas,min);
+  } finally { bitmap.close(); canvas.width=canvas.height=0; }
+}
+
 function main(createSession) {
   let app=createSession("quick"), state=app.state(), index=0, mesh=null;
   let sampleMode=false, consent=false, waiting=false, busy=false, cancel=false, selected=false, sessionOpen=true;
@@ -281,7 +298,7 @@ function main(createSession) {
     }
     if (sampleMode) {
       title="公开头模试建";
-      tip="使用五张合成照片，本机处理。此示例不含个人照片。";
+      tip="本机使用五张合成缩略图试建。放大仅用于演示，不增加照片细节。";
     }
     text("signal",title); text("hint",tip);
     controls();
@@ -437,7 +454,7 @@ function main(createSession) {
     return jpeg(video,minSide());
   }
 
-  async function take(files) {
+  async function take(files,decode=photo) {
     if (locked() || (!stream && !files?.length)) return;
     reset(!files); busy=true; cancel=false;
     const token=epoch, id=active().id, batch=files?.length>1;
@@ -452,7 +469,7 @@ function main(createSession) {
         const item=list[i];
         notice(batch ? "正在核验第 " + (i+1) + " / " + list.length + " 张。已收录 " + accepted + " 张。" : "正在本机核验照片…");
         try {
-          const bytes=await (item ? photo(item,minSide()) : snapshot());
+          const bytes=await (item ? decode(item,minSide()) : snapshot());
           if (token!==epoch || cancel) break;
           const result=await app.inspect(bytes,id,{save:true,auto});
           if (!result.ok) throw Error(result.reasons?.map(s=>instruction(s,state.mode==="quick")).join(" · ") || "未满足当前机位条件，请重新拍摄。");
@@ -508,7 +525,7 @@ function main(createSession) {
           $("save").href=URL.createObjectURL(result.glb);
         }
         const {glb,stats}=result;
-        text("details",(sampleMode ? "公开头模 · " : "")+stats.views+" 张拟合照 · "+stats.vertices.toLocaleString("zh-CN")+" 个顶点 · "+stats.triangles.toLocaleString("zh-CN")+" 个三角面");
+        text("details",(sampleMode ? "公开头模 · 缩略图体验 · " : "")+stats.views+" 张拟合照 · "+stats.vertices.toLocaleString("zh-CN")+" 个顶点 · "+stats.triangles.toLocaleString("zh-CN")+" 个三角面");
         $("tabs").hidden=true; $("captureArea").hidden=true; $("review").hidden=false;
         $("review").scrollIntoView({block:"start"});
         $("modelError").hidden=true; $("back").disabled=true;
@@ -530,20 +547,19 @@ function main(createSession) {
     if (sampleMode) { switchMode("quick"); return; }
     if (Object.keys(state.shots).length) return;
     voice.hush(); sampleMode=true; busy=true; controls(); updatePose(null);
-    notice("正在加载 5 张公开头模照片…");
+    notice("正在加载公开头模缩略图…");
     try {
-      const files=await Promise.all([1,2,3,4,5].map(async n=>{
-        const response=await fetch(new URL("./examples/view-"+n+".jpg",import.meta.url),
-          {mode:"same-origin",redirect:"error",credentials:"omit"});
-        if (!response.ok) throw Error("示例照片暂时不可用。");
-        return response.blob();
-      }));
+      const response=await fetch(new URL("./sample-views.json",import.meta.url),
+        {mode:"same-origin",redirect:"error",credentials:"omit"});
+      if (!response.ok) throw Error("示例暂时不可用");
+      const views=await response.json();
+      if (!Array.isArray(views) || views.length!==39) throw Error("示例机位不匹配");
       if (!sessionOpen) return;
       busy=false;
-      await take(files);
+      await take([17,15,20,13,22].map(i=>views[i]),demoPhoto);
       if (sessionOpen && sampleMode && state.ready && !cancel) await build();
     } catch {
-      sampleMode=false; notice("无法读取公开头模，请检查连接或在上方查看示例回放。");
+      notice("无法读取公开头模。请退出试建后重试，或查看上方示例回放。");
     } finally { busy=false; controls(); }
   }
   $("sample").onclick=sample;
@@ -593,7 +609,7 @@ function main(createSession) {
   window.addEventListener("pageshow",e=>{ if (e.persisted) location.reload(); });
   video.onloadeddata=controls;
   new ResizeObserver(()=>{ box(); if (!$("head").hidden) drawTarget(mesh,active()); }).observe($("stage"));
-  if (/^\/face(?:\/|$)/.test(location.pathname)) $("home").href="/";
+  if (/^\/face(?:\/|$)/.test(location.pathname)) $("home").href=new URL("../../",import.meta.url).href;
   $("boot").hidden=true; $("studio").hidden=false;
   render();
   fetch(new URL("./canonical_face.json",import.meta.url),{mode:"same-origin",redirect:"error"})

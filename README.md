@@ -116,7 +116,9 @@ process files locally after installation and model download. Keep their inputs, 
 [Open PlastiCraft Face](https://plasti.impf.ai/) on a phone or desktop. Tap 语音提示 for Mandarin audio cues.
 Quick capture prompts you to turn your head. The three-ring protocol asks the photographer to move instead.
 When framing and pose are stable, the indicator turns green and the page says “很好，可以了” once.
-Choose 用公开头模试建 for a five-image synthetic example. The separate static app uses on-device detection,
+Choose 用公开头模试建 to try five synthetic thumbnails from the public replay. Only the demo scales
+those thumbnails to twice their original dimensions. Personal inputs retain the native resolution checks.
+The separate static app uses on-device detection,
 multi-view fitting and texture projection. Photos stay in this tab until the user saves a file.
 The GLB is an **unscaled, inferred surface**. For reconstruction with physical references, export a
 three-ring capture with three independent checks and run it on the private workstation.
@@ -340,7 +342,12 @@ When model adapters are enabled, startup skips the preloaded demo runs to avoid 
 
 ## Sign-in and deployment
 
-The current public hostname plasti.impf.ai is assigned to the browser-only capture page. It has no clinical API.
+[GitHub Pages](https://github.com/psknlr/PlasticSurgeryAgent/tree/gh-pages) serves the public capture page
+at [plasti.impf.ai](https://plasti.impf.ai/). Its `gh-pages` branch contains a self-contained static site with
+the model files, spoken cues, examples and guide. The public page has no clinical API. Run
+`python tools/build_browser.py --out dist` to rebuild it from source and verified GitHub assets.
+Keep the domain's `CNAME` when updating the published files, including `.nojekyll`.
+
 The alternative [Cloudflare Worker](deploy/cloudflare/README.md) serves a signed-in workspace.
 Choose a separate hostname for that service before running its deployment. Sign-in uses the TaoChronos console.
 
@@ -412,7 +419,7 @@ demo/  contracts/  design/  figures/    the engineering kit (see above)
 tools/                  vendor_3d.sh (the 3D studio's assets), twin_kit.py (the printed capture kit),
                         twin_canonical_face.py (template topology), photo_preview.py (nonmetric local preview)
 deploy/                 hashed lockfiles (requirements-twin.txt: the reconstruction worker's); cloudflare/: the
-                        plasti.impf.ai Worker, its tests and deploy script
+                        optional workspace Worker, its tests and deploy script
 Dockerfile              the API server's image, as the Worker runs it
 .github/workflows/      ci.yml (tests, the image), deploy.yml (Cloudflare, from main)
 ```

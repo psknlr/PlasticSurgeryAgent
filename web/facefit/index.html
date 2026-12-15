@@ -6,8 +6,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f3f6f5">
   <title>PlastiCraft · 三维面部采集</title>
-  <link rel="stylesheet" href="/static/facefit/style.css">
-  <script type="module" src="/static/facefit/main.js"></script>
+  <link rel="stylesheet" href="./static/facefit/style.css">
+  <script type="module" src="./static/facefit/main.js"></script>
 </head>
 <body>
 <header>
@@ -25,9 +25,9 @@
       PlastiCraft
     </a>
     <nav aria-label="使用帮助">
-      <a target="_blank" rel="noopener noreferrer" href="/static/facefit/sample.html">
+      <a target="_blank" rel="noopener noreferrer" href="./static/facefit/sample.html">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg>示例回放</a>
-      <a target="_blank" rel="noopener noreferrer" href="/static/facefit/guide.pdf">
+      <a target="_blank" rel="noopener noreferrer" href="./static/facefit/guide.pdf">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5q4-2 9 0 5-2 9 0v15q-4-2-9 0-5-2-9 0Zm9 0v15"/></svg>拍摄指南</a>
     </nav>
   </div>
@@ -120,7 +120,7 @@
           <p class="callout" id="profileHint" role="status" hidden></p>
           <button class="primary" id="build" disabled>生成三维模型</button>
           <div id="workstation" hidden>
-            <div class="spread"><h3>工作站重建</h3><a href="/static/facefit/guide.pdf" download="PlastiCraft_拍摄指南与标定卡.pdf">下载标定卡</a></div>
+            <div class="spread"><h3>工作站重建</h3><a href="./static/facefit/guide.pdf" download="PlastiCraft_拍摄指南与标定卡.pdf">下载标定卡</a></div>
             <p>保留标定板和检验条。浏览器只生成无尺度预览，标定与验证在独立工作站完成。</p>
             <button id="archive" disabled>导出采集包 ZIP</button>
             <p id="zipHint"></p>
@@ -155,7 +155,7 @@
   </div>
   <footer><span>仅供外观研究，不用于手术规划或疗效预测。</span>
     <a target="_blank" rel="noopener noreferrer" href="https://github.com/psknlr/PlasticSurgeryAgent/blob/c74e75f5a24a4cbe4e3e3252adcc56c8001ade3e/design/guided_capture_zh.md">工作站使用说明</a>
-  <a href="/static/facefit/credits.txt" target="_blank" rel="noopener noreferrer">素材与许可</a></footer>
+  <a href="./static/facefit/credits.txt" target="_blank" rel="noopener noreferrer">素材与许可</a></footer>
 </main>
 <dialog id="confirm" aria-labelledby="question">
   <h2 id="question"></h2>

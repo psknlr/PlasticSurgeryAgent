@@ -12,7 +12,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "plasticraft/api/static"
 SOURCE = ROOT / "web/facefit"
-RELEASE = "https://plasticraft-face.neat-morel-1224.chatgpt.site/static/facefit/"
+RELEASE = "https://raw.githubusercontent.com/psknlr/PlasticSurgeryAgent/gh-pages/static/facefit/"
 CODE = (
     "archive.js", "backend.js", "fit.js", "fit_geometry.js", "fit_texture.js", "index.html",
     "main.js", "pixels.js", "policy.js", "pose.js", "viewer.js", "sample.html", "sample.js",
@@ -20,7 +20,6 @@ CODE = (
 )
 ASSETS = {
     "face_landmarker.task", "guide.pdf", "sample.glb", "sample-views.json", "vision_bundle.mjs",
-    *(f"examples/view-{i}.jpg" for i in range(1, 6)),
     *(f"wasm/vision_wasm{suffix}_internal.{ext}" for suffix in ("", "_nosimd") for ext in ("wasm", "js")),
 }
 
@@ -54,12 +53,18 @@ def stage(root: Path, assets: Path | None) -> None:
         path = dest / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    # Both entries must work below /PlasticSurgeryAgent/ as well as a custom
+    # domain's /. Keep the nested entry used by the sample's return link.
     copy(dest / "index.html", root / "index.html")
+    nested = dest / "index.html"
+    html = nested.read_text(encoding="utf-8")
+    nested.write_text(html.replace("./static/facefit/", "./"), encoding="utf-8")
+    (root / ".nojekyll").touch()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, required=True, help="a new directory, served at /")
+    parser.add_argument("--out", type=Path, required=True, help="a new static site directory")
     parser.add_argument("--assets", type=Path, help="offline cache of the public static/facefit assets")
     args = parser.parse_args()
     out = args.out.absolute()

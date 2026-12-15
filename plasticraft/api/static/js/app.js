@@ -290,6 +290,8 @@ async function route() {
   if (page === "api") return renderApi();
   if (page === "escalations") return renderEscalations();
   if (page === "studio") return renderStudio(a, b);
+  if (page === "twin" && a) return renderTwin(a);
+  if (page === "capture" && a) return renderCapture(a);
   location.hash = defaultHash();
 }
 
@@ -852,6 +854,7 @@ async function renderCase(ref) {
             h("figcaption", {}, h("b", p.title || p.ref), h("span", { class: "fc-meta muted" }, [fmtDate(p.event_at), humanize(p.phase || ""), p.view].filter(Boolean).join(" · "),
               p.image && p.image.has_scale === false ? h("span", { class: "badge warn" }, "no scale") : null))))))),
         h("div", { class: "col-side" },
+          card("3D twins", { icon: "cube", sub: "from phone photographs" }, twinsSlot(c.case_ref)),
           card("Runs", { icon: "route" }, (row.runs || []).length ? h("ul", { class: "run-list big" }, row.runs.map((r) => h("li", {}, h("a", { class: "run-link", href: `#/run/${r.run_id}` }, stateChip(r.state, { small: true }), h("span", { class: "run-id" }, r.run_id), h("span", { class: "run-routes" }, (r.routes || []).join(" ")))))) : h("p", { class: "muted" }, "No runs yet."),
             isClinician() ? h("button", { type: "button", class: "primary small", onclick: () => newRunDialog(c.case_ref) }, icon("plus", 13), "New run on this case") : null),
           card("Other records", { icon: "file" }, table([
@@ -1122,6 +1125,37 @@ async function renderStudio(tab, view) {
         + "the pathway views should look; it holds no patient data."),
       card(null, studio)));
   } catch (e) { mount($("content"), empty(`The 3D studio could not start: ${errorText(e)}`, "alert")); }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 3D twins: phone capture → metric face model (plasticraft/twin)
+// ---------------------------------------------------------------------------------------------
+function twinsSlot(caseRef) {
+  const slot = h("div", {}, h("p", { class: "muted small" }, "Loading…"));
+  import("./twin.js").then(({ twinList }) => twinList(caseRef, { canCapture: isClinician() }))
+    .then((el) => slot.replaceChildren(el))
+    .catch((e) => slot.replaceChildren(h("p", { class: "muted small" }, errorText(e))));
+  return slot;
+}
+
+async function renderTwin(id) {
+  mount($("content"), h("div", { class: "loading big" }, "Loading the twin…"));
+  try {
+    const { twinPage } = await import("./twin.js");
+    mount($("content"), twinPage(id, { canAct: isClinician(), canDelete: isSurgeon() }));
+  } catch (e) { mount($("content"), empty(`The twin could not be shown: ${errorText(e)}`, "alert")); }
+}
+
+async function renderCapture(caseRef) {
+  if (!isClinician()) { mount($("content"), empty("Only surgeons and follow-up staff capture 3D twins.", "lock")); return; }
+  mount($("content"), h("div", { class: "loading big" }, "Loading…"));
+  try {
+    const [{ capturePage }, c] = await Promise.all([import("./capture.js"), api.get(`/v1/cases/${caseRef}`)]);
+    mount($("content"), h("div", { class: "page" },
+      h("div", { class: "crumbs" }, h("a", { href: `#/case/${c.case_ref}` }, `Case ${c.case_ref}`), " · new 3D capture"),
+      h("h1", "Phone capture for a 3D twin"),
+      capturePage(c.case_ref, { me: S.me })));
+  } catch (e) { mount($("content"), empty(errorText(e), "lock")); }
 }
 
 async function renderTools() {

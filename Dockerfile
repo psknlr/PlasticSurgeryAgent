@@ -16,7 +16,8 @@ WORKDIR /srv/plasticraft
 COPY deploy/requirements.txt /tmp/requirements.txt
 RUN pip install --require-hashes -r /tmp/requirements.txt && rm /tmp/requirements.txt
 COPY plasticraft ./plasticraft
-# the server runs unprivileged and writes nothing: its database is in memory, the code stays root's
+# the server runs unprivileged: its database is in memory, captures and twins go to a private temporary directory
+# (plasticraft/twin/jobs.py), and the code stays root's
 RUN python -c "import plasticraft.api.app" \
     && useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin plasticraft
 USER 10001:10001

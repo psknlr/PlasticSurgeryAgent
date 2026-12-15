@@ -1,10 +1,11 @@
-"""Contract checks for the task envelope and the evidence card (design p. 17 and p. 26).
+"""Contract checks for the task envelope and the evidence card (design p. 17 and p. 26), and for the capture manifest
+and the twin report of the photo-to-twin pipeline (design/photo_to_twin.md).
 
     cd contracts
-    python3 -B verify.py            # 22 checks; exit status 0 when all pass
+    python3 -B verify.py            # 34 checks; exit status 0 when all pass
     python3 -B verify.py --verbose  # also print each rejection reason
 
-Independent of the PlastiCraft engine: this script reads only the two JSON Schemas (Draft 2020-12) and the two
+Independent of the PlastiCraft engine: this script reads only the four JSON Schemas (Draft 2020-12) and the four
 synthetic samples in this directory. Requires jsonschema 4.18 or later (it resolves the cross-schema references
 through the ``referencing`` registry introduced in 4.18).
 """
@@ -50,13 +51,19 @@ def load(name: str) -> Any:
 
 ENVELOPE_SCHEMA = load("task_envelope.schema.json")
 CARD_SCHEMA = load("evidence_card.schema.json")
+CAPTURE_SCHEMA = load("capture.schema.json")
+TWIN_SCHEMA = load("twin.schema.json")
 ENVELOPE = load("samples/task_envelope.json")
 CARD = load("samples/evidence_card.json")
+CAPTURE = load("samples/capture.json")
+TWIN = load("samples/twin.json")
 
 REGISTRY = referencing.Registry().with_resources([
-    (s["$id"], DRAFT202012.create_resource(s)) for s in (ENVELOPE_SCHEMA, CARD_SCHEMA)])
+    (s["$id"], DRAFT202012.create_resource(s)) for s in (ENVELOPE_SCHEMA, CARD_SCHEMA, CAPTURE_SCHEMA, TWIN_SCHEMA)])
 ENVELOPE_V = Draft202012Validator(ENVELOPE_SCHEMA, registry=REGISTRY)
 CARD_V = Draft202012Validator(CARD_SCHEMA, registry=REGISTRY)
+CAPTURE_V = Draft202012Validator(CAPTURE_SCHEMA, registry=REGISTRY)
+TWIN_V = Draft202012Validator(TWIN_SCHEMA, registry=REGISTRY)
 
 
 def errors(validator: Draft202012Validator, doc: Any) -> list[str]:
@@ -90,6 +97,44 @@ def semantic_envelope_errors(envelope: dict) -> list[str]:
     prefix = envelope["case_ref"] + "-"
     return [f"{ref} is not an artifact of {envelope['case_ref']}" for ref in envelope["artifact_refs"]
             if not ref.startswith(prefix)]
+
+
+def semantic_capture_errors(manifest: dict) -> list[str]:
+    """What the capture schema cannot say: every frame's file name is used once."""
+    names = [f.get("file") for f in manifest.get("frames", []) if isinstance(f, dict)]
+    return [f"{n} appears {names.count(n)} times" for n in sorted(set(names), key=str) if names.count(n) > 1]
+
+
+def expected_grade(grade: dict) -> str:
+    """The grade the facts earn against the limits the report carries. A missing (null) fact fails every limit."""
+    facts, limits, at_least = grade["facts"], grade["limits"], set(grade["at_least"])
+    for g in ("A", "B"):
+        if all(facts.get(k) is not None and (facts[k] >= lim if k in at_least else facts[k] <= lim)
+               for k, lim in limits[g].items()):
+            return g
+    return "C"
+
+
+def semantic_twin_errors(twin: dict) -> list[str]:
+    """What the twin schema cannot say: the grade follows from the facts, the provenance shares add up, and the
+    report's two copies of the grade agree."""
+    out = []
+    got, want = twin["grade"]["grade"], expected_grade(twin["grade"])
+    if got != want:
+        out.append(f"graded {got}, but the facts earn {want}")
+    share = sum(twin["provenance"][k] for k in ("measured", "inferred", "prior"))
+    if abs(share - 1.0) > 1e-3:
+        out.append(f"provenance shares add up to {share:.4f}, not 1")
+    if twin.get("qa", {}).get("grade") != twin["grade"]:
+        out.append("qa.grade differs from grade")
+    return out
+
+
+def mutate(doc: dict, fn: Callable[[dict], Any]) -> dict:
+    """A deep copy of ``doc`` changed by ``fn`` (which edits it in place)."""
+    out = copy.deepcopy(doc)
+    fn(out)
+    return out
 
 
 def variant(doc: dict, **changes: Any) -> dict:
@@ -254,6 +299,124 @@ def c22():
     a, why_a = rejected(CARD_V, variant(CARD, action="report", suppresses=_DROP))
     b, why_b = rejected(CARD_V, variant(CARD, review_status="disputed", action="suppress"))
     return a and b, f"{why_a} | {why_b}"
+
+
+# -- capture manifest and twin report (design/photo_to_twin.md) --------------------------------------------------------
+def capture_ok(doc: dict) -> tuple[bool, str]:
+    return accepted(CAPTURE_V, doc, lambda: semantic_capture_errors(doc))
+
+
+def capture_rejected(doc: dict) -> tuple[bool, str]:
+    return rejected(CAPTURE_V, doc, lambda: semantic_capture_errors(doc))
+
+
+def twin_rejected(doc: dict) -> tuple[bool, str]:
+    return rejected(TWIN_V, doc, lambda: [] if errors(TWIN_V, doc) else semantic_twin_errors(doc))
+
+
+def all_of(*results: tuple[bool, str]) -> tuple[bool, str]:
+    return all(ok for ok, _ in results), " | ".join(why for _, why in results)
+
+
+def _first(doc: dict, role: str, view: str | None = None) -> dict:
+    return next(f for f in doc["frames"] if f["role"] == role and (view is None or f.get("holdout_view") == view))
+
+
+@check("structure", "capture.schema.json and twin.schema.json are valid Draft 2020-12 schemas")
+def c23():
+    Draft202012Validator.check_schema(CAPTURE_SCHEMA)
+    Draft202012Validator.check_schema(TWIN_SCHEMA)
+    return True, "valid"
+
+
+@check("structure", "the sample capture manifest validates")
+def c24():
+    return capture_ok(CAPTURE)
+
+
+@check("structure", "the sample twin report validates, and its grade follows from its facts")
+def c25():
+    return accepted(TWIN_V, TWIN, lambda: semantic_twin_errors(TWIN))
+
+
+@check("capture", "consent: none, a scope without reconstruction, or an unattributed record is rejected")
+def c26():
+    real = {"scope": ["reconstruction", "case_record"], "recorded_by": "U-SURG-01",
+            "recorded_at": "2026-12-15T09:30:00.000Z", "statement": "Explained and agreed in clinic."}
+    return all_of(capture_ok(mutate(CAPTURE, lambda m: m.update(consent=real))),
+                  capture_rejected(mutate(CAPTURE, lambda m: m.pop("consent"))),
+                  capture_rejected(mutate(CAPTURE, lambda m: m["consent"].update(scope=["research"]))),
+                  capture_rejected(mutate(CAPTURE, lambda m: m.update(consent={"scope": ["reconstruction"]}))),
+                  capture_rejected(mutate(CAPTURE, lambda m: m.update(consent={**real, "recorded_at": "2026-12-15T09:30:00"}))))
+
+
+@check("capture", "frames: too few, a repeated hold-out view, a hold-out without its view, a view on a capture frame")
+def c27():
+    def few(m):
+        caps = [f for f in m["frames"] if f["role"] == "capture"][:19]
+        m["frames"] = caps + [f for f in m["frames"] if f["role"] == "holdout"]
+    return all_of(capture_rejected(mutate(CAPTURE, few)),
+                  capture_rejected(mutate(CAPTURE, lambda m: _first(m, "holdout", "oblique").update(holdout_view="front"))),
+                  capture_rejected(mutate(CAPTURE, lambda m: _first(m, "holdout").pop("holdout_view"))),
+                  capture_rejected(mutate(CAPTURE, lambda m: _first(m, "capture").update(holdout_view="front"))))
+
+
+@check("capture", "privacy: a name, a location or a device serial has nowhere to go")
+def c28():
+    return all_of(capture_rejected(mutate(CAPTURE, lambda m: m["subject"].update(name="Synthetic Person"))),
+                  capture_rejected(mutate(CAPTURE, lambda m: m.update(location={"lat": 0.0, "lon": 0.0}))),
+                  capture_rejected(mutate(CAPTURE, lambda m: m["device"].update(serial="SYN-0000"))),
+                  capture_rejected(mutate(CAPTURE, lambda m: _first(m, "capture").update(gps=[0.0, 0.0]))))
+
+
+@check("capture", "files: a folder in a name, a name used twice or a malformed digest is rejected")
+def c29():
+    return all_of(capture_rejected(mutate(CAPTURE, lambda m: _first(m, "capture").update(file="../f000.jpg"))),
+                  capture_rejected(mutate(CAPTURE, lambda m: m["frames"][1].update(file=m["frames"][0]["file"]))),
+                  capture_rejected(mutate(CAPTURE, lambda m: _first(m, "capture").update(sha256="ABC123"))))
+
+
+@check("capture", "the camera: frames under 960 px or over 8192 px on a side are rejected")
+def c30():
+    return all_of(capture_rejected(mutate(CAPTURE, lambda m: m["device"].update(width=640, height=480))),
+                  capture_rejected(mutate(CAPTURE, lambda m: m["device"].update(height=9000))))
+
+
+@check("twin", "the topology is fixed: another level or vertex count is rejected")
+def c31():
+    return all_of(twin_rejected(mutate(TWIN, lambda t: t["topology"].update(vertices=30000))),
+                  twin_rejected(mutate(TWIN, lambda t: t["topology"].update(level=2))))
+
+
+@check("twin", "a grade follows from its facts: an A over an A limit, or with a fact missing, is rejected")
+def c32():
+    def over(t):
+        t["grade"]["facts"]["holdout_region_p90_mm"] = 1.5      # over A's 1.0 mm, within B's 2.0 mm
+        t["qa"]["grade"] = t["grade"]
+    def missing(t):
+        t["grade"]["facts"]["check_error_mm"] = None
+        t["qa"]["grade"] = t["grade"]
+    def as_b(t):
+        over(t)
+        t["grade"]["grade"] = "B"
+    b = mutate(TWIN, as_b)
+    ok_b = accepted(TWIN_V, b, lambda: semantic_twin_errors(b))
+    return all_of(twin_rejected(mutate(TWIN, over)), twin_rejected(mutate(TWIN, missing)), ok_b)
+
+
+@check("twin", "the limits are those of plasticraft.twin/1 and travel with the report")
+def c33():
+    return all_of(twin_rejected(mutate(TWIN, lambda t: t["grade"]["limits"]["A"].update(holdout_depth_mm=0.8))),
+                  twin_rejected(mutate(TWIN, lambda t: t["grade"].update(at_least=["holdout_ssim", "registered_fraction"]))),
+                  twin_rejected(mutate(TWIN, lambda t: t["grade"].pop("limits"))))
+
+
+@check("twin", "units, files and provenance: millimetres in the GLB, an undigested file or shares off 1 are rejected")
+def c34():
+    return all_of(twin_rejected(mutate(TWIN, lambda t: t["units"].update(glb="millimetres"))),
+                  twin_rejected(mutate(TWIN, lambda t: t["files"].update({"twin.glb": "not-a-digest"}))),
+                  twin_rejected(mutate(TWIN, lambda t: t["files"].pop("twin.ply"))),
+                  twin_rejected(mutate(TWIN, lambda t: t["provenance"].update(measured=0.5))))
 
 
 def main(argv: list[str]) -> int:

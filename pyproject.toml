@@ -49,6 +49,7 @@ include = ["plasticraft*"]
 plasticraft = [
     "api/static/*.html",
     "api/static/css/*.css",
+    "api/static/guided/*",
     "api/static/js/*.js",
     "api/static/vendor/three/*",
     "api/static/models/lee-perry-smith/*",
@@ -57,6 +58,7 @@ plasticraft = [
     "api/static/models/twin-demo/textures/*",
     "api/static/kit/*",
     "twin/data/*.json",
+    "twin/data/*.txt",
     "twin/bench/web/*",
     "tools/registry.lock.json",
 ]

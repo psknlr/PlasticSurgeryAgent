@@ -61,13 +61,14 @@ def load_capture(root: Path) -> Capture:
 
 class Run:
     def __init__(self, capture_dir: Path, out_dir: Path, work_dir: Path | None = None, truth_dir: Path | None = None,
-                 log: Callable[[str], None] = print, refresh: tuple[str, ...] = ()):
+                 log: Callable[[str], None] = print, refresh: tuple[str, ...] = (), *, apex_consensus: bool = False):
         self.capture = load_capture(Path(capture_dir))
         self.out = Path(out_dir)
         self.work = Path(work_dir) if work_dir else self.out / "_work"
         self.truth = Path(truth_dir) if truth_dir else None
         self.log = log
         self.refresh = set(refresh)
+        self.apex_consensus = apex_consensus
         self.timings: dict[str, float] = {}
         if self.refresh.difference(STAGES):
             raise ValueError("unknown stages: " + ", ".join(sorted(self.refresh.difference(STAGES))))
@@ -125,6 +126,7 @@ class Run:
         # failed refresh must never resurrect a previous fit against a new camera.
         for stage in STAGES[STAGES.index(name):]:
             (path.parent / f"{stage}.sha256").unlink(missing_ok=True)
+        self.log(f"[{name}] starting")
         t0 = time.monotonic()
         result = fn()
         self.timings[name] = round(time.monotonic() - t0, 2)
@@ -151,7 +153,7 @@ DEPENDENCIES = {
     "sfm": ("sfm.py",), "scale": ("scale.py",),
     "landmarks": ("face.py", "models.py", "raster.py", "topo.py", "data/canonical_face.json"),
     "fit": ("fit.py", "metrics.py"), "refine": ("refine.py",), "surface": ("surface.py",), "bake": ("bake.py",),
-    "qa": ("qa.py",), "export": ("export.py",),
+    "qa": ("qa.py", "coverage.py"), "export": ("export.py",),
 }
 
 
@@ -190,16 +192,32 @@ def run(r: Run) -> dict:
 
 
 def finish(r: Run, q, dets, cal, sparse, sc, metric, l2, l3) -> dict:
-    from . import bake, export, fit, qa, qc, refine, surface
+    from . import bake, coverage, export, fit, qa, qc, refine, surface
 
     c = r.capture
     tracks = np.array([len(t) for t in metric.tracks])
     fitted = r.stage("fit", lambda: fit.fit(l3, metric.xyz, metric.error, tracks))
     photometric = [n for n in c.capture if q[n].photometric and n in metric.poses]
     qc.require_usable(q, photometric)
+    # Camera coverage is evaluated in the solved face frame. Never use the phone's
+    # intended pose or the three hold-outs as evidence of training coverage.
+    layout = coverage.assess(metric.poses, fitted.similarity, photometric)
+    r.log(f"[coverage] {layout['distinct_views']} distinct directions, ok={layout['ok']}")
     refined = r.stage("refine", lambda: refine.refine(
         fitted.mesh, metric.camera, metric.poses, {n: r.image(n)[:, :, 1].astype(np.float32) for n in photometric}, log=r.log))
-    refined = r.stage("surface", lambda: surface.stabilise(refined))
+    # This opt-in experiment may move inferred vertices only. Keep it inside
+    # the surface cache boundary so it cannot contaminate default reruns.
+    def _surface():
+        candidate = refined
+        if r.apex_consensus:
+            from . import consensus
+            candidate = consensus.refine_apex(refined, metric.camera, {n: metric.poses[n] for n in photometric},
+                                               fitted.similarity, r.image)
+        return surface.stabilise(candidate)
+    if r.apex_consensus:
+        r._key.update(b"apex-consensus-v1")
+        r._key.update((Path(__file__).parent / "consensus.py").read_bytes())
+    refined = r.stage("surface", _surface)
     sharp = {n: float(np.clip(q[n].relative_sharpness, 0.5, 1.5)) for n in photometric}
     baked = r.stage("bake", lambda: bake.bake(refined.mesh, metric.camera, metric.poses,
                                               {n: r.image(n) for n in photometric}, sharp, log=r.log))
@@ -211,12 +229,14 @@ def finish(r: Run, q, dets, cal, sparse, sc, metric, l2, l3) -> dict:
                            {n: r.image(n) for n in c.holdouts}, {n: l2.points[n] for n in c.holdouts if n in l2.points},
                            c.holdout_views, r.out / "qa", capture_names=photometric, capture_gray=r.gray)
         qa.verify_views(held, metric.poses, fitted.similarity, q)
-        report = {"holdouts": held, "scale_check": sc.check}
+        report = {"holdouts": held, "scale_check": sc.check, "camera_coverage": layout}
         if r.truth and (r.truth / "truth.json").exists():
             report["bench"] = qa.bench(refined.mesh, r.truth, c.card.corners_mm(), refined.measured)
         registered = sum(1 for n in c.capture if n in metric.poses) / max(len(c.capture), 1)
-        report["grade"] = qa.grade(sc.check, held, float(refined.measured.mean()), registered)
-        report.update(qa.measurements(refined.mesh.positions, provenance, refined.confidence, report["grade"]))
+        report["grade"] = qa.grade(sc.check, held, float(refined.measured.mean()), registered, coverage=layout)
+        report["apex_evidence"] = qa.apex_evidence(refined, fitted.similarity, layout)
+        report.update(qa.measurements(refined.mesh.positions, provenance, refined.confidence, report["grade"],
+                                      apex=report["apex_evidence"]))
         return report
     report = r.stage("qa", _qa)
 

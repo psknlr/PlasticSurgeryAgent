@@ -347,6 +347,13 @@ function gradePanel(report, grades) {
   return h("div", { class: "twin-gradebox" },
     h("div", { class: "row gap" }, gradeBadge(gr, { big: true })),
     h("p", { class: "small" }, GRADE_NOTE[gr.grade] || ""),
+    report.qa?.camera_coverage ? h("div", { class: "chart-note" },
+      h("b", report.qa.camera_coverage.ok ? "Solved camera coverage passed" : "Additional views needed"),
+      h("p", `${report.qa.camera_coverage.distinct_views} distinct directions across the three training rings. Verification photos excluded.`),
+      ...(report.qa.camera_coverage.retakes || []).slice(0, 6).map((t) => h("p",
+        `${t.ring}: ${t.yaw_deg > 0 ? "subject left" : "subject right"} ${Math.abs(t.yaw_deg)}°, elevation ${t.pitch_deg}°`))) : null,
+    report.qa?.apex_evidence?.ok === false ? h("p", { class: "chart-note" },
+      "Nasal tip evidence is insufficient. Tip chords and free picking in the nose are withheld. Check the low profiles and local confidence.") : null,
     h("ul", { class: "twin-reasons small muted" }, (gr.reasons || []).map((r) => h("li", r))),
     table([
       { label: "Evidence", get: (k) => h("div", {}, FACTS[k]?.label || humanize(k), h("div", { class: "small muted" }, FACTS[k]?.why || "")) },
@@ -602,6 +609,11 @@ export function twinViewer(twinId, { record = null } = {}) {
       const hit = v.pick(e);
       if (!hit) return;
       const current = state.points.length === 2 ? [] : state.points;
+      if (report.qa?.apex_evidence?.ok !== true && (report.subject?.synthetic !== true || report.qa?.apex_evidence) &&
+          (!g.region || hit.ids.some((i) => g.region[i] === 0))) {
+        setMeasure(true, current, "Nose picking withheld. Nasal tip evidence is insufficient.");
+        return;
+      }
       if (!supported(g, hit.ids, threshold)) {
         setMeasure(true, current, "Insufficient local evidence. Check Provenance and select another point.");
         return;

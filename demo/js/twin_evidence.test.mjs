@@ -106,3 +106,36 @@ test("legacy landmark values require two measured endpoints and a matching 3D ch
     assert.equal(landmarkRows(r, mesh, block(r)).find((x) => x.key === first.key).value, null);
   }
 });
+
+test("real models require a coherent solved three-ring coverage report", () => {
+  const r = structuredClone(report);
+  r.subject.synthetic = false;
+  assert.match(block(r), /three-ring/);
+  const ring = { count: 8, max_gap_deg: 24, views_deg: Array.from({ length: 8 }, (_, j) => [21 * j - 72, 0]) };
+  r.qa.camera_coverage = { ok: true, reasons: [], retakes: [], distinct_views: 24,
+    rings: { low: ring, level: ring, high: ring } };
+  assert.equal(block(r), null);
+  r.qa.camera_coverage.ok = false;
+  assert.match(block(r), /three-ring/);
+  r.qa.camera_coverage.ok = true;
+  r.qa.camera_coverage.rings.high = { ...ring, count: 4 };
+  assert.match(block(r), /three-ring/);
+});
+
+test("a local apex veto withholds both template-tip chords even if other points have support", () => {
+  const r = structuredClone(report);
+  const m = { ...mesh, confidence: new Float32Array(mesh.confidence.length).fill(1), provenance: new Uint8Array(mesh.provenance.length) };
+  r.qa.withheld_distances = {};
+  const apex = { ok: true, reasons: [], template_tip_supported: true, extreme_supported: true, supported_fraction: 0.6 };
+  r.qa.apex_evidence = apex;
+  const pairs = () => landmarkRows(r, m, false).filter((row) => row.b === 1);
+  for (const { key, a, b } of pairs()) {
+    r.qa.clinical_distances_mm[key] = 1000 * Math.hypot(...[0, 1, 2].map((i) => m.positions[3*a+i] - m.positions[3*b+i]));
+  }
+  assert.equal(pairs().filter((row) => row.value !== null).length, 2);
+  apex.ok = false;
+  assert.ok(pairs().every((row) => row.value === null));
+  apex.ok = true;
+  apex.supported_fraction = .49;
+  assert.ok(pairs().every((row) => row.value === null));
+});

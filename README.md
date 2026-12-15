@@ -111,6 +111,18 @@ to the configured API. The shared gateway demo accepts declared synthetic test r
 identities are shared. Never upload personal or patient photographs there. The two command-line workflows
 process files locally after installation and model download. Keep their inputs, outputs and working directories private.
 
+### Private guided capture · 中文引导拍摄
+
+[Set up a single-session local capture station](design/guided_capture_zh.md) with the reconstruction dependencies
+and FastAPI. Start it from the repository root with `python -m plasticraft.twin.station --out ~/PlastiCraft-private`.
+Use the complete URL printed by the process. A phone on the LAN requires a trusted HTTPS connection.
+The Chinese UI offers pose feedback, optional steady-shot capture, full-size rechecking, targeted retakes,
+and a rotatable result. The browser sends frames to this workstation. Files stay there until the operator removes them.
+This is a separate local process and is not enabled on the shared demo.
+
+New reconstructions recheck the camera distribution after registration. Insufficient coverage forces grade C.
+Even a global A cannot authorize unsupported nasal tip readings. Experimental profile refinement is off by default.
+
 ### Calibrated capture and review
 
 1. Print the [kit](plasticraft/api/static/kit/plasticraft-capture-kit.svg) at actual size and verify its 100 mm

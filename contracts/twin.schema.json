@@ -150,6 +150,28 @@
         "grade"
       ],
       "properties": {
+        "apex_evidence": {
+          "type": "object",
+          "required": ["ok", "reasons", "retakes", "supported_fraction", "extreme_supported", "template_tip_supported"],
+          "properties": {
+            "ok": {"type": "boolean"}, "reasons": {"type": "array"}, "retakes": {"type": "array"},
+            "supported_fraction": {"$ref": "#/$defs/fraction"},
+            "extreme_supported": {"type": "boolean"}, "template_tip_supported": {"type": "boolean"}
+          }
+        },
+        "camera_coverage": {
+          "description": "Training views surviving quality checks, bundle adjustment and angular deduplication. Older reports may lack this evidence.",
+          "type": "object",
+          "required": ["ok", "reasons", "retakes", "usable_views", "distinct_views", "rings"],
+          "properties": {
+            "ok": {"type": "boolean"},
+            "reasons": {"type": "array", "items": {"type": "string"}},
+            "retakes": {"type": "array", "items": {"type": "object", "required": ["ring", "yaw_deg", "pitch_deg", "reason"]}},
+            "usable_views": {"type": "integer", "minimum": 0},
+            "distinct_views": {"type": "integer", "minimum": 0},
+            "rings": {"type": "object", "required": ["low", "level", "high"]}
+          }
+        },
         "holdouts": {
           "type": "object",
           "additionalProperties": {

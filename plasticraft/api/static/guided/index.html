@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#eff3f1">
+  <meta name="referrer" content="no-referrer">
+  <title>PlastiCraft · 多视角面部采集</title>
+  <link rel="stylesheet" href="./guide.css">
+  <script type="module" src="./guide.js"></script>
+</head>
+<body>
+<header>
+  <div class="shell bar">
+    <div class="brand">
+      <svg viewBox="0 0 44 44" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M6 13V8q0-3 3-3h6m14 0h6q3 0 3 3v5M6 30v6q0 3 3 3h6m14 0h6q3 0 3-3v-6"/>
+        <ellipse cx="22" cy="22" rx="12" ry="16"/><ellipse cx="22" cy="22" rx="5" ry="16"/>
+        <path d="M3 25 Q22 13 41 25M3 25Q22 35 41 25"/>
+      </svg>
+      PlastiCraft <span>多视角采集</span>
+    </div>
+    <button class="quiet" id="help">拍摄指南</button>
+  </div>
+</header>
+<main class="shell">
+  <div id="loading" class="panel" role="status">正在连接本地采集服务…</div>
+  <div id="app" hidden>
+    <div class="headline">
+      <div><span id="lane" class="tag"></span><h1 id="target"></h1></div>
+      <div id="count"></div>
+    </div>
+    <div class="workspace">
+      <section class="panel camera" aria-label="实时取景">
+        <div class="stage" id="stage">
+          <div id="standby">
+            <svg viewBox="0 0 200 184" width="174" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M33 46V22h24m86 0h24v24m0 92v24h-24m-86 0H33v-24" stroke-width="3"/>
+              <g stroke="#6d9a95"><path d="M100 24Q42 24 52 94Q66 153 100 158Q134 153 148 94Q158 24 100 24z"/>
+                <path d="M100 24C58 45 69 149 100 158C131 149 142 45 100 24ZM100 24V158M55 52Q100 38 145 52M58 113Q100 130 142 113M69 133Q100 149 131 133"/>
+              </g>
+              <path d="M21 85H179" stroke-width="2"/>
+              <circle cx="52" cy="85" r="4" fill="currentColor"/><circle cx="148" cy="85" r="4" fill="currentColor"/>
+            </svg>
+            <b>让受拍者静坐，由拍摄者移动手机</b>
+            <small>保持自然表情，距离约 45–70 厘米</small>
+          </div>
+          <video id="video" playsinline muted hidden></video>
+          <div id="box" hidden></div>
+          <div class="stage-top"><span id="mode">未开启相机</span><span id="quality"></span></div>
+          <div id="hint" hidden></div>
+        </div>
+        <div class="guidance">
+          <div class="spread"><strong id="signal">准备拍摄</strong><span id="stability" aria-label="稳定度"><i></i><i></i><i></i></span></div>
+          <p id="prompt" role="status"></p>
+        </div>
+        <div class="actions">
+          <button class="primary" id="capture">开启相机</button>
+          <button id="import">导入单张</button>
+          <input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+          <button id="stop" hidden>关闭</button>
+        </div>
+        <div class="minor">
+          <label class="check"><input type="checkbox" id="auto"> 对准后自动拍摄</label>
+          <span id="pixels">使用后置主摄</span>
+        </div>
+        <p id="notice" role="alert" hidden></p>
+      </section>
+
+      <aside>
+        <section class="panel pose">
+          <div class="spread"><h2>相机位置</h2><small>左右以受拍者为准</small></div>
+          <div class="orbit">
+            <svg viewBox="0 0 310 135" role="img" aria-label="俯视示意图，绿色圆点为目标，橙色点为当前机位">
+              <path d="M29.8 44.6A128 93 0 0 0 280.2 44.6" fill="none" stroke="#ccd9d5" stroke-width="2"/>
+              <path d="M155 25V119" stroke="#b8c9c4" stroke-dasharray="3 4"/>
+              <g id="ticks"></g>
+              <line id="toward" stroke="#09816d" x1="155" y1="25" stroke-width="1.5" stroke-dasharray="4 3"/>
+              <g fill="#deebe6" stroke="#829e94" stroke-width="1.4">
+                <ellipse cx="155" cy="26" rx="20" ry="23"/>
+                <path d="M150 47l5 7 5-7M135 23c-6-6-8 9 1 11m39-11c6-6 8 9-1 11"/>
+              </g>
+              <circle id="goal" r="8" fill="#087360" stroke="white" stroke-width="2"/>
+              <circle id="now" r="5" fill="#f5a442" stroke="#553c16" stroke-width="1.5" visibility="hidden"/>
+              <g fill="#59716a" text-anchor="middle" font-size="12">
+                <text x="32" y="23">右侧</text><text x="278" y="23">左侧</text>
+                <text x="155" y="134">正面</text>
+              </g>
+            </svg>
+          </div>
+          <table>
+            <thead><tr><th>角度</th><th>目标</th><th>当前估计</th></tr></thead>
+            <tbody>
+              <tr><th>水平</th><td id="yaw"></td><td id="actualYaw">—</td></tr>
+              <tr><th>高度</th><td id="pitch"></td><td id="actualPitch">—</td></tr>
+            </tbody>
+          </table>
+          <p id="reference">高度为相机相对面部的仰俯位置。人物不转头。</p>
+        </section>
+        <section class="panel plan">
+          <div class="spread"><h2>采集进度</h2><small>点选机位可补拍</small></div>
+          <p id="route"></p>
+          <div id="targets"></div>
+          <div class="legend"><span>已采</span><span>当前</span><span>待采</span></div>
+          <p id="todo"></p>
+          <button id="build" class="primary" disabled>开始三维重建</button>
+          <div id="job" role="status" hidden></div>
+          <a id="viewer" target="_blank" rel="noopener noreferrer" hidden>本地旋转查看模型 ↗</a>
+          <div id="downloads"></div>
+        </section>
+      </aside>
+    </div>
+    <footer>PlastiCraft　·　面部外表面研究工具　·　未经验证的重建结果不可用于手术规划。</footer>
+  </div>
+</main>
+<dialog id="intro" aria-labelledby="introTitle">
+  <div class="spread"><span class="tag">PlastiCraft</span><button class="quiet" id="kit" hidden>下载标定卡</button></div>
+  <h2 id="introTitle">采集前准备</h2>
+  <ol>
+    <li><b>固定头位与标定板</b>　按实际大小打印 face-rings-v1，核对横纵 100 毫米刻度。将标定板固定在下颌下方的胸前，朝前微仰，独立检验条固定在肩部，勿遮挡脸部。</li>
+    <li><b>移动相机</b>　柔和均匀照明，避免反光。摘掉眼镜，拨开头发。用同一镜头、焦距和画幅拍摄。低位从 1 拍至 12 号位，平视从 12 返回 1 号位，高位从 1 拍至 12 号位。最后另拍 3 张核验照。</li>
+    <li><b>对准再拍</b>　自动拍摄要求连续三次通过且稳定至少半秒。取景检测受限时可手动试拍，全分辨率照片仍需通过检查。始终核对标定板及检验条在多幅图中清晰可见。</li>
+  </ol>
+  <div class="privacy">
+    <b>面部数据与授权</b>
+    <p>仅在您控制的本机或可信 HTTPS 服务上使用。取景采样和所选照片将发送至当前采集服务进行分析。通过的照片和重建结果保存在服务端指定目录，直到您手动删除。请保管好访问链接，并单独管理导出副本。</p>
+  </div>
+  <label class="check" id="approval"><input type="checkbox" id="agree">我已获得受拍者或其代理人对拍摄、保存及面部三维重建的授权。</label>
+  <p id="introError" role="alert" hidden></p>
+  <button id="begin" class="primary" disabled>确认并进入采集</button>
+</dialog>
+</body>
+</html>

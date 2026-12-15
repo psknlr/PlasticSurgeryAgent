@@ -70,6 +70,17 @@ const within = (x, lo, hi) => Number.isFinite(x) && x >= lo && x <= hi;
 export function measurementBlock(report, mesh, grades, verified) {
   const { grade, qa, units, topology, scale } = report;
   if (grade?.grade !== "A" || qa?.grade?.grade !== "A") return "Only grade A can enable research measurements.";
+  const coverage = qa.camera_coverage;
+  if (coverage !== undefined || report.subject?.synthetic !== true) {
+    const rings = ["low", "level", "high"].map((k) => coverage?.rings?.[k]);
+    if (coverage?.ok !== true || coverage?.reasons?.length !== 0 || coverage?.retakes?.length !== 0 ||
+        !Number.isInteger(coverage?.distinct_views) || coverage.distinct_views < 20 ||
+        coverage.distinct_views > report.sfm?.registered ||
+        rings.some((ring) => !Number.isInteger(ring?.count) || ring.count < 5 || ring.views_deg?.length !== ring.count ||
+          !within(ring.max_gap_deg, 0, 36)) ||
+        rings.reduce((total, ring) => total + ring.count, 0) !== coverage.distinct_views)
+      return "Solved training cameras do not establish three-ring coverage.";
+  }
   if (!verified) return "Mesh integrity could not be verified. Use HTTPS or localhost and check the manifest.";
   const n = mesh.positions.length / 3;
   if (units?.glb !== "metres" || units?.reports !== "millimetres" || mesh.extras?.units !== units.glb ||
@@ -147,7 +158,11 @@ export function landmarkRows(report, mesh, blocked) {
     const v = values[key], p = mesh.positions;
     const chord = 1000 * Math.hypot(...[0, 1, 2].map((c) => p[3 * a + c] - p[3 * b + c]));
     // Distances are stored rounded to 0.001 mm, positions as float32 metres.
-    const ok = !report.qa?.withheld_distances?.[key] && supported(mesh, [a, b], report.qa?.measurement_policy?.min_confidence) &&
+    const apex = report.qa?.apex_evidence;
+    const local = b !== 1 || (apex === undefined && report.subject?.synthetic === true) ||
+      (apex?.ok === true && apex?.template_tip_supported === true && apex?.extreme_supported === true &&
+       within(apex?.supported_fraction, 0.5, 1) && apex?.reasons?.length === 0);
+    const ok = local && !report.qa?.withheld_distances?.[key] && supported(mesh, [a, b], report.qa?.measurement_policy?.min_confidence) &&
       Number.isFinite(v) && v > 0 && Math.abs(chord - v) < 0.001;
     return { key, name, a, b, value: ok ? v : null };
   });

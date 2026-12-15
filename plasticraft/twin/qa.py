@@ -424,7 +424,7 @@ def repeatability(twins: list[dict], iterations: int = 4) -> dict:
     surface = np.concatenate([[p["median"]] for p in pair])
     region = np.asarray(twins[0]["region"])
     cds = [measurements(V, np.asarray(t["provenance"]), np.asarray(t.get("confidence", np.zeros(len(V)))),
-                        t.get("grade", {}))["clinical_distances_mm"] for V, t in zip(Vs, twins)]
+                        t.get("grade", {}), apex=t.get("apex_evidence"))["clinical_distances_mm"] for V, t in zip(Vs, twins)]
     scales = np.array([umeyama(V[use], mean[use], scale=True)[0] for V in Vs])
     return {
         "twins": [t["name"] for t in twins],
@@ -471,13 +471,44 @@ def verify_views(held: dict, poses: dict, similarity: tuple, qc: dict) -> None:
         h["rejection_reasons"] = reasons
 
 
-def measurements(V, provenance, confidence, grade) -> dict:
+def apex_evidence(refined, similarity, layout: dict) -> dict:
+    """Conservative local veto. The template's vertex 1 need not be the anterior extreme.
+
+    The 3 mm neighbourhood and 70 degree profile targets are engineering guards,
+    not an uncertainty interval or validated diagnostic cut-offs.
+    """
+    mesh = refined.mesh
+    nose = np.flatnonzero(mesh.region == topo.REGIONS.index("nose"))
+    vertex = int(nose[(mesh.positions[nose] @ similarity[1][:, 2]).argmax()])
+    distance = np.linalg.norm(mesh.positions[nose] - mesh.positions[vertex], axis=1)
+    patch = nose[distance <= 3.]
+    direct = refined.measured & np.isfinite(refined.confidence) & (refined.confidence >= MIN_CONFIDENCE)
+    share = float(direct[patch].mean())
+    reasons, retakes = [], []
+    for sign, side in [(-1, "right"), (1, "left")]:
+        if not any(sign * y >= 70 for y, _ in layout["rings"]["low"]["views_deg"]):
+            reasons.append(f"missing low {side} profile")
+            retakes.append({"ring": "low", "yaw_deg": sign * 78, "pitch_deg": -16})
+    if not direct[vertex]:
+        reasons.append("anterior extreme is inferred or has low confidence")
+    if not direct[1]:
+        reasons.append("template tip is inferred or has low confidence")
+    if share < 0.5:
+        reasons.append("insufficient direct support in the 3 mm tip neighbourhood")
+    return {"ok": not reasons, "reasons": reasons, "retakes": retakes, "extreme_vertex": vertex,
+            "radius_mm": 3.0, "local_vertices": len(patch), "supported_fraction": round(share, 6),
+            "extreme_supported": bool(direct[vertex]), "template_tip_supported": bool(direct[1])}
+
+
+def measurements(V, provenance, confidence, grade, *, apex=None) -> dict:
     """Only report template landmark chords with two independently supported endpoints."""
     distances, blocked = {}, {}
     for name, (a, b) in CLINICAL.items():
         ids = [a, b]
         if grade.get("grade") != "A":
             reason = "grade A required"
+        elif 1 in (a, b) and apex is not None and apex.get("ok") is not True:
+            reason = "insufficient nasal apex evidence"
         elif not np.all(provenance[ids] == 0):
             reason = "inferred endpoint"
         elif not np.all((confidence[ids] >= MIN_CONFIDENCE) & (confidence[ids] <= 1)):
@@ -495,7 +526,8 @@ def measurements(V, provenance, confidence, grade) -> dict:
                                                "not a perpendicular projection. Research use only."}}
 
 
-def grade(check: dict, holdout: dict, measured_fraction: float, registered_fraction: float) -> dict:
+def grade(check: dict, holdout: dict, measured_fraction: float, registered_fraction: float, *,
+          coverage: dict | None = None) -> dict:
     """Use the worst eligible view. A missing or rejected required observation fails closed."""
     def valid(x, lo=0, hi=math.inf):
         return isinstance(x, (int, float, np.number)) and not isinstance(x, bool) and math.isfinite(x) and lo <= x <= hi
@@ -539,6 +571,9 @@ def grade(check: dict, holdout: dict, measured_fraction: float, registered_fract
     facts = {k: float(v) if v is not None else None for k, v in facts.items()}
     result = {"grade": "C", "facts": facts, "worst_region": where,
               "limits": {g: dict(GRADES[g]) for g in ("A", "B")}, "at_least": sorted(AT_LEAST), "reasons": []}
+    if coverage is not None and coverage.get("ok") is not True:
+        result["reasons"].append("grade C: insufficient solved training camera coverage")
+        return result
     if not complete:
         result["reasons"].append("invalid or missing hold-outs: " + (", ".join(missing) or "view labels"))
     for g in ("A", "B"):

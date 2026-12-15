@@ -21,6 +21,8 @@ def main(argv=None) -> int:
     run.add_argument("--out", type=Path, required=True)
     run.add_argument("--work", type=Path, help="where stage results are cached (default OUT/_work)")
     run.add_argument("--truth", type=Path, help="bench ground truth, for accuracy against the true surface")
+    run.add_argument("--apex-consensus", action="store_true",
+                     help="experimental bilateral profile constraint on inferred apex vertices only")
     run.add_argument("--refresh", default="", help="stages to recompute, comma-separated")
     cmp = sub.add_parser("compare", help="the spread between repeat twins of one face (same visit)")
     cmp.add_argument("twins", type=Path, nargs="+", help="twin directories (each holds twin.ply)")
@@ -38,12 +40,16 @@ def main(argv=None) -> int:
             if (hashlib.sha256(path.read_bytes()).hexdigest() != report["files"]["twin.ply"]
                     or report["units"].get("ply") != "millimetres"):
                 ap.error(f"{d}: inconsistent PLY digest or units")
+            if report.get("subject", {}).get("synthetic") is not True and "camera_coverage" not in report["qa"]:
+                ap.error(f"{d}: recompute training camera coverage before comparing real captures")
             facts = report["grade"]["facts"]
             checked = qa.grade(report["qa"]["scale_check"], report["qa"]["holdouts"],
-                               facts["measured_fraction"], facts["registered_fraction"])
+                               facts["measured_fraction"], facts["registered_fraction"],
+                               coverage=report["qa"].get("camera_coverage"))
             if checked["grade"] != report["grade"]["grade"] or report["grade"] != report["qa"]["grade"]:
                 ap.error(f"{d}: inconsistent or outdated quality grade")
-            twins.append({"name": d.name, "grade": checked, **export.read_ply(path)})
+            twins.append({"name": d.name, "grade": checked, "apex_evidence": report["qa"].get("apex_evidence", {}),
+                          **export.read_ply(path)})
         res = qa.repeatability(twins)
         if a.out:
             a.out.write_text(json.dumps(res, indent=1))
@@ -57,7 +63,7 @@ def main(argv=None) -> int:
             print(p)
         return 0
     from . import pipeline
-    r = pipeline.Run(a.capture, a.out, a.work, a.truth, refresh=tuple(x for x in a.refresh.split(",") if x))
+    r = pipeline.Run(a.capture, a.out, a.work, a.truth, apex_consensus=a.apex_consensus, refresh=tuple(x for x in a.refresh.split(",") if x))
     m = pipeline.run(r)
     print(json.dumps({"grade": m["grade"], "scale_check": m["scale"]["check"],
                       "bench": m["qa"].get("bench", {}).get("accuracy_mm")}, indent=1))

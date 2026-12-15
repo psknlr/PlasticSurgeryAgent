@@ -1,4 +1,0 @@
-# The stand-in console for dev.sh (dev/console.js).
-name = "plasticraft-console-dev"
-main = "console.js"
-compatibility_date = "2025-09-01"

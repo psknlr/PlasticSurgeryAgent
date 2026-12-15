@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#f3f6f5">
+  <title>PlastiCraft · 三维面部采集</title>
+  <link rel="stylesheet" href="./static/facefit/style.css">
+  <script type="module" src="./static/facefit/main.js"></script>
+</head>
+<body>
+<header>
+  <div class="shell nav">
+    <a id="home" class="brand" href="https://github.com/psknlr/PlasticSurgeryAgent/blob/c74e75f5a24a4cbe4e3e3252adcc56c8001ade3e/design/guided_capture_zh.md">
+      <svg viewBox="0 0 42 42" width="37" height="37" aria-hidden="true">
+        <rect width="42" height="42" rx="12" fill="#096855"/>
+        <g fill="none" stroke="#e0fff8" stroke-width="1.5">
+          <path d="M13 7v4H9v4m20-8v4h4v4M9 27v4h4v4m20-8v4h-4v4" stroke-linejoin="round" transform="translate(0 1) scale(1 .95)"/>
+          <ellipse cx="21" cy="20.5" rx="9" ry="12"/>
+          <ellipse cx="21" cy="20.5" rx="4" ry="12"/>
+          <path d="M12.5 17.5Q21 13 29.5 17.5M12.5 24Q21 28 29.5 24"/>
+        </g>
+      </svg>
+      PlastiCraft
+    </a>
+    <nav aria-label="使用帮助">
+      <a target="_blank" rel="noopener noreferrer" href="./static/facefit/sample.html">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg>示例回放</a>
+      <a target="_blank" rel="noopener noreferrer" href="./static/facefit/guide.pdf">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5q4-2 9 0 5-2 9 0v15q-4-2-9 0-5-2-9 0Zm9 0v15"/></svg>拍摄指南</a>
+    </nav>
+  </div>
+</header>
+<main class="shell">
+  <div class="heading">
+    <div>
+      <h1>三维面部采集</h1>
+      <p id="modeGuide">固定手机，按自己的左右方向转脸。绿框出现时保持不动。</p>
+    </div>
+    <div class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5q0 7 8 10 8-3 8-10V6ZM8 12l3 3 5-6"/></svg>照片仅在本机处理</div>
+  </div>
+  <div id="boot" role="status">正在准备采集工具…</div>
+  <noscript>请启用 JavaScript，或查看上方拍摄指南。</noscript>
+  <div id="studio" hidden>
+    <div id="tabs">
+      <div class="segments" role="group" aria-label="采集模式">
+        <button id="quick" aria-pressed="true">快速建模</button>
+        <button id="full" aria-pressed="false">三圈采集</button>
+      </div>
+      <button id="reset" class="text" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/></svg>清空重来</button>
+    </div>
+    <section id="review" hidden aria-label="模型预览">
+      <div class="spread">
+        <div><h2>三维外观预览</h2><p id="details"></p></div>
+        <button id="back">返回采集</button>
+      </div>
+      <div id="model"></div>
+      <p id="modelError" class="callout" hidden></p>
+      <div class="spread export">
+        <p>模型没有人体长度标定，深度与遮挡区来自拟合。文件包含可识别的面部信息，请妥善保管。</p>
+        <a class="btn primary" id="save" download="PlastiCraft_Face.glb">下载 GLB 模型</a>
+      </div>
+    </section>
+    <div id="captureArea" class="workspace">
+      <section class="panel camera" aria-label="拍摄与照片导入">
+        <div class="stage" id="stage">
+          <canvas id="head" aria-label="根据所选机位绘制的通用头模示意图"></canvas>
+          <img id="still" alt="所选机位的本地照片" hidden>
+          <video id="video" playsinline muted hidden></video>
+          <div id="box" hidden></div>
+          <div class="overlay">
+            <div class="stageInfo"><span id="mode">角度示意</span><span id="pixel"></span></div>
+            <button type="button" id="voice" aria-label="语音提示" aria-pressed="false" title="点击试听并开启中文拍摄提示">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 9h4l5-4v14l-5-4H4Z"/>
+                <path class="waves" d="M16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
+                <path class="mute" d="m17 10 4 4m0-4-4 4"/>
+              </svg>
+              <b id="voiceText">语音提示</b>
+            </button>
+          </div>
+          <div class="label"><span id="current"></span><span id="angle"></span></div>
+        </div>
+        <div class="instructions">
+          <div class="spread"><h2 id="signal"></h2>
+            <div id="quality" hidden><i></i><i></i><i></i></div>
+          </div>
+          <p id="hint"></p>
+          <p id="voiceStatus" hidden role="status"></p>
+        </div>
+        <div class="actions">
+          <button id="capture" class="primary">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2"/><circle cx="12" cy="13" r="4"/></svg>
+            <span id="cameraLabel">开启相机</span>
+          </button>
+          <button id="import"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 5"/></svg>导入照片</button>
+          <input type="file" id="photos" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple hidden>
+          <button id="stop" hidden>关闭</button>
+        </div>
+        <div class="subrow">
+          <label id="toggle" hidden><input type="checkbox" id="auto">稳定后自动拍摄</label>
+          <span id="importHint"></span>
+          <button class="text" id="sample" hidden>用公开头模试建</button>
+          <button class="text" id="remove" hidden>移除此张</button>
+        </div>
+        <div class="callout" id="notice" hidden role="status"></div>
+        <details id="errors" hidden><summary id="errorTitle"></summary><ol id="errorList"></ol></details>
+        <button id="cancel" hidden>停止批量导入</button>
+      </section>
+      <aside>
+        <section class="panel plan">
+          <div class="spread"><h2>拍摄机位</h2><span id="count"></span></div>
+          <div class="line"><div id="bar"></div></div>
+          <p id="order"></p>
+          <div id="targets"></div>
+          <div class="key"><span>待拍</span><span>已采</span><span>当前</span></div>
+          <p id="required"></p>
+          <p class="callout" id="profileHint" role="status" hidden></p>
+          <button class="primary" id="build" disabled>生成三维模型</button>
+          <div id="workstation" hidden>
+            <div class="spread"><h3>工作站重建</h3><a href="./static/facefit/guide.pdf" download="PlastiCraft_拍摄指南与标定卡.pdf">下载标定卡</a></div>
+            <p>保留标定板和检验条。浏览器只生成无尺度预览，标定与验证在独立工作站完成。</p>
+            <button id="archive" disabled>导出采集包 ZIP</button>
+            <p id="zipHint"></p>
+            <a id="saveZip" class="btn" download="PlastiCraft_Capture.zip" hidden>保存采集包</a>
+          </div>
+          <p id="progress" role="status" hidden></p>
+        </section>
+        <section class="panel pose">
+          <div class="spread"><h2 id="poseTitle">相机方位</h2><small id="poseNote">以受拍者左右为准</small></div>
+          <div class="angles">
+            <svg id="arc" viewBox="0 0 226 136" role="img" aria-label="相机俯视示意图，外圈为目标，相机实时方位以橙点表示">
+              <path d="M17 42 A98 98 0 0 0 209 42" fill="none" stroke="#c5d5d1" stroke-width="2"/>
+              <path d="M113 27V119" stroke="#c5d5d1" stroke-dasharray="3 4"/>
+              <g id="dots"></g>
+              <line id="ray" x1="113" y1="24" stroke="#068674" stroke-dasharray="4 3" stroke-width="1.5"/>
+              <g fill="#d8e6e2" stroke="#73988c" stroke-width="1.3">
+                <ellipse cx="113" cy="24" rx="16" ry="20"/>
+                <path d="M109 43l4 6 4-6M97 18q-7-5-5 4t5 6m32-10q7-5 5 4t-5 6"/>
+              </g>
+              <g font-size="11" fill="#5a756e" text-anchor="middle"><text id="arcRight" x="19" y="23">右侧</text><text id="arcLeft" x="207" y="23">左侧</text></g>
+              <circle id="goal" fill="#fff" stroke="#08745d" stroke-width="3" r="7"/>
+              <circle id="now" fill="#f3a348" stroke="#825622" stroke-width="1.3" r="4.5" visibility="hidden"/>
+            </svg>
+            <table><thead><tr><th></th><th>目标</th><th>估计</th></tr></thead><tbody>
+              <tr><th>水平</th><td id="targetYaw"></td><td id="yaw"></td></tr>
+              <tr><th id="vertical">高度</th><td id="targetPitch"></td><td id="pitch"></td></tr>
+            </tbody></table>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+  <footer><span>仅供外观研究，不用于手术规划或疗效预测。</span>
+    <a target="_blank" rel="noopener noreferrer" href="https://github.com/psknlr/PlasticSurgeryAgent/blob/c74e75f5a24a4cbe4e3e3252adcc56c8001ade3e/design/guided_capture_zh.md">工作站使用说明</a>
+  <a href="./static/facefit/credits.txt" target="_blank" rel="noopener noreferrer">素材与许可</a></footer>
+</main>
+<dialog id="confirm" aria-labelledby="question">
+  <h2 id="question"></h2>
+  <p id="explanation"></p>
+  <label id="consent"><input type="checkbox" id="agree">我已获得受拍者授权，可使用这些照片进行面部建模。</label>
+  <div class="actions"><button id="no">取消</button><button class="primary" id="yes" disabled>继续</button></div>
+</dialog>
+</body>
+</html>

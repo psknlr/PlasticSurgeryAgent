@@ -1,6 +1,0 @@
-# Only the package and the lockfile go into the image (Dockerfile); everything else stays out of the build context.
-*
-!plasticraft/
-!deploy/requirements.txt
-**/__pycache__
-**/*.pyc

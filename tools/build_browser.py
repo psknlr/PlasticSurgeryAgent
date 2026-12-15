@@ -14,7 +14,7 @@ STATIC = ROOT / "plasticraft/api/static"
 SOURCE = ROOT / "web/facefit"
 RELEASE = "https://raw.githubusercontent.com/psknlr/PlasticSurgeryAgent/gh-pages/static/facefit/"
 CODE = (
-    "archive.js", "backend.js", "fit.js", "fit_geometry.js", "fit_texture.js", "index.html",
+    "archive.js", "backend.js", "camera.js", "fit.js", "fit_geometry.js", "fit_texture.js", "index.html",
     "main.js", "pixels.js", "policy.js", "pose.js", "viewer.js", "sample.html", "sample.js",
     "style.css", "credits.txt", "voice.js", "voice_clips.js",
 )

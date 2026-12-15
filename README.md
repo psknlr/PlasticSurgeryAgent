@@ -114,6 +114,9 @@ process files locally after installation and model download. Keep their inputs, 
 ### Public, device-local capture · 网页采集
 
 [Open PlastiCraft Face](https://plasti.impf.ai/) on a phone or desktop. Tap 语音提示 for Mandarin audio cues.
+Select 前置自拍 (front) or 后置拍摄 (rear) above the viewfinder. Quick capture starts with the front camera
+and preserves photos on a switch. Only the selfie preview is mirrored. Three-ring capture starts with the rear
+camera and keeps the same lens after the first accepted live shot to preserve the single-camera calibration.
 Quick capture prompts you to turn your head. The three-ring protocol asks the photographer to move instead.
 When framing and pose are stable, the indicator turns green and the page says “很好，可以了” once.
 Choose 用公开头模试建 to try five synthetic thumbnails from the public replay. Only the demo scales

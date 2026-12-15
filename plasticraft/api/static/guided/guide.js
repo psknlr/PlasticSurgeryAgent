@@ -21,6 +21,14 @@ export function stable(history) {
   return history.length >= 3 && history.at(-1).ms - history[0].ms >= 500;
 }
 
+// The shutter fires by itself once the camera has been on target and still for half a second, unless the
+// operator turned it off, the slot already has a photograph (only a tap replaces one), the last shot was
+// moments ago, or two automatic tries at this slot have just failed: then the operator takes it by hand.
+export const TRIES = 2;
+export function autoShot({ on, history, now, cooldown, saved, misses }) {
+  return !!on && !saved && misses < TRIES && now >= cooldown && stable(history);
+}
+
 export function nextTarget(state, previous = -1) {
   // Keep the slot IDs and the on-screen map in anatomical order; walk back along the middle ring.
   const levels = state.targets.flatMap((target, i) => target.ring === "level" ? [i] : []);
@@ -88,6 +96,8 @@ function main() {
   const token = location.hash.slice(1);
   let state, index = 0, stream, history = [], last = null;
   let busy = false, asking = false, epoch = 0, timer, poll, cooldown = 0;
+  // Automatic capture is on unless the operator turns it off; misses counts failed automatic tries at this slot.
+  let automatic = true, misses = 0;
   const active = () => state.targets[index];
   const running = () => state.job.status === "running";
   const locked = () => busy || asking || running();
@@ -133,8 +143,8 @@ function main() {
       (saved ? "重拍此机位" : stable(history) ? "拍摄此机位" : "手动试拍"));
     $("stop").hidden = !stream;
     $("stop").disabled = busy;
-    $("auto").disabled = locked() || saved;
-    if (saved) $("auto").checked = false;
+    $("auto").disabled = locked();
+    $("auto").checked = automatic;
     $("import").disabled = $("help").disabled = locked();
     $("build").disabled = locked() || !state.ready || state.job.status === "done";
     text("build", running() ? "重建进行中…" : state.job.status === "done" ? "模型已生成" :
@@ -169,8 +179,11 @@ function main() {
     else if (stream) {
       title = !r ? "正在分析取景" : hold ? "保持不动，已对准" : r.ok ? "请保持机位稳定" :
         advice(t, r) || "请调整取景";
-      tip = r?.reasons?.join(" · ") || (hold ? ($("auto").checked ? "即将自动拍摄" : "可按下快门，照片将再次检查。") :
-        "保持人物静止，相机朝向面部中心。");
+      const armed = automatic && !saved && misses < TRIES;
+      tip = r?.reasons?.join(" · ") || (hold ? (armed ? "即将自动拍摄，请保持不动。" :
+        saved ? "此机位已有照片，按「重拍此机位」替换。" :
+        automatic ? "自动拍摄未通过，请按提示调整后按下快门。" : "可按下快门，照片将再次检查。") :
+        armed && r?.ok ? "已对准，保持稳定即自动拍摄。" : "保持人物静止，相机朝向面部中心。");
       if (r && !yawOK) tip += "。可点「手动试拍」用全分辨率照片重新检查。";
       if (r?.ok && !hold && !history.length) tip = "取景反馈较慢，请手动试拍，按原图核验。";
       if (saved || state.job.status === "done") tip += " 新照片通过后将替换所选机位并使旧结果失效。";
@@ -236,8 +249,7 @@ function main() {
         btn.setAttribute("aria-label", btn.title);
         btn.onclick = () => {
           if (locked()) return;
-          $("auto").checked = false;
-          index = idx; notice(); reset(); render(); schedule();
+          index = idx; misses = 0; notice(); reset(); render(); schedule();
           $("stage").scrollIntoView({ block: "nearest" });
         };
         row.append(btn);
@@ -271,7 +283,6 @@ function main() {
 
   function closeCamera() {
     reset();
-    $("auto").checked = false;
     const old = stream;
     stream = null;
     old?.getTracks().forEach((track) => track.stop());
@@ -297,7 +308,7 @@ function main() {
     }
     reset();
     const current = epoch;
-    asking = true; controls(); notice();
+    asking = true; misses = 0; controls(); notice();
     try {
       const media = await navigator.mediaDevices.getUserMedia({ video: {
         facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 },
@@ -335,8 +346,8 @@ function main() {
       const now = performance.now();
       history = now - sampled < 1400 ? stableSamples(history, r, sampled) : [];
       updatePose(r);
-      if (stable(history) && $("auto").checked && now >= cooldown && !state.shots[active().id]) {
-        await shoot(); return;
+      if (autoShot({ on: automatic, history, now, cooldown, saved: !!state.shots[active().id], misses })) {
+        await shoot(undefined, true); return;
       }
       schedule(Math.max(90, 280 - (now - sampled)));
     } catch (e) {
@@ -356,20 +367,30 @@ function main() {
     return jpeg(video, limit);
   }
 
-  async function shoot(file) {
+  // A quick flash of the preview (and a tick on phones that vibrate) says a photograph was taken by itself.
+  function flash() {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    $("stage").animate?.([{ filter: "brightness(1.8)" }, { filter: "none" }], { duration: 260, easing: "ease-out" });
+    navigator.vibrate?.(35);
+  }
+
+  async function shoot(file, byItself = false) {
     if (locked() || (!stream && !file)) return;
     reset();
     const current = epoch, id = active().id;
     busy = true; controls(); notice();
+    const paused = () => byItself && misses >= TRIES ? " 此机位暂停自动拍摄，调整后请按下快门。" : "";
     try {
       const image = await (file ? photo(file) : fullFrame());
       if (current !== epoch || document.hidden) return;
       const r = await api("shoot/" + id, image);
       if (!r.ok) {
-        $("auto").checked = false;
-        notice("未保存，请重拍。" + (r.reasons?.join(" · ") || advice(active(), r)));
+        if (byItself) misses++;
+        notice("未保存，请重拍。" + (r.reasons?.join(" · ") || advice(active(), r)) + paused());
         return;
       }
+      if (byItself) flash();
+      misses = 0;
       state = await api("state");
       index = nextTarget(state, index);
       if (state.shots[active().id]) closeCamera();
@@ -378,8 +399,8 @@ function main() {
         (state.ready ? "可开始重建或选机位重拍。" : "请查看下方补拍要求。") :
         active().ring === "level" ? "平视圈反向，从 12 号位拍到 1 号位。" : "请移至下一机位。"), true);
     } catch (e) {
-      $("auto").checked = false;
-      notice(error(e));
+      if (byItself) misses++;
+      notice(error(e) + paused());
     } finally {
       busy = false;
       cooldown = performance.now() + 1500;
@@ -452,7 +473,8 @@ function main() {
   };
   $("capture").onclick = () => stream ? shoot() : start();
   $("stop").onclick = closeCamera;
-  $("auto").onchange = () => { history = []; updatePose(last); };
+  // Switching it back on re-arms every slot; either way the shutter waits for a fresh half second.
+  $("auto").onchange = () => { automatic = $("auto").checked; misses = 0; history = []; updatePose(last); };
   $("import").onclick = () => { closeCamera(); $("file").click(); };
   $("file").onchange = () => {
     const file = $("file").files[0];

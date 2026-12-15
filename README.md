@@ -12,6 +12,7 @@ release. Reconstruction files have separate access controls and do not constitut
   metric 3D twins of the face reconstructed from phone photographs.
 
 The [public capture page](https://plasti.impf.ai/) runs face detection and preview generation in the browser.
+It takes each photograph by itself once the head has been at the right angle and still for half a second.
 The clinical workspace and API are on the same site, behind sign-in, at `/workspace` ([deployment](#sign-in-and-deployment)).
 
 > **Research prototype.** The demo uses synthetic cases and passages, a public 3D reference scan, and simulated
@@ -132,7 +133,8 @@ See [capture steps, limitations and build instructions](design/browser_capture_z
 [Set up a single-session local capture station](design/guided_capture_zh.md) with the reconstruction dependencies
 and FastAPI. Start it from the repository root with `python -m plasticraft.twin.station --out ~/PlastiCraft-private`.
 Use the complete URL printed by the process. A phone on the LAN requires a trusted HTTPS connection.
-The Chinese UI offers pose feedback, optional steady-shot capture, full-size rechecking, targeted retakes,
+The Chinese UI offers pose feedback, automatic capture once the camera is on target and steady (on by default),
+full-size rechecking, targeted retakes,
 and a rotatable result. The browser sends frames to this workstation. Files stay there until the operator removes them.
 This is a separate local process and is not enabled on the shared demo.
 

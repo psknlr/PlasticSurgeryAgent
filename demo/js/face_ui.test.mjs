@@ -1,7 +1,7 @@
 // Camera and shutter policies run without a DOM or a real face.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { label, angle, chooseNext, steady, settle } from "../../web/facefit/main.js";
+import { label, angle, chooseNext, steady, settle, autoShot, TRIES } from "../../web/facefit/main.js";
 import { targets } from "../../web/facefit/policy.js";
 
 const good = {ok:true,yaw:-30,pitch:3,roll:0};
@@ -15,6 +15,16 @@ test("automatic shots need fresh, consecutive valid observations over half a sec
   assert.equal(steady(settle(series(),good,2300)),false);
   for (const bad of [{ok:false},{yaw:null},{roll:NaN},{pitch:Infinity}]) {
     assert.deepEqual(settle(series(),{...good,...bad},820),[]);
+  }
+});
+
+test("the shutter fires by itself only when on, steady, rested, at an empty slot, before two misses",()=>{
+  const ready={on:true,samples:series(),now:5000,cooldown:4000,saved:false,misses:0};
+  assert.equal(autoShot(ready),true);
+  assert.equal(TRIES,2);
+  assert.equal(autoShot({...ready,misses:1}),true);
+  for (const change of [{on:false},{samples:series().slice(1)},{samples:[]},{now:3999},{saved:true},{misses:TRIES}]) {
+    assert.equal(autoShot({...ready,...change}),false,JSON.stringify(change));
   }
 });
 

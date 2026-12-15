@@ -54,6 +54,13 @@ export function settle(samples, result, time) {
 
 export const steady = samples => samples.length >= 3 && samples.at(-1).time - samples[0].time >= 500;
 
+// The shutter fires by itself once the angle has been right and still for half a second (steady),
+// unless the person turned it off, the slot already has a photograph (only a tap replaces one), the
+// last shot was moments ago, or two automatic tries at this slot have just failed: then a tap is asked.
+export const TRIES = 2;
+export const autoShot = ({on, samples, now, cooldown, saved, misses}) =>
+  !!on && !saved && misses < TRIES && now >= cooldown && steady(samples);
+
 // Draw the public canonical mesh only, at the current target camera orientation.
 // Camera pose is the inverse of the head turn shown in quick mode.
 function drawTarget(mesh, t) {
@@ -153,6 +160,10 @@ export function main(createSession) {
   let app=createSession("quick"), state=app.state(), index=0, mesh=null;
   let sampleMode=false, consent=false, waiting=false, busy=false, cancel=false, selected=false, sessionOpen=true;
   let epoch=0, stream=null, timer, history=[], cooldown=0, last=null, result=null, dispose=null;
+  // Automatic capture is on unless the person turns it off; misses counts failed automatic tries at this slot.
+  let automatic=true, misses=0;
+  // Whether the detector has answered in this session: its first load takes a moment, later frames do not.
+  let seen=false;
   const video=$("video"), dialog=$("confirm");
   let preference="user", camera=null, changing=false;
   const shotCameras=new Map();
@@ -230,7 +241,7 @@ export function main(createSession) {
       shotCameras.clear();
       if (mode!==state.mode) preference=mode==="quick" ? "user" : "environment";
       invalidate(); $("errors").hidden=true; $("errorList").replaceChildren(); notice();
-      app=createSession(mode); state=app.state(); index=0; selected=false; render();
+      app=createSession(mode); state=app.state(); index=0; selected=false; misses=0; seen=false; render();
     };
     if (!Object.keys(state.shots).length || sampleMode) return change();
     ask("清空当前照片？","继续将清空本页的照片和模型。已下载到设备的文件不会删除。","确认清空",change);
@@ -258,8 +269,7 @@ export function main(createSession) {
     text("cameraLabel",waiting ? (changing ? "切换中…" : "开启中…") : !stream ? "开启相机" : saved() ? "重拍此张" : steady(history) ? "拍摄" : "手动试拍");
     $("stop").hidden=!stream && !waiting; $("stop").disabled=busy;
     $("remove").hidden=!saved() || !!stream;
-    $("toggle").hidden=!stream; $("auto").disabled=disabled || !!saved();
-    if (saved()) $("auto").checked=false;
+    $("toggle").hidden=!stream; $("auto").disabled=disabled; $("auto").checked=automatic;
     $("quality").hidden=!stream;
     $("build").disabled=disabled || !state.ready;
     text("build",result ? "查看三维模型" : "生成三维模型");
@@ -298,9 +308,12 @@ export function main(createSession) {
     box();
     let title,tip;
     if (stream) {
+      const armed=automatic && !saved() && misses<TRIES;
       title=!r ? "正在分析相机画面…" : !r.ok ? instruction(r.reasons?.[0] || "请调整机位",quick) : hold ? phrases.ready : "请保持稳定";
-      tip=!r ? "首次使用需加载检测模型，请稍候。" : hold ? ($("auto").checked ? "即将自动拍摄" : "请保持不动，点击拍摄。") :
-        r.ok ? "已到目标角度，请保持不动，等待绿框。" :
+      tip=!r ? (seen ? "" : "首次使用需加载检测模型，请稍候。") :
+        hold ? (armed ? "即将自动拍摄，请保持不动。" : saved() ? "此机位已有照片，点击「重拍此张」替换。" :
+          automatic ? "自动拍摄未通过，请按提示调整后点击拍摄。" : "请保持不动，点击拍摄。") :
+        r.ok ? (armed ? "角度已对准，保持不动即自动拍摄。" : "已到目标角度，请保持不动，等待绿框。") :
         r.reasons?.slice(1).map(s=>instruction(s,quick)).join(" · ") || (quick ? "以自己的左右为准，保持手机位置不变。" : "请保持头部不动，由拍摄者移动相机。");
     } else if (saved()) {
       title="已采集 · " + label(t);
@@ -372,7 +385,7 @@ export function main(createSession) {
           sub.textContent=Math.round(Math.abs(x.yaw || x.pitch))+"°";
           btn.append(sub);
         }
-        btn.onclick=()=>{ if (!locked()) { reset(); index=i; selected=true; notice(); render(); schedule(); } };
+        btn.onclick=()=>{ if (!locked()) { reset(); index=i; selected=true; misses=0; notice(); render(); schedule(); } };
         row.append(btn);
         if (ring === t.ring) {
           const dot=document.createElementNS("http://www.w3.org/2000/svg","circle");
@@ -411,7 +424,6 @@ export function main(createSession) {
   function stop(shooting=false) {
     reset(shooting);
     waiting=changing=false;
-    $("auto").checked=false;
     detach();
     if (sessionOpen) render();
   }
@@ -437,8 +449,8 @@ export function main(createSession) {
       notice("当前浏览器不支持相机。请使用 HTTPS 并允许相机权限，或直接导入照片。"); return;
     }
     const previous=camera;
-    reset(); notice(); waiting=true; changing=!!previous;
-    $("auto").checked=false;
+    // A new framing starts with no stable samples: the shutter waits for half a second of it.
+    reset(); notice(); waiting=true; changing=!!previous; misses=0;
     // Release first: many mobile devices cannot use both cameras concurrently.
     detach(); render();
     const token=epoch, active=()=>token===epoch && sessionOpen && !document.hidden;
@@ -496,12 +508,13 @@ export function main(createSession) {
       if (token!==epoch) return;
       const r=await app.inspect(data,active().id,{save:false,auto:false});
       if (token!==epoch) return;
+      seen=true;
       const now=performance.now();
       history=now-sampled < 1400 ? settle(history,r,sampled) : [];
       updatePose(r);
       if (!document.hidden) voice.guide(r,steady(history),state.mode==="quick");
-      if (steady(history) && $("auto").checked && now>=cooldown && !saved()) {
-        await take(); return;
+      if (autoShot({on:automatic,samples:history,now,cooldown,saved:!!saved(),misses})) {
+        await take(undefined,photo,true); return;
       }
       schedule(Math.max(85,260-(now-sampled)));
     } catch (e) {
@@ -519,7 +532,14 @@ export function main(createSession) {
     return jpeg(video,minSide());
   }
 
-  async function take(files,decode=photo) {
+  // A quick flash of the preview (and a tick on phones that vibrate) says a photograph was taken by itself.
+  function flash() {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    $("stage").animate?.([{filter:"brightness(1.8)"},{filter:"none"}],{duration:260,easing:"ease-out"});
+    navigator.vibrate?.(35);
+  }
+
+  async function take(files,decode=photo,byItself=false) {
     if (locked() || (!stream && !files?.length)) return;
     const liveCamera=files ? null : camera;
     reset(!files); busy=true; cancel=false;
@@ -548,14 +568,15 @@ export function main(createSession) {
           state=app.state();
           const matched=state.targets.findIndex(t=>t.id===result.id);
           index=chooseNext(state,matched < 0 ? index : matched);
-          selected=false;
+          selected=false; misses=0;
         } catch(e) {
           failures.push((batch ? "第 "+(i+1)+" 张　" : "")+error(e));
-          if (!files) $("auto").checked=false;
+          if (byItself) misses++;
         }
         if (batch) await new Promise(resolve=>setTimeout(resolve,0));
       }
       if (!sessionOpen) return;
+      if (byItself && accepted) flash();
       const announce=!files && stream && token===epoch && !document.hidden;
       if (saved()) stop(announce);
       render();
@@ -567,7 +588,7 @@ export function main(createSession) {
         for (const msg of failures) {
           const li=document.createElement("li"); li.textContent=msg; $("errorList").append(li);
         }
-      } else if (failures.length) notice("未保存。" + failures[0]);
+      } else if (failures.length) notice("未保存。" + failures[0] + (byItself && misses>=TRIES ? " 此机位暂停自动拍摄，调整后请点击拍摄。" : ""));
       else if (accepted) notice(state.ready ? "照片已收录，可生成预览或继续采集。" : "照片已收录，请移至下一机位。",true);
       else notice("本次采集已取消。");
     } finally {
@@ -662,7 +683,8 @@ export function main(createSession) {
     shotCameras.delete(active().id);
     app.remove(active().id); invalidate(); state=app.state(); selected=true; render(); notice();
   });
-  $("auto").onchange=()=>{ history=[]; updatePose(last); };
+  // Switching it back on re-arms every slot; either way the shutter waits for a fresh half second.
+  $("auto").onchange=()=>{ automatic=$("auto").checked; misses=0; history=[]; updatePose(last); };
   $("stop").onclick=()=>stop();
   $("cancel").onclick=()=>{ cancel=true; };
   $("build").onclick=()=>build();

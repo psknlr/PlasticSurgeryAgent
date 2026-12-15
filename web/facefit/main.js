@@ -270,6 +270,14 @@ function main(createSession) {
       "先固定标定卡与检验条。低位从 1 到 12，平视反向，高位再从 1 到 12。另拍 3 张核验照。");
     text("required",sampleMode && state.ready ? "公开头模示例。退出试建后可使用自己的照片。" : !count ? "常规预览没有长度标定，请勿用于医学测量。" : state.ready ? "可以生成无尺度外观模型。点选机位可查看或重拍。" : state.reasons.join(" · ") || "待补齐有效机位");
     text("zipHint",state.exportReady ? "可导出全部照片与采集清单。请私密保管。" : state.exportReasons?.join(" · "));
+    const gaps=state.profiles || [];
+    const lowCount=Object.keys(state.shots).filter(k=>k.startsWith("low-")).length;
+    const showGaps=!quick && gaps.length>0 && (lowCount>=9 || count>=12);
+    $("profileHint").hidden=quick;
+    text("profileHint",showGaps
+      ? "鼻尖视角可能不足。建议补拍低位"+gaps.map(g=>g.label).join("、")+"，镜头比平视低约 16°，侧向约 78°。仅为角度估计，最终以工作站检查为准。"
+      : "鼻尖复核需要两侧低位侧面照。尽量拍齐低位 1 号和 12 号位，保持鼻尖轮廓清晰。");
+    $("profileHint").classList.toggle("attention",showGaps);
     text("current",label(t)); text("angle",(!quick ? angle(t.yaw)+" ／ " : t.yaw ? Math.abs(t.yaw)+"° ／ " : "")+angle(t.pitch,true));
     text("targetYaw",angle(t.yaw)); text("targetPitch",angle(t.pitch,true));
     $("targets").replaceChildren(); $("dots").replaceChildren();

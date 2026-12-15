@@ -176,3 +176,5 @@ dialog input{margin-top:3px}
 .quick [data-slot="quick-right75"]{order:7}
 .quick [data-slot="quick-high"]{order:8}
 .quick [data-slot="quick-left75"]{order:9}
+#profileHint{margin:10px 0 0;background:#edf4f1;color:#355b50;line-height:1.55}
+#profileHint.attention{background:#fff2df;color:#764119}

@@ -60,3 +60,15 @@ test("ZIP CRC-32, file role, hash, safe names and camera metadata",async()=>{
   assert.deepEqual(manifest.frames.filter(t=>t.role==="holdout").map(t=>t.holdout_view),["front","oblique","side"]);
   await assert.rejects(captureArchive([{...rows[0],id:"../photo"}],"x"),/机位/);
 });
+
+test("low-profile hints follow estimated pose, exclude checks and never grant scale or veto export",()=>{
+  const all=targets("full");
+  const partial=all.filter(t=>t.id!=="low-12");
+  const advice=rows=>evaluate("full",rows).profiles.map(p=>p.id);
+  assert.deepEqual(advice(all),[]);
+  assert.deepEqual(advice(partial),["low-12"]);
+  assert.equal(evaluate("full",partial).exportReady,true);
+  const variants=all.map(t=>t.id==="low-01"?{...t,yaw:-69}:t.id==="low-12"?{...t,pitch:0}:t);
+  assert.deepEqual(advice([...variants,{ring:"low",role:"holdout",yaw:-78,pitch:-16}]),["low-01","low-12"]);
+  assert.deepEqual(evaluate("quick",[]).profiles,[]);
+});

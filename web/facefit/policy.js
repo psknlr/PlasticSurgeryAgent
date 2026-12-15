@@ -30,6 +30,15 @@ export function nearest(plan,rows,p) {
     .sort((a,b)=>separation(a,p)-separation(b,p))[0];
 }
 
+// Acquisition hint only. The workstation independently determines low-ring
+// membership from solved cameras, then tests direct support near the apex.
+export function profileHints(mode,rows) {
+  if(mode!=="full") return [];
+  const low=rows.filter(f=>f.role==="capture" && f.ring==="low");
+  return [-1,1].filter(sign=>!low.some(f=>sign*f.yaw>=70 && f.pitch < -6))
+    .map(sign=>sign<0 ? {id:"low-01",label:"右侧 1 号位"} : {id:"low-12",label:"左侧 12 号位"});
+}
+
 export function evaluate(mode,rows) {
   const fitting=rows.filter(s=>s.role==="capture");
   const reasons=[],exportReasons=[];
@@ -56,5 +65,5 @@ export function evaluate(mode,rows) {
       if(soft.length)exportReasons.push("请重新对焦拍摄 "+soft.map(s=>s.id).join("、"));
     }
   }
-  return {ready:!reasons.length,reasons,exportReady:mode==="full"&&!exportReasons.length,exportReasons};
+  return {profiles:profileHints(mode,rows),ready:!reasons.length,reasons,exportReady:mode==="full"&&!exportReasons.length,exportReasons};
 }

@@ -111,6 +111,15 @@ to the configured API. The shared gateway demo accepts declared synthetic test r
 identities are shared. Never upload personal or patient photographs there. The two command-line workflows
 process files locally after installation and model download. Keep their inputs, outputs and working directories private.
 
+### Public, device-local capture · 网页采集
+
+[Open PlastiCraft Face](https://plasticraft-face.neat-morel-1224.chatgpt.site/) on a phone or desktop.
+Choose 用公开头模试建 for a five-image synthetic example. The separate static app uses on-device detection,
+multi-view fitting and texture projection. Photos stay in this tab until the user saves a file.
+The GLB is an **unscaled, inferred surface**. For reconstruction with physical references, export a
+three-ring capture with three independent checks and run it on the private workstation.
+See [capture steps, limitations and build instructions](design/browser_capture_zh.md).
+
 ### Private guided capture · 中文引导拍摄
 
 [Set up a single-session local capture station](design/guided_capture_zh.md) with the reconstruction dependencies

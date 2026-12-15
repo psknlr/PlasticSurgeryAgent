@@ -83,11 +83,13 @@ async function fetchBuffer(path) {
 
 // ------------------------------------------------------------------------------------------------ the 3D view
 class TwinView {
-  constructor(g, tex, canvas, { onPatchError, direction, marks } = {}) {
+  constructor(g, tex, canvas, { onPatchError, direction, marks, readout }) {
     this.g = g;
     this.canvas = canvas;
     this.direction = direction;
     this.marks = marks;
+    this.readout = readout;
+    this.measureText = "";
     const stage = this.stage = createStage(canvas, { toneMapping: THREE.AgXToneMapping, exposure: 0.93 });
     const r = stage.renderer;
     this.scene = new THREE.Scene();
@@ -261,6 +263,12 @@ class TwinView {
       return { x: (p.x + 1) * w / 2, y: (1 - p.y) * hh / 2 };
     });
     const [a, b] = dots;
+    // A valid 3D chord can still have an endpoint behind the visible surface.
+    const hidden = dots.filter((d) => !d).length;
+    const hint = !hidden || this.tween ? "" :
+      (hidden === 2 ? " · Both points hidden. Rotate or zoom out." : " · One point hidden. Rotate or zoom out.");
+    const message = this.measureText + hint;
+    if (this.readout.textContent !== message) this.readout.textContent = message;
     this.marks.replaceChildren();
     if (a && b) this.marks.append(s("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
     for (const d of dots) if (d) this.marks.append(s("circle", { cx: d.x, cy: d.y, r: 4 }));
@@ -277,8 +285,9 @@ class TwinView {
     return { point: hit.point.clone(), ids: [f.a, f.b, f.c], id: bc.x >= bc.y && bc.x >= bc.z ? f.a : bc.y >= bc.z ? f.b : f.c };
   }
 
-  showMeasure(points) {
+  showMeasure(points, text) {
     this.points = points;
+    this.measureText = text;
     this.stage.request();
   }
 }
@@ -398,7 +407,7 @@ function scalePanel(report) {
 function distancesPanel(rows, show) {
   return h("div", { class: "twin-distances" }, table([
     { label: "Landmark pair", get: (r) => r.value == null ? h("span", { class: "muted" }, r.name) :
-      h("button", { type: "button", class: "small ghost", title: "Show both endpoints on the model", onclick: () => show(r) }, icon("eye", 13), r.name) },
+      h("button", { type: "button", class: "small ghost", title: "Locate the measurement on the model", onclick: () => show(r) }, icon("eye", 13), r.name) },
     { label: "Vertices", get: (r) => `${r.a}–${r.b}` },
     { label: "3D chord", get: (r) => r.value == null ? "Withheld" : `${fmtNum(r.value, 1)} mm`, num: true, class: "nowrap" },
   ], rows, { dense: true }),
@@ -472,7 +481,7 @@ export function twinViewer(twinId, { record = null } = {}) {
         await verifyAsset(b, report.files?.[observedPath]) ? texture(new Blob([b], { type: "image/jpeg" }), true) : null) : null]);
     if (!root.isConnected) { for (const t of [albedo, orm, observed]) t?.image?.close?.(); return; }
     wrap.querySelector(".loading")?.remove();
-    const v = new TwinView(g, { albedo, orm, observed }, canvas, { direction, marks,
+    const v = new TwinView(g, { albedo, orm, observed }, canvas, { direction, marks, readout,
       onPatchError: () => {
         diffusion.checked = false;
         diffusion.parentElement?.remove();
@@ -543,8 +552,7 @@ export function twinViewer(twinId, { record = null } = {}) {
       measureBtn.classList.toggle("ghost", !active);
       measureBtn.setAttribute("aria-pressed", String(active));
       canvas.classList.toggle("measuring", active);
-      readout.textContent = text || (active ? "Select a measured point" : "");
-      v.showMeasure(points);
+      v.showMeasure(points, text || (active ? "Select a measured point" : ""));
     };
     const measureBtn = h("button", { type: "button", class: "small ghost", "aria-pressed": "false", disabled: Boolean(blocked),
       title: blocked || "Click two locally supported points on the face",
@@ -576,7 +584,9 @@ export function twinViewer(twinId, { record = null } = {}) {
 
     const showPair = (row) => {
       if (blocked || row.value == null) return;
-      viewBar.querySelector('[data-view="front"]').click();
+      // The nasal tip can obscure both alar landmarks in a frontal projection.
+      const view = row.key.startsWith("nasal_width ") ? "basal" : "front";
+      viewBar.querySelector(`[data-view="${view}"]`).click();
       setMeasure(true, [v.vertex(row.a), v.vertex(row.b)], row.name + " · " + fmtNum(row.value, 1) + " mm · 3D chord");
       wrap.scrollIntoView({ block: "nearest" });
     };

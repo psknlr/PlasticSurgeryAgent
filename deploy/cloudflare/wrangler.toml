@@ -1,19 +1,16 @@
-# PlastiCraft on Cloudflare — the Worker serving https://plasti.impf.ai (README.md): sign-in with impf.ai accounts
-# through the TaoChronos console, the workspace's pages and files, and the API in a container started on demand.
-# Deployed by deploy.sh (.github/workflows/deploy.yml), which builds _site and binds the console (CONSOLE).
-# Needs the Workers Paid plan (Containers) and an API token that may edit Workers, Containers and the impf.ai zone's
-# Workers routes.
+# PlastiCraft's signed-in workspace on Cloudflare (README.md): sign-in with impf.ai accounts through the TaoChronos
+# console, the workspace's pages and files, and the API in a container started on demand.
+# Deployed by deploy.sh (.github/workflows/deploy.yml), which builds _site, binds the console (CONSOLE) and adds the
+# hostname from SITE_URL. Needs the Workers Paid plan (Containers) and an API token that may edit Workers, Containers
+# and the zone's Workers routes.
 name = "plasticraft"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 workers_dev = false
 preview_urls = false
 
-# the site's hostname: Cloudflare points plasti.impf.ai at this Worker and issues its certificate (it puts a custom
-# domain only on a name with no DNS record of the zone's own)
-[[routes]]
-pattern = "plasti.impf.ai"
-custom_domain = true
+# No hostname here. deploy.sh adds a custom-domain route for SITE_URL's host, which must be set explicitly: the
+# public capture page already uses plasti.impf.ai (GitHub Pages), and a second service must not take it over.
 
 # the workspace's files (plasticraft/api/static, copied into _site/static by deploy.sh). The Worker runs first for the
 # pages, the API and the sign-in; every other file Cloudflare serves directly, with the headers in _headers.

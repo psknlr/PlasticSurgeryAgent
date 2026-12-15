@@ -53,6 +53,14 @@ T: dict[str, dict[str, str]] = {
                               "care team can discuss this with you.",
         "withdrawn": "Your consent for image generation is withdrawn. Preview work has stopped and no previews will be "
                      "stored.",
+        "withdraw_confirm": "You can withdraw your consent for previews at any time. Withdrawing stops preview work and "
+                            "removes the previews already made, signed ones included, and it cannot be undone. Nothing "
+                            "has changed yet. To withdraw now, reply “withdraw”.",
+        "withdraw_research": "Research consent is separate from consent for previews, and nothing has changed. This chat "
+                             "cannot change research consent: to withdraw from research, tell your care team or the "
+                             "research contact named on your consent form. To stop previews instead, reply "
+                             "“withdraw previews”.",
+        "withdraw_failed": "Your consent for previews could not be withdrawn here. Please ask your care team to record it.",
         "no_summary": "There is no signed summary for you yet. Your care team reviews results before you see them.",
         "summary_intro": "Summary signed by {signer} on {date}:",
         "recorded": "Thank you. I've recorded this in your own words for your care team (patient-reported, {time}).",
@@ -86,6 +94,11 @@ T: dict[str, dict[str, str]] = {
         "preview_requested": "已记录模拟请求。医生会先确认需要调整的部位。预览图仅用于沟通示意，无法预测手术结果。",
         "preview_no_consent": "生成预览图需要您单独签署图像生成同意书，目前未见记录。医疗团队可以与您沟通此事。",
         "withdrawn": "已撤回您对图像生成的同意。预览相关工作已停止，不会保存任何预览图。",
+        "withdraw_confirm": "您可以随时撤回预览图授权。撤回后预览相关工作会停止，已生成的预览图（包括已签署的）会被移除，且无法恢复。"
+                            "目前尚未做任何更改。如需立即撤回，请回复“撤回”。",
+        "withdraw_research": "科研同意与预览图授权是分开的，目前未做任何更改。本对话无法更改科研同意；如需退出科研，请告知您的医疗团队"
+                             "或同意书上列出的研究联系人。如需停止生成预览图，请回复“撤回预览”。",
+        "withdraw_failed": "未能在此撤回您的预览图授权，请联系医疗团队代为记录。",
         "no_summary": "目前还没有经医生签署的总结。结果会先由医疗团队审核，然后再向您展示。",
         "summary_intro": "{signer} 于 {date} 签署的总结：",
         "recorded": "谢谢。我已按您的原话为医疗团队记录（患者自述，{time}）。",
@@ -157,11 +170,39 @@ WITHDRAW_RE = re.compile(
     r"^\s*(?:撤回|撤销|withdraw|revoke)[。.!！\s]*$", re.I)
 
 
+KEEP_RE = re.compile(r"不(?:要|想|会|打算)?(?:撤回|撤销|取消|删除)|"
+                     r"\b(?:not|never|don't)\s+(?:want to )?(?:withdraw|revoke|delete)", re.I)
+RESEARCH_RE = re.compile(r"\b(research|study|studies|trials?|registry)\b|研究|科研|试验", re.I)
+PREVIEW_SCOPE_RE = re.compile(r"\b(previews?|images?|photos?|pictures?)\b|预览|效果图|生成图|照片|图像|图片", re.I)
+ASKS_RE = re.compile(r"[?？]\s*$|(?:吗|呢|么)\s*$|^\s*(?:can|could|may|might|how|what|when|why|should|do|does|is|"
+                     r"are|will|would|if)\b|可以|能|是否|怎么|怎样|如何|什么时候", re.I)
+
+
+def withdrawal_request(text: str) -> str:
+    """What a withdrawal message asks for, read clause by clause.
+
+    ``"previews"``: an explicit request to withdraw consent for image generation, acted on at once.
+    ``"confirm"``: withdrawal asked about, or asked for as a question ("Can I withdraw consent later?"). Withdrawal
+    is irreversible, so the patient is told what it does and asked to confirm. ``"research"``: research consent,
+    which this chat cannot change. ``""``: no withdrawal, including "I don't want to withdraw"."""
+    parts = re.split(r"([，。！？,!?;；]|\bbut\b|但是)", text, flags=re.I)
+    kinds = set()
+    for i in range(0, len(parts), 2):
+        clause = parts[i] + (parts[i + 1] if i + 1 < len(parts) else "")
+        if not WITHDRAW_RE.search(parts[i]) or KEEP_RE.search(parts[i]):
+            continue
+        if RESEARCH_RE.search(clause) and not PREVIEW_SCOPE_RE.search(clause):
+            kinds.add("research")
+        elif ASKS_RE.search(clause.strip()):
+            kinds.add("confirm")
+        else:
+            kinds.add("previews")
+    return next((k for k in ("previews", "confirm", "research") if k in kinds), "")
+
+
 def withdrawing(text: str) -> bool:
-    clauses = re.split(r"[，。！？,!?;；]|\bbut\b|但是", text, flags=re.I)
-    return any(WITHDRAW_RE.search(c) and not re.search(
-        r"不(?:要|想|会|打算)?(?:撤回|撤销|取消|删除)|\b(?:not|never|don't)\s+(?:want to )?(?:withdraw|revoke|delete)",
-        c, re.I) for c in clauses)
+    """Whether the message mentions withdrawing consent in any form (see ``withdrawal_request``)."""
+    return bool(withdrawal_request(text))
 
 
 SUMMARY_RE = re.compile(r"\b(my )?(summary|results?|report)\b|what changed|结果|总结|报告", re.I)
@@ -246,8 +287,8 @@ class ConversationAgent:
         text = (text or "").strip()
         if not text:
             return 400, {"error": "empty_message"}
-        # Intake must see symptoms at the end of a pasted history. Only routine
-        # messages may be shortened before routing to the dialogue model.
+        # Intake must see symptoms at the end of a pasted history: the whole message is scanned first, and only a
+        # routine message is cut to 4,000 characters before the rule-based routing.
         findings = scan_text(text, source="conversation")
         if not findings:
             text = text[:4000]
@@ -273,12 +314,12 @@ class ConversationAgent:
             case = self.sys.case(ref)
             if case and self._can_see_case(principal, case):
                 conv["case_ref"] = ref
-        # 1. safety first, for every role
+        # 1. safety first, for every role: the alert is raised before anything else in the message is acted on
         if findings:
-            if (conv.get("case_ref") and principal.role in (Role.PATIENT.value, Role.PROXY.value)
-                    and withdrawing(text)):
-                self.sup.withdraw_previews(principal, conv["case_ref"])
             reply = self._escalate(conv, principal, text, findings, lang)
+            if (conv.get("case_ref") and principal.role in (Role.PATIENT.value, Role.PROXY.value)
+                    and withdrawal_request(text) == "previews"):
+                self._withdraw_alongside_alert(principal, conv["case_ref"], reply, lang)
         else:
             reply = self._route(conv, principal, text, lang)
         reply_idx = len(conv["messages"])
@@ -351,7 +392,8 @@ class ConversationAgent:
         if not case_ref:
             return {"text": self._t(lang, "no_case")}
         case = self.sys.case(case_ref)
-        if withdrawing(text) and principal.role in (Role.PATIENT.value, Role.PROXY.value):
+        request = withdrawal_request(text)
+        if request == "previews" and principal.role in (Role.PATIENT.value, Role.PROXY.value):
             return self._withdraw(conv, principal, case, lang)
         active = self.sys.escalations.for_case(principal.tenant_id, case_ref)
         if active:
@@ -359,6 +401,11 @@ class ConversationAgent:
                 self._record_report(conv, principal, case, text, lang)
             g = guidance_for([RiskFinding(**finding) for finding in active["findings"]], lang)
             return {"text": "\n".join(g["lines"]), "cards": [{"type": "guidance", **g}]}
+        if request:   # asked as a question, or about research consent: explain, change nothing
+            if request == "research":
+                self.store.audit(action="consent.research_withdrawal_asked", actor=principal.user_id,
+                                 tenant_id=principal.tenant_id, case_ref=case_ref, detail={"channel": "conversation"})
+            return {"text": self._t(lang, "withdraw_" + request)}
         if PREVIEW_RE.search(text):
             return self._preview_request(conv, principal, case, lang)
         if STATUS_RE.search(text):
@@ -372,6 +419,18 @@ class ConversationAgent:
         if QUESTION_RE.search(text):
             return self._patient_question(conv, principal, case, text, lang)
         return {"text": self._t(lang, "help_patient")}
+
+    def _withdraw_alongside_alert(self, principal: Principal, case_ref: str, reply: dict, lang: str) -> None:
+        """A withdrawal in a message that also raised an alert. The alert is already out; a failed withdrawal must
+        not lose the guidance, so it is reported in the reply instead of raising."""
+        try:
+            self.sup.withdraw_previews(principal, case_ref)
+        except Exception as exc:  # the patient still gets the guidance and is told to ask their team
+            self.store.audit(action="consent.withdrawal_failed", actor=principal.user_id, tenant_id=principal.tenant_id,
+                             case_ref=case_ref, detail={"error": type(exc).__name__, "channel": "conversation"})
+            reply["text"] += "\n" + self._t(lang, "withdraw_failed")
+            return
+        reply.setdefault("cards", []).append({"type": "consent", "scope": "image_generation", "status": "withdrawn"})
 
     def _withdraw(self, conv: dict, principal: Principal, case: dict, lang: str) -> dict:
         self.sup.withdraw_previews(principal, case["case_ref"])

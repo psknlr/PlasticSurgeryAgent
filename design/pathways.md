@@ -151,7 +151,7 @@ Clinicians review surface measurements, constrained simulations and patient repo
 | Tool | Version | Output label | Returns | Tool stop conditions |
 |---|---|---|---|---|
 | `breast.surface` | 1.1.0 | measured | Surface measures relative to inter-nipple distance, mirror-symmetry map; volumes only with a stable boundary and verified scale | Unstable boundary → volume withheld; no scale → relative shape only |
-| `breast.simulate` | 0.8.0 | simulation | Constrained synthetic shape change (fat-graft volume within a validated range), permanently labelled | Volume outside the validated range → refuse (`out_of_range`); implant scenario → `unsupported_scenario` |
+| `breast.simulate` | 0.8.0 | simulation | Constrained synthetic shape change (fat-graft volume within a demonstration range of 10–150 mL, not a validated one), permanently labelled | Volume outside that range → refuse (`out_of_range`); implant scenario → `unsupported_scenario` |
 | `questionnaire.score` | 1.4.0 | patient reported | BREAST-Q module scores; missing items | — |
 
 Pathway stop conditions:
@@ -199,7 +199,8 @@ Reviewers see region-specific alternatives, synthetic content labels and records
 Pathway stop conditions:
 - Nothing is generated until a clinician or authorized operator confirms the region; an adjusted outline that covers protected features is refused (`region_invalid`) and asked again.
 - A risk flag cancels queued preview work and suppresses results already in progress.
-- Consent withdrawal deletes previews and cancels pending jobs; resumption needs fresh authorization.
+- Consent withdrawal deletes previews and cancels pending jobs; resumption needs fresh authorization. A signed release that contains previews and has not been delivered is revoked as a whole, record write-back included, because a signature cannot be withdrawn in part. Findings from the run's other routes need a new run and a new signature, and the patient sees "Preview withdrawn" instead of that summary.
+- A withdrawal is acted on only when asked for plainly. Asked as a question ("Can I withdraw consent later?"), the patient is told what withdrawal does and asked to confirm. Research consent is not changed in chat.
 - Previews carry a visible "synthetic preview" label and can never enter a measurement store.
 
 Candidate projects: Envisage, LandmarkDiff; Zhimei and Beauty Agent as intake and handoff examples only.

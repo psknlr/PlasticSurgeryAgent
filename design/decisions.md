@@ -26,7 +26,7 @@ Page numbers refer to the design document (version 1.0, December 2026).
 | Scenarios and tests | 12 scenarios, 16 unit tests | 23 scenarios with 144 named checks; discoverable tests in `demo/` including the independent review replay, plus Node tests of the 3D maths and the sign-in gateway. CI (`.github/workflows/ci.yml`) runs them on Python 3.11 and 3.13 with the API, and on 3.10 with the standard library alone, where the 14 API tests skip. It also builds and starts the container image. |
 | Interfaces | Proposed endpoints | Working FastAPI service (`/v1/...`), server-sent events, a task API for external workers, and a web workspace. |
 | Conversation | Not specified as a component | A risk-first chat front door that makes the same calls as the API for patients, proxies, clinicians, trainees and quality staff. |
-| Sign-in and hosting | Not specified | https://plasti.impf.ai: a Cloudflare Worker signs people in with impf.ai accounts through the TaoChronos console, using the console's own flows and cookies, as chat.impf.ai does. It gates everything except the sign-in page and static files, and forwards signed-in calls to the API in a container. The container answers the Worker's token alone (`deploy/cloudflare`). |
+| Sign-in and hosting | Not specified | The signed-in workspace, at a hostname of its own (`SITE_URL`; plasti.impf.ai serves the public capture page from GitHub Pages): a Cloudflare Worker signs people in with impf.ai accounts through the TaoChronos console, using the console's own flows and cookies, as chat.impf.ai does. It gates everything except the sign-in page and static files, and forwards signed-in calls to the API in a container. The container answers the Worker's token alone (`deploy/cloudflare`). |
 | Language models | On-premises instruction model (p. 18) | Rule planner by default; optional on-premises endpoint or Claude, both validated by the policy service and opt-in. Claude additionally needs `PLASTICRAFT_ALLOW_EXTERNAL_LLM=1` and receives only de-identified planning facts. |
 
 ## Deliberate substitutions for an offline prototype
@@ -69,7 +69,7 @@ there is a table view for every chart, and dark mode has its own palette.
 
 - No clinical accuracy is claimed. All data are synthetic and every tool is a stand-in for a validated model.
 - The risk rules are illustrative and must not be used for triage.
-- At plasti.impf.ai, one container serves everyone who signs in. They share the demo's state, which lives in memory
+- In the signed-in workspace, one container serves everyone who signs in. They share the demo's state, which lives in memory
   and returns to the seeded demo after 20 idle minutes.
 - Retention, consent and cross-border rules (p. 21) are modelled only as far as the workflow needs them (withdrawal,
   purging previews, keeping data on site by default).

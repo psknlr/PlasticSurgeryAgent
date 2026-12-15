@@ -1,12 +1,14 @@
 name: deploy
 
-# https://plasti.impf.ai on Cloudflare (deploy/cloudflare/README.md): the Worker that signs people in with their impf.ai
-# accounts through the TaoChronos console, the workspace's files, and the API's container. Deployed from main once the
-# tests (ci.yml) pass.
+# The signed-in workspace on Cloudflare (deploy/cloudflare/README.md): the Worker that signs people in with their
+# impf.ai accounts through the TaoChronos console, the workspace's files, and the API's container. Deployed from main
+# once the tests (ci.yml) pass.
+# Repository variable SITE_URL: the workspace's address, https://<host>. It has no default, because plasti.impf.ai
+# serves the public capture page from GitHub Pages (the gh-pages branch) and must not be taken over.
 # Repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, of the Cloudflare account the TaoChronos console
 # runs in (the service binding reaches only a Worker of the same account); the token may edit Workers scripts,
-# Containers and the impf.ai zone's Workers routes. Optional: PLASTICRAFT_ACCOUNTS (with PLASTICRAFT_DEMO = "0" in
-# deploy/cloudflare/wrangler.toml). Without the two secrets nothing is deployed, and the run says so.
+# Containers and the zone's Workers routes. Optional: PLASTICRAFT_ACCOUNTS (with PLASTICRAFT_DEMO = "0" in
+# deploy/cloudflare/wrangler.toml). Without the variable and the two secrets nothing is deployed, and the run says so.
 on:
   push:
     branches: [main]
@@ -24,7 +26,7 @@ concurrency:
 
 env:
   WRANGLER_SEND_METRICS: "false"
-  SITE_URL: ${{ vars.SITE_URL || 'https://plasti.impf.ai' }}
+  SITE_URL: ${{ vars.SITE_URL }}
 
 jobs:
   test:
@@ -38,18 +40,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Are the secrets set?
+      - name: Are the address and the secrets set?
         id: secrets
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+          if [ -n "$SITE_URL" ] && [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
             echo "ready=1" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::$SITE_URL is not deployed until the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set (deploy/cloudflare/README.md)"
+            missing=""
+            [ -n "$SITE_URL" ] || missing="the repository variable SITE_URL (the workspace's own https:// address, not plasti.impf.ai)"
+            if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+              missing="${missing:+$missing and }the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID"
+            fi
+            echo "::warning::the signed-in workspace is not deployed until $missing are set (deploy/cloudflare/README.md)"
             echo "ready=0" >> "$GITHUB_OUTPUT"
-            echo "### Not deployed: the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not set (deploy/cloudflare/README.md)" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Not deployed: set $missing (deploy/cloudflare/README.md)" >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.secrets.outputs.ready == '1'

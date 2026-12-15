@@ -416,10 +416,14 @@ def repeatability(twins: list[dict], iterations: int = 4) -> dict:
     if not len(measured_faces):
         raise ValueError("no common measured triangles")
     surfaces = [MeshDistance(V, measured_faces) for V in Vs]
+    # Query only vertices on that common surface: a measured vertex whose every triangle has an inferred corner
+    # would be scored against some distant measured patch, a gap in the mask rather than disagreement.
+    on_surface = np.zeros(len(use), bool)
+    on_surface[np.unique(measured_faces)] = True
     for i in range(len(Vs)):
         for j in range(i + 1, len(Vs)):
-            dij, _, _ = surfaces[j].query(Vs[i][use])
-            dji, _, _ = surfaces[i].query(Vs[j][use])
+            dij, _, _ = surfaces[j].query(Vs[i][on_surface])
+            dji, _, _ = surfaces[i].query(Vs[j][on_surface])
             pair.append({"twins": [twins[i]["name"], twins[j]["name"]], **_stats(np.concatenate([dij, dji]))})
     surface = np.concatenate([[p["median"]] for p in pair])
     region = np.asarray(twins[0]["region"])
@@ -451,6 +455,7 @@ def _stats(d: np.ndarray) -> dict:
 # Protocol tolerances, not clinical cut-offs. The camera is expressed in the
 # fitted face frame, not in phone coordinates or the tilted scale-card frame.
 YAW_BANDS = {"front": (0, 20), "oblique": (25, 59), "side": (60, 100)}
+LANDMARK_VIEWS = ("front", "oblique")   # hold-outs whose landmark error is graded (see grade)
 MIN_CONFIDENCE = 0.5
 
 
@@ -546,9 +551,11 @@ def grade(check: dict, holdout: dict, measured_fraction: float, registered_fract
             missing.append(view)
     complete = len(holdout) == len(required) and set(by_view) == required and not missing
     hs = list(holdout.values()) if complete else []
-    # Extreme profiles often have no detected landmarks. Front and oblique are
-    # mandatory. A profile landmark check, when available, also counts.
-    lm = [h.get("landmark_median_mm") for h in hs if h["view"] != "side" or "landmark_median_mm" in h]
+    # The landmark check guards the template's landmark vertices against a gross misfit. It is required on the
+    # front and oblique hold-outs. At a profile the detector guesses (on the bench, where it answered at all: a 5 mm
+    # median and a 14 mm 90th percentile on a twin whose profile depth error was 0.06 mm), so the side's landmark
+    # error is reported but not graded; its parallax depth and SSIM grade the profile.
+    lm = [h.get("landmark_median_mm") for h in hs if h["view"] in LANDMARK_VIEWS]
     scores = [h.get("ssim") for h in hs]
     depths = [h.get("parallax") or {} for h in hs]
     depth = [d.get("error_median_mm") if valid(d.get("pixels"), 500) else None for d in depths]

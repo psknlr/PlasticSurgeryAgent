@@ -2,11 +2,11 @@
   "_comment": "Approved tool versions. Regenerate deliberately with `python -m plasticraft.tools.registry --lock` after review.",
   "tools": {
     "breast.simulate": {
-      "source_digest": "sha256:05712e11b59d30fc15a5b72151195b19a188ab6f0f6c5f31d68a29a78b04761c",
+      "source_digest": "sha256:9dc20c99328cbc0e171f55db8e1249ef08ec5d6808bfdbc1527b307f1ad3b576",
       "version": "0.8.0"
     },
     "breast.surface": {
-      "source_digest": "sha256:cdefd46b93bcc315e17e7c7f9ed89cc93274f54e1de4e893ada2b1f750f92e03",
+      "source_digest": "sha256:01dd7cf42540c4f594f4cdab9d515148b42148940398f46b8d39509f203ba151",
       "version": "1.1.0"
     },
     "evidence.exceptions": {
@@ -18,7 +18,7 @@
       "version": "2.0.0"
     },
     "flap.monitor": {
-      "source_digest": "sha256:5a733c5f366b5e10d9190761544bab3c4d3be23215fd70ef9e5fbfc0b47591df",
+      "source_digest": "sha256:93f388f94eab0c68fbcc4807e3c32a896a01f50ea5efcacb820f39bd2355aa78",
       "version": "1.0.4"
     },
     "kg.query": {
@@ -50,7 +50,7 @@
       "version": "0.8.0"
     },
     "questionnaire.score": {
-      "source_digest": "sha256:52544087b3c7736008ff93393aa74a42eee68ab3bf4a389f7f4851fc71055660",
+      "source_digest": "sha256:e63732f1392e2d0ffdd5f316e46b0099302b83667a1a7fc4ea14b17bf1289975",
       "version": "1.4.0"
     },
     "rhino.align": {
@@ -66,7 +66,7 @@
       "version": "2.1.0"
     },
     "timeline.build": {
-      "source_digest": "sha256:9e8759d9baa3b7843e0079f5123a300c1c0614d179d8214de4dca78a9e9f04a9",
+      "source_digest": "sha256:feb710cabc3bd128687c468cfdcea087141ef4a4dcd28abafc1216eecc2e0bbc",
       "version": "1.1.1"
     },
     "tutor.stage": {
@@ -74,31 +74,31 @@
       "version": "1.1.1"
     },
     "twin.calibrate": {
-      "source_digest": "sha256:a61f90c28376770c32bd8f8e2fa906e98e6a203d4583250423dd7720ec0dc7fe",
+      "source_digest": "sha256:4e7be97f861341bcecbce9dd78689a20e276a7f9b08637346d22bfc40a8d914c",
       "version": "0.10.0"
     },
     "twin.geometry": {
-      "source_digest": "sha256:cb4cbb8092f81a14e632246f8c1516eb76595e036be3c54f0fb349c783df93b4",
+      "source_digest": "sha256:9b2d68b434cb9ce5d8c287e3ca52bc772056eeef3b97c7a85415cd90921d8590",
       "version": "0.9.4"
     },
     "twin.sensitivity": {
-      "source_digest": "sha256:bb02461b3182b063dbd0b0c859e330bfaa3c8627eabfb210fcd1b468680a1173",
+      "source_digest": "sha256:7bbf22e65e6d6228eb4d013d796bd957f8c99cef82563481b489ac85cd653598",
       "version": "0.10.0"
     },
     "twin.simulate": {
-      "source_digest": "sha256:ee36a7110432da95ed85e6aed60e6d2575eb4c2e616e9bf170453be8eab757d5",
+      "source_digest": "sha256:7a42be50178a380166058b0162098a939db676dd4c3040abdc328313da9d442d",
       "version": "0.10.0"
     },
     "wound.compare": {
-      "source_digest": "sha256:ec96aa394e038c31f57a97a2953d858f3556a8b38f90992188cbc27ff1f5f18f",
+      "source_digest": "sha256:4136fa0560cd4b0b95b3d267914a7ab558c79ec45046789d5977e459e350e8c3",
       "version": "1.5.2"
     },
     "wound.measure": {
-      "source_digest": "sha256:596789cc19527f24c76ecd4b9dcfb830dbc8fca68365399ac18f6cc708e0bb45",
+      "source_digest": "sha256:a4ee3e9085b608b83f4add3f742d932d1eb6a2c489f2a312e51c9f06c47161a9",
       "version": "2.2.1"
     },
     "wound.segment": {
-      "source_digest": "sha256:7324c36dc9812e66677f6bdf7c4f8ec58ee79a498a8bd0317ea876b9535db570",
+      "source_digest": "sha256:64e92709073705182a78de46ce7617acd00d582cbb6e60591039a1f5ae76f1a2",
       "version": "3.0.3"
     }
   }

@@ -61,6 +61,14 @@ test("recheck all hold-out views and accept a profile without detected landmarks
   const side = Object.values(missing.qa.holdouts).find((h) => h.view === "side");
   delete side.landmark_median_mm;
   assert.equal(block(missing), null);
+  // a profile's landmark error is reported, not graded: the detector guesses at a profile
+  side.landmark_median_mm = 9.5;
+  assert.equal(block(missing), null);
+  for (const view of ["front", "oblique"]) {
+    const r = structuredClone(report);
+    Object.values(r.qa.holdouts).find((h) => h.view === view).landmark_median_mm = 3.00001;
+    assert.ok(block(r), view);
+  }
   for (const mutate of [
     (v) => { v.view = "side"; },
     (v) => { v.localised = false; },

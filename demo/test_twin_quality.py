@@ -63,6 +63,18 @@ class EvidenceTests(unittest.TestCase):
         self.held["h_front.jpg"].pop("landmark_median_mm")
         self.assertEqual(self.evaluate(), "C")
 
+    def test_profile_landmarks_are_reported_not_graded(self):
+        # the detector guesses at a profile: on the bench a 5 mm median failed a twin whose profile depth was 0.06 mm
+        self.held["h_side.jpg"]["landmark_median_mm"] = 9.5
+        self.assertEqual(self.evaluate(), "A")
+        for name, grade in (("h_front.jpg", "B"), ("h_oblique.jpg", "B")):
+            value = self.held[name]["landmark_median_mm"]
+            self.held[name]["landmark_median_mm"] = 3.5
+            self.assertEqual(self.evaluate(), grade, name)
+            self.held[name]["landmark_median_mm"] = 4.5
+            self.assertEqual(self.evaluate(), "C", name)
+            self.held[name]["landmark_median_mm"] = value
+
     def test_check_strip_must_be_consistent(self):
         self.check["measured_mm"] += 1
         self.assertEqual(self.evaluate(), "C")

@@ -15,7 +15,7 @@ export class ApiError extends Error {
   }
 }
 
-// Behind the sign-in gateway (plasti.impf.ai) a call without a signed-in session is answered 401 {"error": "sign_in"}:
+// Behind the sign-in gateway (deploy/cloudflare) a call without a signed-in session is answered 401 {"error": "sign_in"}:
 // the page goes to the sign-in page, which brings the reader back here. The promise it returns never settles, so
 // nothing behind it shows an error while the page leaves.
 export function goSignIn() {

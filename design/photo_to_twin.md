@@ -347,6 +347,23 @@ independent reference surfaces with varied anatomy, skin appearance, lighting, d
 
 *Confidence on the demo twin under each rule, from white (0: inferred only) to dark blue (1: the photographs agree sharply). The surface is the same in both; only the rule differs.*
 
+**Choosing between two refinements (December 2026).** The earlier refinement (main at `2eb01fe`) and the
+current one ran on the same four bench captures from the same fitted template, scored by one evaluator.
+The current geometry was also relabelled without its central-evidence gate, the rule that a vertex's own
+direct evidence must exceed 0.2.
+
+| Four bench captures, same fit | Earlier refinement | Current, without the gate | Current (adopted) |
+|---|---|---|---|
+| Surface measured | 71–81 % | 70–79 % | 67–78 % |
+| Error of measured vertices: 95th percentile | 0.22–0.28 mm | 0.22–0.27 mm | 0.21–0.26 mm |
+| Error of all vertices: 95th percentile | 0.87–0.90 mm | 0.85–0.89 mm | 0.85–0.89 mm |
+| Suspect triangles left after the surface stage | 7–22 | 1–6 | 0–4 |
+
+The gate changes labels, not geometry. It moves about 3 % of vertices from measured to inferred and
+shortens the measured tail. It also leaves most chord endpoints inferred on these captures, so grade A
+twins report 0–2 of the 8 research chords. The current refinement was kept for its accuracy and its
+cleaner surface; [the bench results](#current-bench-results) give the full comparison.
+
 ### Surface corrections and exclusions
 
 After refinement, `surface.stabilise` checks triangle normals against their neighbouring vertex normals.
@@ -470,7 +487,9 @@ signed error within 0.00011 mm to account for numerical rounding.
 The worker requires exactly one usable, localized hold-out for each of front, oblique and side. Each
 needs at least 500 valid parallax pixels. Each graded region needs a qualifying observation of at least
 200 pixels somewhere across the views. A region hidden in one view can be supported in another.
-Landmark checks are required for front and oblique. A side landmark result counts if present.
+Landmark checks are required for front and oblique. A side landmark residual is reported but not graded. At
+60–100° of yaw the face detector returns landmarks on some captures and none on others. On the bench, a
+profile residual of 5.06 mm turned one of four otherwise equivalent captures to C when grading counted it.
 
 | Fact | Grade A | Grade B |
 |---|---|---|
@@ -478,7 +497,7 @@ Landmark checks are required for front and oblique. A side landmark result count
 | Largest per-view median absolute depth residual | ≤ 0.5 mm | ≤ 1.0 mm |
 | Largest regional depth p90 among reported nose, eyes, lips and chin observations | ≤ 1.0 mm | ≤ 2.0 mm |
 | Lowest per-view SSIM | ≥ 0.80 | ≥ 0.70 |
-| Largest applicable per-view median landmark residual | ≤ 3.0 mm | ≤ 4.0 mm |
+| Larger of the front and oblique median landmark residuals | ≤ 3.0 mm | ≤ 4.0 mm |
 | Fraction of full-resolution vertices classed as measured | ≥ 60% | ≥ 40% |
 | Fraction of fitting frames with a registered camera pose | ≥ 90% | ≥ 75% |
 
@@ -537,8 +556,39 @@ rings inside the boundary without rescaling. At least 100 common eligible vertic
 triangle are required.
 
 The report includes bidirectional distances on common measured triangles, per-vertex RMS spread by
-region and scale spread. Chord means, sample SDs and ranges require eligible endpoints in **every**
+region and scale spread. Only vertices of those triangles are queried. A measured vertex whose triangles
+all have an inferred corner would otherwise be scored against a distant measured patch. On the bench this
+inflated the largest pair distance from about 1 mm to 6.4 mm. Chord means, sample SDs and ranges require eligible endpoints in **every**
 repeat. A low repeatability error alone cannot exclude a systematic bias.
+
+### Current bench results
+
+Four synthetic captures of the public head scan (`final1`, `handheld2`, `handheld3`, `tripod1`) were
+reconstructed with each version on one machine, MediaPipe 0.10.32 and two threads. One evaluator
+(`qa.bench`, two-way F-score) scored them. The combined version's geometry is the current refinement; it
+changes only grading and the repeatability statistic.
+
+| Range over four captures | Main (`2eb01fe`) | Combined |
+|---|---|---|
+| Grade | A on all four | A on all four |
+| All vertices: median / 95th percentile | 0.065–0.080 / 0.90–0.95 mm | 0.065–0.081 / 0.85–0.89 mm |
+| Measured vertices: 95th / 99th percentile | 0.24–0.29 / 0.54–0.60 mm | 0.21–0.26 / 0.43–0.52 mm |
+| Measured vertices: largest error | 1.10–2.19 mm | 0.92–1.42 mm |
+| Surface measured | 71–82 % | 67–78 % |
+| F-score at 1 mm (two-way) / chamfer | 0.836–0.840 / 0.52–0.55 mm | 0.838–0.842 / 0.52–0.54 mm |
+| Most forward nose point against the reference tip | 1.52–2.29 mm | 1.62–1.98 mm |
+| Research chords reported | 8 of 8 | 0–2 of 8 |
+
+Main reported all eight chords because it did not check whether their endpoints were measured. Repeatability
+was compared on the 15,020 vertices measured in all eight twins. The combined version spreads slightly more
+between captures. The median pair surface distance is 0.159 mm against 0.144 mm, and the median vertex spread
+0.237 mm against 0.212 mm. Scale spread is 0.23 % against 0.19 %.
+
+The bench's landmarks are geometric definitions, not anatomical annotations. The tip is the most anterior point,
+and nasion and subnasale are profile minima. The alar points sit a fixed proportion of the head's height apart. Both
+versions' template proxies lie 0.9–1.3 mm from that nasion, 2.3–2.5 mm from that subnasale and 4.1–5.1 mm from
+that tip. A chord's value therefore depends on how its landmarks are defined, at the millimetre level. That is
+one reason the chords stay research-only.
 
 ## 7. Historical synthetic benchmark
 

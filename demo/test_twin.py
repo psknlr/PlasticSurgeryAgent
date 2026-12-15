@@ -297,6 +297,21 @@ class NumericTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             qa.repeatability([twin("a", 0, 0, 0.05)])
 
+    def test_repeatability_scores_only_the_common_measured_surface(self):
+        from plasticraft.twin import qa, topo
+        mesh = topo.dense(3)
+        V = mesh.positions * (150.0 / np.ptp(mesh.positions[:, 1]))
+        nose = mesh.region == topo.REGIONS.index("nose")
+        # The whole nose inferred except its most forward vertex: measured in every twin, yet on no measured triangle.
+        lone = np.flatnonzero(nose)[np.argmax(V[nose, 2])]
+        provenance = nose.astype(np.uint8)
+        provenance[lone] = 0
+        twins = [{"name": n, "V": V + [0.05 * i, 0, 0], "F": mesh.triangles, "provenance": provenance,
+                  "region": mesh.region} for i, n in enumerate("abc")]
+        res = qa.repeatability(twins)
+        self.assertLess(max(p["max"] for p in res["surface_mm"]["pairs"]), 0.5)
+        self.assertIn("nose", res["regions_vertex_mm"])     # the lone vertex still counts for the vertex spread
+
 
 if __name__ == "__main__":
     unittest.main()

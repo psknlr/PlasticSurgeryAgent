@@ -361,6 +361,17 @@ class TwinApiTests(unittest.TestCase):
         self.assertFalse((self.store.root / twin["twin_id"]).exists(), "the photographs are gone from disk")
         self.assertEqual(len(self.audits("twin.erased")), 1)
 
+    def test_erasure_does_not_depend_on_being_allowed_to_read(self):
+        # A public demo gateway serves synthetic twins only. An identifiable twin left from before must still be
+        # erasable by the surgeon who cannot open it there.
+        c = self.client()
+        twin = self.create(c, capture()[0])
+        c.app.state.gateway = True
+        self.assertEqual(c.get(f"/v1/twins/{twin['twin_id']}", headers=auth(k.SURGEON)).status_code, 403)
+        r = c.delete(f"/v1/twins/{twin['twin_id']}", headers=auth(k.SURGEON))
+        self.assertEqual(r.json(), {"twin_id": twin["twin_id"], "erased": True})
+        self.assertFalse((self.store.root / twin["twin_id"]).exists())
+
     # ------------------------------------------------------------------------------------------------- demo
     def test_the_demo_twin_is_seeded_complete(self):
         c = self.client()

@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eff3f1">
   <meta name="referrer" content="no-referrer">
@@ -244,7 +245,7 @@ footer{padding:10px 20px 26px}footer a{color:var(--green)}
 <section id="lab" class="shell">
 <div class="summary"><h1>01　沿三条弧线拍摄</h1><p>这是公开头模的工作站建模回放。点选任意机位，查看取景、姿态估计和照片是否入选。页面不连接摄像头。</p></div>
 <div class="grouping">
-<div class="sim"><img id="shot" alt="带有标定卡的合成拍摄帧"><div id="frame"></div><span id="badge"></span></div>
+<div class="sim"><img id="shot" alt="公开头部扫描的渲染帧，带标定卡"><div id="frame"></div><span id="badge"></span></div>
 <div class="panel">
 <h2>36 张拟合候选　＋　3 张独立核验</h2>
 <p>受拍者保持静止，摄影者持同一镜头移动。低位从右往左，平视反向，高位再从右往左。左右均以受拍者为准。</p>
@@ -321,7 +322,7 @@ footer{padding:10px 20px 26px}footer a{color:var(--green)}
     </div>
   </div>
 </main>
-<footer>参考头模 Infinite, 3D Head Scan · Lee Perry-Smith / Infinite Realities · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> · 经 three.js 分发。已渲染为合成输入并重建。<br>固定拓扑来自 MediaPipe，按 Apache 2.0 许可拟合与细分。<details><summary>许可文本</summary><pre style="white-space:pre-wrap;text-align:left">The MIT License
+<footer>参考头模 Infinite, 3D Head Scan · Lee Perry-Smith / Infinite Realities · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> · 经 three.js 分发。这是真人的公开扫描，已渲染为输入照片并重建。<br>固定拓扑来自 MediaPipe，按 Apache 2.0 许可拟合与细分。<details><summary>许可文本</summary><pre style="white-space:pre-wrap;text-align:left">The MIT License
 
 Copyright © 2010-2026 three.js authors
 

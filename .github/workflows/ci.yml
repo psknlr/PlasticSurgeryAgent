@@ -33,7 +33,7 @@ jobs:
       - name: Install the API's server and the test tools (hashed lockfile)
         run: pip install --require-hashes -r deploy/requirements-dev.txt
       - name: Lint
-        run: python -m pyflakes plasticraft demo contracts
+        run: python -m pyflakes plasticraft demo contracts tools
       - name: Tests
         working-directory: demo
         run: python -B -m unittest -v
@@ -62,8 +62,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
-      - name: The workspace's and the Worker's scripts parse
-        run: for f in plasticraft/api/static/js/*.js deploy/cloudflare/src/*.js; do node --check "$f"; done
+      - name: The browser apps' and the Worker's scripts parse
+        run: |
+          for f in plasticraft/api/static/js/*.js plasticraft/api/static/guided/*.js web/facefit/*.js \
+                   tools/offline_viewer/*.js deploy/cloudflare/src/*.js; do
+            node --check "$f"
+          done
       - name: The 3D maths (head_math.js) and the Worker's gate (gate.js)
         run: node --test demo/js/*.test.mjs deploy/cloudflare/test/*.test.mjs
 

@@ -161,6 +161,9 @@ The [historical four-run benchmark](design/photo_to_twin.md#7-historical-synthet
 public head. Its original median point-to-surface distances of 0.07–0.08 mm and four A grades belong to the
 earlier implementation. Its old `f_score` was one-way precision. Current reports separate precision, recall
 within the evaluated footprint and their harmonic mean. The older demo GLB is retained for illustration.
+On four bench captures, the current version graded A on all four. Its whole-face 95th percentile was 0.85–0.89 mm
+and its two-way F-score at 1 mm was 0.838–0.842. Each twin reported 0–2 of the 8 research chords, because the
+rest had an inferred endpoint. See [current bench results](design/photo_to_twin.md#current-bench-results).
 
 ### Worker setup and local example
 
@@ -342,14 +345,18 @@ When model adapters are enabled, startup skips the preloaded demo runs to avoid 
 
 ## Sign-in and deployment
 
-[GitHub Pages](https://github.com/psknlr/PlasticSurgeryAgent/tree/gh-pages) serves the public capture page
-at [plasti.impf.ai](https://plasti.impf.ai/). Its `gh-pages` branch contains a self-contained static site with
-the model files, spoken cues, examples and guide. The public page has no clinical API. Run
-`python tools/build_browser.py --out dist` to rebuild it from source and verified GitHub assets.
-Keep the domain's `CNAME` when updating the published files, including `.nojekyll`.
+Two services, two hostnames:
 
-The alternative [Cloudflare Worker](deploy/cloudflare/README.md) serves a signed-in workspace.
-Choose a separate hostname for that service before running its deployment. Sign-in uses the TaoChronos console.
+- **The public capture page** is served by [GitHub Pages](https://github.com/psknlr/PlasticSurgeryAgent/tree/gh-pages)
+  at [plasti.impf.ai](https://plasti.impf.ai/). The `gh-pages` branch holds a self-contained static site: the model
+  files, spoken cues, examples and guide. It has no clinical API. `python tools/build_browser.py --out dist --cname
+  plasti.impf.ai` rebuilds it from source. The MediaPipe runtime comes from its npm package, checked against npm's
+  integrity value, and the face model from the URL the twin worker pins. The guide and the public-scan sample come
+  from the `gh-pages` copy. Every file must match `web/facefit/assets.lock.json`. Publish `.nojekyll` and `CNAME` with it.
+- **The signed-in workspace** (the full app and API) runs on a [Cloudflare Worker](deploy/cloudflare/README.md) at a
+  hostname of its own, which you choose. Nothing in the repository names it: the deploy takes it from the repository
+  variable `SITE_URL` and deploys nothing until it is set, so it cannot take over plasti.impf.ai. Sign-in uses the
+  TaoChronos console.
 
 - **One account.** You sign in with the same impf.ai account as at console.impf.ai and chat.impf.ai. The sign-in page
   (`/signin`) offers a password, an emailed code, a passkey, recovery codes and password reset, using the console's
@@ -363,10 +370,11 @@ Choose a separate hostname for that service before running its deployment. Sign-
   the gateway maps accounts to identities in the configured directory. The default non-demo directory, case
   store and knowledge base are empty. A mapping alone cannot create a clinician account. Use separate databases.
 
-`.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs two repository secrets:
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the account the console runs in. The console must also list
-the chosen workspace origin in `CONSOLE_ORIGIN`, and its Turnstile widget must list the hostname. The deployment
-README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thing locally with a stand-in console.
+`.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs the repository variable `SITE_URL`
+(`https://<workspace host>`) and two repository secrets, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the
+account the console runs in. The console must also list the workspace's origin in `CONSOLE_ORIGIN`, and its
+Turnstile widget must list the hostname. The deployment README covers each step, and
+`bash deploy/cloudflare/dev.sh` runs the whole thing locally with a stand-in console.
 
 ## Configuration
 
@@ -381,7 +389,7 @@ README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thin
 | `PLASTICRAFT_TWIN_MODELS` | `~/.cache/plasticraft/twin` | Where `python -m plasticraft.twin fetch-models` puts the face landmark model |
 | `PLASTICRAFT_PLANNER`, `PLASTICRAFT_DRAFT_MODEL` | `rules`, `offline` | Model providers (see above) |
 | `PLASTICRAFT_GATEWAY_TOKEN` | off | Behind the sign-in gateway: answer only requests with this token in `X-PC-Gateway` and a signed-in account in `X-PC-Account` (32+ characters; the Worker sets it) |
-| `PLASTICRAFT_ACCOUNTS` | none | Outside demo mode behind the gateway: a JSON object mapping each impf.ai account to a PlastiCraft user, `{"usr_…": "U-SURG-01"}`; other accounts are refused |
+| `PLASTICRAFT_ACCOUNTS` | none | Outside demo mode behind the gateway: a JSON object mapping each impf.ai account to a user of the institution's directory, `{"usr_…": "<user id>"}`. Outside demo mode the directory starts empty (the synthetic `U-SURG-01` exists only in demo mode), so a mapping alone signs nobody in; other accounts are refused with `403 no_role` |
 
 `plasticraft serve` accepts `--host`, `--port`, `--db`, `--time` (simulated clock start) and `--no-seed`.
 

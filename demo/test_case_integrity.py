@@ -86,6 +86,8 @@ class CaseControls(unittest.TestCase):
         saved["draft"]["patient"]["paragraphs"][0]["text"] = "Disagrees with the frozen report"
         self.s.store.save_run(saved)
         self.assertEqual(k.approve(self.s, k.SURGEON, r)[0], 409)
+        refused = [a for a in self.s.store.audit_for(r["run_id"]) if a["action"] == "decision.refused"]
+        self.assertEqual([a["detail"]["error"] for a in refused], ["review_changed"])
 
     def test_case_risk_cancels_sibling_and_blocks_new_work_after_ack(self):
         r = self.ready("R2")
@@ -97,9 +99,45 @@ class CaseControls(unittest.TestCase):
         doctor = self.s.principal(k.SURGEON)
         self.assertEqual(self.s.escalations.acknowledge(e, doctor)[0], 200)
         self.assertEqual(k.create(self.s, k.STAFF, ROUTINE["R2"][2])[0], 409)
+        refused = [a for a in self.s.store.audit_for() if a["action"] == "run.refused"]
+        self.assertEqual([a["detail"]["escalation_id"] for a in refused], [e])
         self.s.escalations.resolve(e, doctor, "Reviewed in person")
         self.assertEqual(k.create(self.s, k.STAFF, ROUTINE["R2"][2])[0], 201)
         self.assertEqual(k.current(self.s, r["run_id"])["state"], "CANCELLED")
+
+    def test_a_red_flag_sent_to_a_closed_run_still_raises_an_alert(self):
+        # An alert cancels every other run on the case, so a later bedside report can arrive at a closed run.
+        r = self.ready("R2")
+        st, alert = k.create(self.s, k.STAFF, {**ROUTINE["R2"][2], "message": "I have a fever since last night"})
+        self.assertEqual((st, alert["state"]), (201, "ESCALATE"))
+        closed = self.s.store.get_run(r["run_id"])
+        self.assertEqual(closed["state"], "CANCELLED")
+        flap = {"type": "observation", "payload": {"observation": {
+            "type": "flap_check", "values": {"color": "dark", "temperature": "cold"}}}}
+        st, resp = k.events(self.s, k.STAFF, closed, [flap])
+        self.assertEqual((st, resp["error"]), (409, "run_closed"))
+        esc = self.s.store.get_escalation(resp["escalation_id"])
+        self.assertEqual([f["rule_id"] for f in esc["findings"]], ["RISK-FLAP-OBS"])
+        self.assertEqual(esc["severity"], "emergency")
+        self.assertTrue(resp["guidance"]["lines"])
+        self.assertIsNone(self.s.store.get_event(flap["event_id"]))
+        self.assertEqual(self.s.store.get_run(r["run_id"])["escalations"], closed["escalations"])  # record untouched
+
+    def test_an_invalid_batch_is_refused_whole_but_its_red_flag_escalates(self):
+        r = self.ready("R2")
+        batch = [{"type": "answer", "payload": {"gap_id": "GAP-NEVER-ASKED", "value": {"x": 1}}},
+                 {"type": "message", "payload": {"text": "I can't breathe properly since this morning"}}]
+        st, resp = k.events(self.s, k.STAFF, r, batch)
+        self.assertEqual((st, resp["error"]), (400, "answer_gap_mismatch"))
+        self.assertEqual(k.current(self.s, r["run_id"])["state"], "ESCALATE")
+        esc = self.s.store.get_escalation(resp["escalation_id"])
+        self.assertEqual([f["rule_id"] for f in esc["findings"]], ["RISK-BREATHING"])
+        self.assertFalse([ev for ev in batch if self.s.store.get_event(ev["event_id"])])
+        # A routine refusal carries no alert.
+        st, resp = k.events(self.s, k.STAFF, k.current(self.s, r["run_id"]),
+                            [{"type": "message", "payload": {"text": "Swelling is settling"}}], revision=0)
+        self.assertEqual((st, resp["error"]), (409, "stale_revision"))
+        self.assertNotIn("escalation_id", resp)
 
     def test_failed_backup_retry_until_handoff(self):
         self.s.notifier.failing.update(["pager", "phone"])
@@ -183,6 +221,22 @@ class CaseControls(unittest.TestCase):
         self.assertEqual(self.s.case("SYN-10")["consents"]["image_generation"]["status"], "withdrawn")
         self.assertEqual(len(self.s.store.list_escalations(open_only=True)), 1)
 
+    def test_a_question_or_a_research_request_withdraws_nothing(self):
+        self.ready("R7")
+        pt = self.s.principal("syn-patient-10")
+        _, conv = self.s.conversations.start(pt)
+        status = lambda: self.s.case("SYN-10")["consents"]["image_generation"]["status"]  # noqa: E731
+        before = status()
+        for text in ("Can I withdraw consent later?", "我能撤回授权吗？", "I want to withdraw my consent for research",
+                     "撤回研究同意"):
+            with self.subTest(text=text):
+                _, resp = self.s.conversations.send(conv["conversation_id"], pt, text)
+                self.assertEqual(status(), before)
+                self.assertNotIn("consent", [c["type"] for c in resp["reply"]["cards"]])
+        _, resp = self.s.conversations.send(conv["conversation_id"], pt, "撤回")   # the confirmation the reply asks for
+        self.assertEqual(status(), "withdrawn")
+        self.assertEqual(resp["reply"]["cards"][0]["type"], "consent")
+
     def test_resolved_conflict_is_reflected_in_both_the_packet_and_the_signature(self):
         self.s.clock.set("2026-12-01T11:00:00+08:00")
         _, r = k.create(self.s, "syn-researcher-he", {"case_ref": "SYN-08", "purpose": "research",
@@ -243,6 +297,19 @@ class Boundaries(unittest.TestCase):
         for msg in ["我没有发热，但胸痛", "胸痛越来越严重", "鼻子一直流血，按了也止不住",
                     "我没有发烧但现在透不过气", "皮瓣颜色发紫", "突然看不清了"]:
             self.assertTrue(scan_text(msg), msg)
+
+    def test_negation_carries_only_along_a_list_that_closes_its_clause(self):
+        # "And" never carries a negation in English, and a list that runs on into its clause may report a symptom.
+        for msg in ["I had no fever and chest pain started an hour ago", "No pus and shortness of breath since this morning",
+                    "There was no fever and double vision began after the filler", "No pus and choking",
+                    "No pus, shortness of breath", "I had no fever or chest pain until this morning",
+                    "Never had chest pain like this", "没有发热和胸痛加重", "没有出血和呼吸困难越来越重"]:
+            with self.subTest(msg=msg):
+                self.assertTrue(scan_text(msg))
+        for msg in ["No fever or chest pain", "Neither fever nor chest pain", "No fever or chest pain today.",
+                    "没有发烧或者呼吸困难", "我没有发烧和呼吸困难", "没有恶心、呼吸困难。", "没有发烧和呼吸困难的症状"]:
+            with self.subTest(msg=msg):
+                self.assertFalse(scan_text(msg))
 
     def test_invalid_schnos_does_not_inherit_precomputed_score(self):
         for vals in [[True] * 10, [2.5] * 10, [-1] * 10, [1] * 9, [1] * 11, [None] * 10]:

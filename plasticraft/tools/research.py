@@ -508,7 +508,7 @@ def specs() -> list[ToolSpec]:
                                     "mesh_artifact": {"type": ["string", "null"]}, "disclaimer": STR},
                                    ["label", "before", "after", "disclaimer"]),
                  permitted_uses=RESEARCH, artifact_kinds=["mesh", "scan"], output_label="simulation", gpu_seconds=6.0,
-                 self_test=_breast_sim_self_test, stop_conditions=["volume outside validated range -> refuse"]),
+                 self_test=_breast_sim_self_test, stop_conditions=["volume outside the demonstration range -> refuse"]),
     ]
 
 

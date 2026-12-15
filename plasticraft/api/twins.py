@@ -78,13 +78,20 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
         return p.role in CLINICAL and not (app.state.gateway and demo_mode())
 
     def require_stable_case(p: Principal, case_ref: str):
-        if system.escalations.for_case(p.tenant_id, case_ref):
+        active = system.escalations.for_case(p.tenant_id, case_ref)
+        if active:
+            system.store.audit(action="twin.refused", actor=p.user_id, tenant_id=p.tenant_id, case_ref=case_ref,
+                               detail={"error": "active_escalation", "escalation_id": active.get("escalation_id")})
             raise ApiError(409, "active_escalation", "Address the open clinical alert before capturing or reconstructing.")
 
-    def twin_or_404(p: Principal, twin_id: str) -> dict:
+    def twin_in_scope(p: Principal, twin_id: str) -> dict:
         rec = store.get(twin_id)
         if rec is None or rec["tenant_id"] != p.tenant_id or not views.can_see_case(p, system.case(rec["case_ref"])):
             raise ApiError(404, "not_found", "twin not found or not accessible")
+        return rec
+
+    def twin_or_404(p: Principal, twin_id: str) -> dict:
+        rec = twin_in_scope(p, twin_id)
         if not can_read(p, rec):
             raise ApiError(403, "forbidden", "identifiable research surfaces require clinical case access")
         return rec
@@ -204,7 +211,7 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
     @app.delete("/v1/twins/{twin_id}", tags=["twins"])
     def delete(twin_id: str, p: Principal = Depends(principal)):
         need_role(p, {Role.SURGEON.value}, "erasing a twin")
-        rec = twin_or_404(p, twin_id)
+        rec = twin_in_scope(p, twin_id)   # erasure never depends on being allowed to read the twin
         try:
             store.delete(twin_id)
         except RuntimeError as exc:

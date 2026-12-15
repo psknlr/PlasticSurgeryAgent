@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { ACCOUNT_PATH, CSP_DATA, CSP_DOCS, CSP_PAGE, accountCookies, route } from "../src/gate.js";
 
-const SITE = "https://plasti.impf.ai";
+const SITE = "https://workspace.example";
 const TOKEN = "A".repeat(43);
 const USER = "usr_0123456789abcdefghijklmnop";
 
@@ -178,9 +178,9 @@ test("changes from another site are refused; the page's own go through", async (
 
 test("plain http is sent to https", async () => {
   const { env, deps } = world();
-  const res = await route(new Request("http://plasti.impf.ai/v1/cases?x=1"), env, deps);
+  const res = await route(new Request("http://workspace.example/v1/cases?x=1"), env, deps);
   assert.equal(res.status, 301);
-  assert.equal(res.headers.get("Location"), "https://plasti.impf.ai/v1/cases?x=1");
+  assert.equal(res.headers.get("Location"), "https://workspace.example/v1/cases?x=1");
   const local = await route(new Request("http://localhost:8787/v1/cases"), env, deps);
   assert.equal(local.status, 401, "wrangler dev serves http: no redirect there");
 });

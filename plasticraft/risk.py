@@ -117,15 +117,29 @@ TEXT_RULES: tuple[RiskRule, ...] = (
              description="Patient reports sudden deterioration; human triage needed."),
 )
 
-_NEGATORS_EN = re.compile(r"\b(no|not|without|denies|deny|never|don['’]?t have|doesn['’]?t have|no longer)"
-                          r"\s+((any|new|obvious|having|experiencing|significant|a|an)\s+)?"
-                          r"((fever|pus|chest pain|double vision|shortness of breath)\s+(and|or)\s+)*$",
-                          re.IGNORECASE)
-# Scope negation to an explicit symptom list. A contrast or new clause starts a new assertion.
-_NEGATORS_ZH = re.compile(
-    r"(?:没有|无|未|不是|否认)\s*(?:出现|发生|感到|明显的?)?\s*"
-    r"(?:(?:发热|发烧|胸痛|胸口疼|呼吸困难|流脓|复视|剧痛|咳嗽|恶心|呕吐|出血)\s*(?:和|及|或|、|以及)\s*)*$"
-)
+# Negation scope. A negator directly before a symptom suppresses it: "no chest pain", "没有胸痛". It also carries
+# along a list of named symptoms, but only a list that is unambiguous and closes its clause:
+#   * English joins with "or" or "nor": "no fever or chest pain." "And" never carries: "no fever and chest pain
+#     started an hour ago" reports chest pain, and so does the note style "no pus, shortness of breath".
+#   * Chinese joins with 、, 和, 及, 以及, 或 or 或者: "没有发热、流脓和胸痛。" names three absent symptoms.
+#   * The list must end its clause. "没有发热和胸痛加重" or "no fever or chest pain until this morning" may report a
+#     symptom, so it is not negated.
+# Anything else is unclear, and an unclear message escalates. A contrast or a new clause starts a new assertion.
+_LISTED_EN = r"(?:fever|pus|chest pain|double vision|shortness of breath)"
+_LISTED_ZH = r"(?:发热|发烧|胸痛|胸口疼|呼吸困难|流脓|复视|剧痛|咳嗽|恶心|呕吐|出血)"
+_NEGATOR_EN = (r"\b(?:no|not|without|denies|deny|never|neither|don['’]?t have|doesn['’]?t have|no longer)"
+               r"\s+(?:(?:any|new|obvious|having|experiencing|significant|a|an)\s+)?")
+_NEGATOR_ZH = r"(?:没有|无|未|不是|否认)\s*(?:出现|发生|感到|明显的?)?\s*"
+_JOIN_EN = r"\s+(?:or|nor)\s+"
+_JOIN_ZH = r"\s*(?:或者|或|以及|和|及|、)\s*"
+_DIRECT = {"en": re.compile(_NEGATOR_EN + r"$", re.IGNORECASE), "zh": re.compile(_NEGATOR_ZH + r"$")}
+_IN_LIST = {"en": re.compile(_NEGATOR_EN + rf"(?:{_LISTED_EN}{_JOIN_EN})+$", re.IGNORECASE),
+            "zh": re.compile(_NEGATOR_ZH + rf"(?:{_LISTED_ZH}{_JOIN_ZH})+$")}
+_LIST_CLOSES = {
+    "en": re.compile(rf"(?:{_JOIN_EN}{_LISTED_EN})*(?:\s+(?:at all|so far|today|now|currently|any ?more))?"
+                     r"\s*(?:[.,;!?]|$)", re.IGNORECASE),
+    "zh": re.compile(rf"(?:{_JOIN_ZH}{_LISTED_ZH})*(?:等)?(?:的)?(?:症状|情况)?(?:了|呢|啊|哦)?\s*(?:[。，,.;；!！?？]|$)"),
+}
 
 APPROVED_GUIDANCE = {
     "en": {
@@ -166,11 +180,12 @@ def detect_language(text: str) -> str:
     return "zh" if re.search(r"[一-鿿]", text or "") else "en"
 
 
-def _negated(text: str, start: int, lang: str) -> bool:
-    prefix = text[max(0, start - 24):start]
-    if lang == "zh":
-        return bool(_NEGATORS_ZH.search(prefix))
-    return bool(_NEGATORS_EN.search(prefix))
+def _negated(text: str, start: int, end: int, lang: str) -> bool:
+    """Whether the symptom at ``text[start:end]`` is explicitly denied (see the negation scope above)."""
+    prefix = text[max(0, start - 48):start]
+    if _DIRECT[lang].search(prefix):
+        return True
+    return bool(_IN_LIST[lang].search(prefix)) and bool(_LIST_CLOSES[lang].match(text, end))
 
 
 def scan_text(text: str, *, source: str = "message") -> list[RiskFinding]:
@@ -184,7 +199,7 @@ def scan_text(text: str, *, source: str = "message") -> list[RiskFinding]:
         for lang, patterns in (("en", rule.en), ("zh", rule.zh)):
             for pat in patterns:
                 for m in re.finditer(pat, text, flags=re.IGNORECASE):
-                    if _negated(text, m.start(), lang):
+                    if _negated(text, m.start(), m.end(), lang):
                         continue
                     findings.append(RiskFinding(rule.rule_id, rule.category, rule.severity,
                                                 m.group(0), source, rule.description))

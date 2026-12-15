@@ -123,6 +123,54 @@ class BrowserBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "regular file"):
             build.mediapipe_runtime(linked)
 
+    def test_the_workers_site_puts_the_workspace_beside_the_capture_page(self):
+        import contextlib
+        import hashlib
+        import io
+        import json
+        import sys
+        import tempfile
+        import unittest.mock
+        from pathlib import Path
+        build = self._build_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source, assets = tmp / "facefit", tmp / "assets"
+            source.mkdir()
+            for name in build.CODE:  # the capture page's own sources, and stand-in downloads its lock vouches for
+                (source / name).write_bytes((build.SOURCE / name).read_bytes())
+            lock = {}
+            for name in sorted(build.ASSETS):
+                data = f"stand-in {name}".encode()
+                (assets / name).parent.mkdir(parents=True, exist_ok=True)
+                (assets / name).write_bytes(data)
+                lock[name] = hashlib.sha256(data).hexdigest()
+            (source / "assets.lock.json").write_text(json.dumps(lock), encoding="utf-8")
+            build.SOURCE = source
+            site = tmp / "site"
+            build.stage(site, assets, workspace=True)
+            self.assertIn("./static/facefit/main.js", (site / "index.html").read_text(encoding="utf-8"),
+                          "the site's / is the capture page")
+            self.assertIn('src="./main.js', (site / "static/facefit/index.html").read_text(encoding="utf-8"))
+            workspace = [f for f in build.STATIC.rglob("*") if f.is_file() and "__pycache__" not in f.parts]
+            self.assertIn(build.STATIC / "js/next.js", workspace)
+            for f in workspace:
+                self.assertEqual((site / "static" / f.relative_to(build.STATIC)).read_bytes(), f.read_bytes(), f)
+            self.assertFalse((site / ".nojekyll").exists() or (site / "CNAME").exists(), "GitHub Pages' files only")
+
+            # a file both use must be the same bytes: a capture page with its own copy stops the build
+            other = tmp / "other"
+            (other / "static/js").mkdir(parents=True)
+            (other / "static/js/twin_evidence.js").write_text("// another copy\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "twin_evidence.js differs"):
+                build.add_workspace(other)
+
+            argv = ["build_browser.py", "--out", str(tmp / "x"), "--workspace", "--cname", "plasti.impf.ai"]
+            with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit):
+                build.main()
+            self.assertIn("--cname is for GitHub Pages", err.getvalue())
+
     def test_the_browser_model_is_the_twin_workers_pinned_model(self):
         import json
         from pathlib import Path

@@ -2,7 +2,7 @@
   "name": "plasticraft-cloudflare",
   "private": true,
   "type": "module",
-  "description": "PlastiCraft's signed-in workspace on Cloudflare: the Worker, sign-in through the TaoChronos console, and the API in a container (see README.md)",
+  "description": "PlastiCraft at one hostname on Cloudflare: the public capture page, and the signed-in workspace with sign-in through the TaoChronos console and the API in a container (see README.md)",
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "deploy": "bash deploy.sh"

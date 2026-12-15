@@ -1,5 +1,5 @@
-# PlastiCraft's signed-in workspace on Cloudflare (README.md): sign-in with impf.ai accounts through the TaoChronos
-# console, the workspace's pages and files, and the API in a container started on demand.
+# PlastiCraft at one hostname, plasti.impf.ai (README.md): the public capture page, and the signed-in workspace with
+# sign-in through the TaoChronos console (impf.ai accounts) and the API in a container started on demand.
 # Deployed by deploy.sh (.github/workflows/deploy.yml), which builds _site, binds the console (CONSOLE) and adds the
 # hostname from SITE_URL. Needs the Workers Paid plan (Containers) and an API token that may edit Workers, Containers
 # and the zone's Workers routes.
@@ -9,17 +9,19 @@ compatibility_date = "2025-09-01"
 workers_dev = false
 preview_urls = false
 
-# No hostname here. deploy.sh adds a custom-domain route for SITE_URL's host, which must be set explicitly: the
-# public capture page already uses plasti.impf.ai (GitHub Pages), and a second service must not take it over.
+# No hostname here: deploy.sh adds a custom-domain route for SITE_URL's host (by default plasti.impf.ai), after
+# checking that the name is free, already this Worker's, or the GitHub Pages record this Worker replaces.
 
-# the workspace's files (plasticraft/api/static, copied into _site/static by deploy.sh). The Worker runs first for the
-# pages, the API and the sign-in; every other file Cloudflare serves directly, with the headers in _headers.
-# html_handling "none": a file is served at its own name (static/index.html stays static/index.html).
+# the files of both (_site, built by deploy.sh with tools/build_browser.py --workspace): the capture page's entry,
+# index.html, with its files in static/facefit/, and the workspace's files (plasticraft/api/static) in static/. The
+# Worker runs first for the pages, the API and the sign-in; every other file Cloudflare serves directly, with the
+# headers in _headers. html_handling "none": a file is served at its own name (static/index.html stays
+# static/index.html).
 [assets]
 directory = "./_site"
 binding = "ASSETS"
 html_handling = "none"
-run_worker_first = ["/", "/index.html", "/signin", "/v1/*", "/docs", "/docs/*", "/redoc", "/openapi.json", "/auth/*", "/account", "/account/*"]
+run_worker_first = ["/", "/index.html", "/signin", "/workspace", "/v1/*", "/docs", "/docs/*", "/redoc", "/openapi.json", "/auth/*", "/account", "/account/*"]
 
 # the API's server (../../Dockerfile), one instance for everyone. basic: 1/4 vCPU, 1 GiB — the seeded demo starts in
 # about five seconds and uses under 100 MB. Billed while it runs: it sleeps after SLEEP_AFTER without calls.

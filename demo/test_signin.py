@@ -47,6 +47,7 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(r.status_code, 403, headers)
             self.assertEqual(r.json()["error"], "gateway")
         self.assertEqual(c.get("/", headers={"X-PC-Gateway": "wrong"}).status_code, 403, "the page too")
+        self.assertEqual(c.get("/workspace", headers={"X-PC-Gateway": "wrong"}).status_code, 403)
         r = c.get("/v1/healthz", headers=through_gateway())
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["sign_in"], "impf.ai")
@@ -118,6 +119,13 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("/static/js/signin.js", page.text)
         self.assertEqual(page.headers["cache-control"], "no-store")
         self.assertEqual(c.get("/auth/me").status_code, 404, "no account service: the page opens the workspace")
+        # the sign-in page's link (static/js/next.js) is the workspace's address behind the Worker, /workspace: here
+        # it is the same page as /
+        workspace = c.get("/workspace")
+        self.assertEqual(workspace.status_code, 200)
+        self.assertEqual(workspace.text, c.get("/").text)
+        self.assertIn("/static/js/app.js", workspace.text)
+        self.assertEqual(workspace.headers["cache-control"], "no-store")
 
 
 if __name__ == "__main__":

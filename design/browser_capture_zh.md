@@ -77,16 +77,16 @@ python -m plasticraft.twin.bench --out bench52 --scenario tripod --seed 52
 python -m plasticraft.twin run web-capture --out bench-result --truth bench52/truth
 ```
 
-## GitHub Pages 静态构建
+## 站点与静态构建
 
-公开站使用 [GitHub Pages 发布分支](https://github.com/psknlr/PlasticSurgeryAgent/tree/gh-pages) 的根目录。网页从当前站点读取识别模型、程序、中文语音及示例。项目路径 `/PlasticSurgeryAgent/` 和独立域名根路径 `/` 使用同一份构建。
+plasti.impf.ai 由一个 Cloudflare Worker 提供（[部署说明](../deploy/cloudflare/README.md)）：采集网页在根路径 `/`，任何人无需登录即可使用；其程序、模型、示例和说明书在 `/static/facefit/`；登录后的工作站在 `/workspace`。首次部署前，该域名由 GitHub Pages 从 `gh-pages` 分支提供同一采集网页；首次部署把域名移到 Worker，只替换这一条指向 `psknlr.github.io` 的 DNS 记录。网页从当前站点读取识别模型、程序、中文语音及示例，同一份构建也可放在项目路径 `/PlasticSurgeryAgent/` 下。
 
-在源码仓库根目录运行以下命令。构建脚本按来源分别下载：MediaPipe 网页运行时取自 Google 在 npm 发布的 0.10.32 安装包，先核对 npm 公布的 integrity 值，再在内存中读取所需文件，不解压到磁盘；人脸识别模型取自工作站固定的 Google 存储地址；说明书 PDF、公开头模样本及其示例照片取自本仓库 `gh-pages` 分支的 `static/facefit/`。每个文件都按 `web/facefit/assets.lock.json` 校验 SHA-256。离线构建可加 `--assets /path/to/previous-dist/static/facefit`，同样验证每个文件的 SHA-256。输入只允许清单中的公开素材。工具拒绝覆盖已有输出目录。
+在源码仓库根目录运行以下命令。构建脚本按来源分别下载：MediaPipe 网页运行时取自 Google 在 npm 发布的 0.10.32 安装包，先核对 npm 公布的 integrity 值，再在内存中读取所需文件，不解压到磁盘；人脸识别模型取自工作站固定的 Google 存储地址；说明书 PDF、公开头模样本及其示例照片取自本仓库 `gh-pages` 分支的 `static/facefit/`，因此须保留该分支。每个文件都按 `web/facefit/assets.lock.json` 校验 SHA-256。离线构建可加 `--assets /path/to/previous-dist/static/facefit`，同样验证每个文件的 SHA-256。输入只允许清单中的公开素材。工具拒绝覆盖已有输出目录。
 
 ```bash
 node --test demo/js/*.test.mjs
-python tools/build_browser.py --out dist --cname plasti.impf.ai
+python tools/build_browser.py --out dist
 python -m http.server --directory dist --bind 127.0.0.1 8080
 ```
 
-发布时复制新建的 dist 目录内容，包含隐藏文件 `.nojekyll`。`--cname` 会写入自定义域名的 `CNAME` 文件；不加该参数时，更新发布分支须保留其原有 `CNAME`。只发布静态文件，避免混入源代码目录或采集数据。确保 JS、MJS 和 WebAssembly 的 MIME 类型正确，站点允许第一方相机访问。网站本身无需数据库、上传地址、第三方分析脚本或在线推理接口。自托管时请保留素材和许可证声明，避免注入读取照片的第三方脚本。公开运行时使用 MediaPipe Tasks Vision 0.10.32 与仓库内 Three.js r187。
+`--workspace` 在采集网页旁加入工作站的静态文件，供 Worker 部署使用（`deploy/cloudflare/deploy.sh` 自动运行）；两者共用的文件（Three.js、孪生证据脚本）必须逐字节一致，否则构建中止。不加该参数时得到只含采集网页的静态站，可自托管或发布到 GitHub Pages：复制新建的 dist 目录内容，包含隐藏文件 `.nojekyll`；`--cname` 会写入自定义域名的 `CNAME` 文件。只发布静态文件，避免混入源代码目录或采集数据。确保 JS、MJS 和 WebAssembly 的 MIME 类型正确，站点允许第一方相机访问。Worker 为采集网页加上与网页内声明相同的内容安全策略，并只允许本站使用相机（`Permissions-Policy: camera=(self)`）。采集网页本身无需数据库、上传地址、第三方分析脚本或在线推理接口。自托管时请保留素材和许可证声明，避免注入读取照片的第三方脚本。公开运行时使用 MediaPipe Tasks Vision 0.10.32 与仓库内 Three.js r187。

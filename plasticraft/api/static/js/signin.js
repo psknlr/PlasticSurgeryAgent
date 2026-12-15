@@ -14,21 +14,10 @@
 // the account service (a development copy) answers /auth/me with 404: the page then says so and opens the workspace.
 
 import { h, s } from "./core.js";
+import { nextPath } from "./next.js";
 
 document.documentElement.dataset.theme =
   localStorage.getItem("pc.theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-
-/** Where to go once signed in: a path on this site only (never another origin, never this page again). The
- * workspace's own place (#/run/…) is a fragment the server never sees: the browser keeps it across the redirect to
- * this page, and it goes back with the reader when `next` has none of its own. */
-export function nextPath(search = location.search, origin = location.origin, hash = location.hash) {
-  const raw = new URLSearchParams(search).get("next") || "/";
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\") || /[\u0000-\u001f\u007f]/.test(raw)) return "/";
-  let u;
-  try { u = new URL(raw, origin); } catch { return "/"; }
-  if (u.origin !== origin || u.pathname === "/signin" || u.pathname.startsWith("/auth/") || u.pathname.startsWith("/account/")) return "/";
-  return u.pathname + u.search + (u.hash || (/^#\/[\w\-/.%]*$/.test(hash) ? hash : ""));
-}
 
 // ------------------------------------------------------------------ the console's API, through this origin
 /** A request to this origin's account API: its JSON with `ok` and `status`; a network failure is {status: 0}. */

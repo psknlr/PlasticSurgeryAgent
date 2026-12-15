@@ -12,7 +12,7 @@ release. Reconstruction files have separate access controls and do not constitut
   metric 3D twins of the face reconstructed from phone photographs.
 
 The [public capture page](https://plasti.impf.ai/) runs face detection and preview generation in the browser.
-The clinical workspace and API require a separate [signed-in deployment](#sign-in-and-deployment).
+The clinical workspace and API are on the same site, behind sign-in, at `/workspace` ([deployment](#sign-in-and-deployment)).
 
 > **Research prototype.** The demo uses synthetic cases and passages, a public 3D reference scan, and simulated
 > notifications and write-back. Do not enter real patient data into the shared demo. Clinical accuracy and safety
@@ -348,24 +348,27 @@ When model adapters are enabled, startup skips the preloaded demo runs to avoid 
 
 ## Sign-in and deployment
 
-Two services, two hostnames:
+One site, [plasti.impf.ai](https://plasti.impf.ai/), served by one [Cloudflare Worker](deploy/cloudflare/README.md):
 
-- **The public capture page** is served by [GitHub Pages](https://github.com/psknlr/PlasticSurgeryAgent/tree/gh-pages)
-  at [plasti.impf.ai](https://plasti.impf.ai/). The `gh-pages` branch holds a self-contained static site: the model
-  files, spoken cues, examples and guide. It has no clinical API. `python tools/build_browser.py --out dist --cname
-  plasti.impf.ai` rebuilds it from source. The MediaPipe runtime comes from its npm package, checked against npm's
-  integrity value, and the face model from the URL the twin worker pins. The guide and the public-scan sample come
-  from the `gh-pages` copy. Every file must match `web/facefit/assets.lock.json`. Publish `.nojekyll` and `CNAME` with it.
-- **The signed-in workspace** (the full app and API) runs on a [Cloudflare Worker](deploy/cloudflare/README.md) at a
-  hostname of its own, which you choose. Nothing in the repository names it: the deploy takes it from the repository
-  variable `SITE_URL` and deploys nothing until it is set, so it cannot take over plasti.impf.ai. Sign-in uses the
-  TaoChronos console.
+| Address | What | Who |
+|---|---|---|
+| `/` | The capture page (`web/facefit`) | Anyone, with no sign-in. Photos stay on the device. |
+| `/static/…` | The files of both: the capture page's under `static/facefit/` (with the sample viewer and the guide), the workspace's beside them | Anyone |
+| `/signin` | The sign-in page | Anyone |
+| `/workspace` | The clinical workspace | Signed-in people |
+| `/v1/…`, `/docs` | The API, in a container | Signed-in people |
 
+- **The capture page** has no clinical API. `python tools/build_browser.py --workspace --out <dir>` builds the
+  Worker's files: the capture page from source, with the workspace's files beside it. The MediaPipe runtime comes from
+  its npm package, checked against npm's integrity value, and the face model from the URL the twin worker pins. The
+  guide and the public-scan sample come from the `gh-pages` branch, so keep that branch. Every file must match
+  `web/facefit/assets.lock.json`. Without `--workspace` the tool builds the capture page alone, a static site for any
+  host (`--cname` adds a GitHub Pages custom domain).
 - **One account.** You sign in with the same impf.ai account as at console.impf.ai and chat.impf.ai. The sign-in page
   (`/signin`) offers a password, an emailed code, a passkey, recovery codes and password reset, using the console's
   own steps. The Worker passes `/auth/…` and `/account/…` on to the console.
-- **Signed in only.** Nothing else answers without a session: pages go to `/signin` and API calls get
-  `401 {"error": "sign_in"}`.
+- **Signed in only.** Apart from the capture page, the sign-in page and the static files, nothing answers without a
+  session: pages go to `/signin` and API calls get `401 {"error": "sign_in"}`.
 - **The API server trusts the Worker alone.** It runs in a container that answers only requests carrying the
   Worker's token (`PLASTICRAFT_GATEWAY_TOKEN`). Each request also names the signed-in account (`X-PC-Account`),
   which the Worker takes from the console and never from the browser.
@@ -373,11 +376,13 @@ Two services, two hostnames:
   the gateway maps accounts to identities in the configured directory. The default non-demo directory, case
   store and knowledge base are empty. A mapping alone cannot create a clinician account. Use separate databases.
 
-`.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs the repository variable `SITE_URL`
-(`https://<workspace host>`) and two repository secrets, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the
-account the console runs in. The console must also list the workspace's origin in `CONSOLE_ORIGIN`, and its
-Turnstile widget must list the hostname. The deployment README covers each step, and
-`bash deploy/cloudflare/dev.sh` runs the whole thing locally with a stand-in console.
+`.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs two repository secrets,
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the account the console runs in. The address is
+`https://plasti.impf.ai` unless the repository variable `SITE_URL` names another. Until the first deploy, GitHub Pages
+serves the capture page alone at plasti.impf.ai. That deploy moves the name to the Worker: it replaces that one DNS
+record (a CNAME to `psknlr.github.io`) and stops at any other record it did not make. The console must list
+`https://plasti.impf.ai` in `CONSOLE_ORIGIN`, and its Turnstile widget must list the hostname. The deployment README
+covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thing locally with a stand-in console.
 
 ## Configuration
 

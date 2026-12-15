@@ -18,7 +18,6 @@ disk would fail every write on the server, not only this capture's.
 from __future__ import annotations
 
 import base64
-import hashlib
 import importlib.util
 import json
 import os
@@ -26,7 +25,10 @@ import queue
 import re
 import secrets
 import shutil
+import subprocess
+import sys
 import tempfile
+import time
 import threading
 import traceback
 from pathlib import Path
@@ -36,12 +38,13 @@ from . import manifest as rules
 
 ID_RE = re.compile(r"twn_[a-z2-7]{26}")
 STATES = ("awaiting_frames", "ready", "queued", "running", "done", "failed")
-STAGES = ("qc", "kit", "sfm", "scale", "landmarks", "fit", "refine", "bake", "qa", "export")
-SERVED = re.compile(r"(twin\.glb|twin_lod[12]\.glb|twin\.ply|twin\.json|textures/(albedo|observed)\.jpg|textures/orm\.png"
+STAGES = ("qc", "kit", "sfm", "scale", "landmarks", "fit", "refine", "surface", "bake", "qa", "export")
+SERVED = re.compile(r"(twin\.glb|twin_lod[12]\.glb|twin\.ply|twin\.json|textures/(albedo|observed)\.jpg|textures/(orm|coverage)\.png"
                     r"|qa/holdout_(front|oblique|side)\.jpg)")
 CONTENT_TYPES = {".glb": "model/gltf-binary", ".ply": "application/octet-stream", ".json": "application/json",
                  ".jpg": "image/jpeg", ".png": "image/png"}
 PACKAGES = ("numpy", "scipy", "cv2", "pycolmap", "mediapipe")
+TEMP_SECONDS = 3600
 MIN_FREE_BYTES = 2 ** 30          # a frame is refused if it would leave less than this free on the store's disk
 
 
@@ -90,6 +93,23 @@ class TwinStore:
             if rec["state"] in ("queued", "running"):
                 self._update(rec["twin_id"], state="failed", error="the server stopped before the reconstruction finished")
 
+        self.purge_expired()
+
+    def purge_expired(self) -> int:
+        """Remove temporary captures, including abandoned uploads. A job in flight is protected."""
+        count = 0
+        with self._lock:
+            for rec in self._all():
+                if self._expired(rec):
+                    shutil.rmtree(self._dir(rec["twin_id"]))
+                    count += 1
+        return count
+
+    @staticmethod
+    def _expired(rec: dict) -> bool:
+        return (rec.get("expires_at") is not None and rec["state"] not in ("queued", "running")
+                and rec["expires_at"] <= time.time())
+
     # ---------------------------------------------------------------------------------------------- records
     def _dir(self, twin_id: str) -> Path:
         if not ID_RE.fullmatch(twin_id or ""):
@@ -117,7 +137,10 @@ class TwinStore:
         except KeyError:
             return None
         with self._lock:
-            return json.loads(p.read_text()) if p.exists() else None
+            if not p.exists():
+                return None
+            rec = json.loads(p.read_text())
+            return None if self._expired(rec) else rec
 
     def _all(self) -> list[dict]:
         out = []
@@ -128,7 +151,7 @@ class TwinStore:
 
     def list(self, tenant_id: str) -> list[dict]:
         with self._lock:
-            return sorted((r for r in self._all() if r["tenant_id"] == tenant_id), key=lambda r: r["created_at"], reverse=True)
+            return sorted((r for r in self._all() if r["tenant_id"] == tenant_id and not self._expired(r)), key=lambda r: r["created_at"], reverse=True)
 
     def manifest(self, twin_id: str) -> dict:
         return json.loads((self._dir(twin_id) / "capture" / "manifest.json").read_text())
@@ -147,6 +170,8 @@ class TwinStore:
                "synthetic": bool(manifest["consent"].get("synthetic")), "state": "awaiting_frames",
                "frames": {"expected": len(manifest["frames"]), "received": 0}, "stage": None, "progress": 0.0,
                "log": [], "grade": None, "error": None}
+        if not rec["synthetic"] and "case_record" not in manifest["consent"]["scope"]:
+            rec["expires_at"] = time.time() + TEMP_SECONDS
         with self._lock:
             self._write(twin_id, rec)
         return rec
@@ -159,36 +184,23 @@ class TwinStore:
         """Store one frame. KeyError: not a frame of this capture; ValueError: the bytes are not the frame the
         manifest names (digest) or not a JPEG; RuntimeError: the capture is no longer accepting frames; StoreFull:
         the disk has too little room left."""
-        rec = self.get(twin_id)
-        if rec is None:
-            raise KeyError(twin_id)
-        if rec["state"] != "awaiting_frames":
-            raise RuntimeError(f"the capture is {rec['state']}: it takes no more frames")
-        entry = next((f for f in self.manifest(twin_id)["frames"] if f["file"] == name), None)
-        if entry is None:
-            raise KeyError(name)
-        if len(data) > rules.LIMITS["max_frame_bytes"]:
-            raise ValueError(f"{name} is larger than {rules.LIMITS['max_frame_bytes']} bytes")
-        if not data.startswith(b"\xff\xd8\xff"):
-            raise ValueError(f"{name} is not a JPEG")
-        if hashlib.sha256(data).hexdigest() != entry["sha256"]:
-            raise ValueError(f"{name} does not match the digest in the manifest")
-        info = rules.jpeg_info(data)
-        dev = self.manifest(twin_id)["device"]
-        if (info["width"], info["height"]) != (dev["width"], dev["height"]):
-            raise ValueError(f"{name} is {info['width']}×{info['height']} px; the capture declares "
-                             f"{dev['width']}×{dev['height']}: every frame must come from the same camera, held the same way")
-        if info["exif"]:
-            raise ValueError(f"{name} carries EXIF metadata (it can hold a location and a rotation): send the "
-                             "re-encoded pixels, as the capture app does")
-        cap = self._dir(twin_id) / "capture"
-        if shutil.disk_usage(cap).free - len(data) < self.min_free_bytes:
-            raise StoreFull(f"this server's disk is nearly full (it keeps {self.min_free_bytes / 2 ** 30:.1f} GiB free): "
-                            "erase captures that are no longer needed, or give the twin store more room")
-        tmp = cap / (name + ".part")
-        tmp.write_bytes(data)
-        os.replace(tmp, cap / name)
         with self._lock:
+            rec = self.get(twin_id)
+            if rec is None:
+                raise KeyError(twin_id)
+            if rec["state"] != "awaiting_frames":
+                raise RuntimeError(f"the capture is {rec['state']}: it takes no more frames")
+            entry = next((f for f in self.manifest(twin_id)["frames"] if f["file"] == name), None)
+            if entry is None:
+                raise KeyError(name)
+            rules.check_frame(data, entry, self.manifest(twin_id)["device"])
+            cap = self._dir(twin_id) / "capture"
+            if shutil.disk_usage(cap).free - len(data) < self.min_free_bytes:
+                raise StoreFull(f"this server's disk is nearly full (it keeps {self.min_free_bytes / 2 ** 30:.1f} GiB free): "
+                                "erase captures that are no longer needed, or give the twin store more room")
+            tmp = cap / (name + ".part")
+            tmp.write_bytes(data)
+            os.replace(tmp, cap / name)
             missing = self.missing(twin_id)
             return self._update(twin_id, frames={"expected": rec["frames"]["expected"],
                                                  "received": rec["frames"]["expected"] - len(missing)},
@@ -220,7 +232,7 @@ class TwinStore:
                         return
                 continue
             d = self._dir(twin_id)
-            self._update(twin_id, state="running")
+            job = self._update(twin_id, state="running")
             lines: list[str] = []
 
             def log(line: str, twin_id=twin_id) -> None:
@@ -232,16 +244,20 @@ class TwinStore:
                 self._update(twin_id, **changes)
             try:
                 twin = self.runner(d / "capture", d / "out", d / "work", log)
+                if (d / "work").exists():
+                    shutil.rmtree(d / "work")
+                expiry = {}
+                if job.get("expires_at") is not None:
+                    shutil.rmtree(d / "capture")
+                    expiry = {"expires_at": time.time() + TEMP_SECONDS}
                 self._update(twin_id, state="done", stage=None, progress=1.0, grade=twin.get("grade"),
-                             updated_at=twin.get("created"), files=sorted(twin.get("files") or {}))
-                shutil.rmtree(d / "work", ignore_errors=True)
+                             updated_at=twin.get("created"), files=sorted(twin.get("files") or {}), **expiry)
             except Exception as exc:  # noqa: BLE001 - the job fails, the worker goes on
                 traceback.print_exc()
                 self._update(twin_id, state="failed", error=f"{type(exc).__name__}: {exc}"[:500])
 
     def wait(self, twin_id: str, timeout: float = 60.0) -> dict:
         """Block until a queued twin is done or has failed (tests and the command line)."""
-        import time
         end = time.monotonic() + timeout
         while True:
             rec = self.get(twin_id)
@@ -253,6 +269,9 @@ class TwinStore:
     def file(self, twin_id: str, path: str) -> Optional[Path]:
         """A twin's output file, if it is one of the files served and exists."""
         if not SERVED.fullmatch(path or ""):
+            return None
+        rec = self.get(twin_id)
+        if not rec or rec["state"] != "done" or (path != "twin.json" and path not in rec["files"]):
             return None
         p = self._dir(twin_id) / "out" / path
         return p if p.is_file() else None
@@ -268,6 +287,18 @@ class TwinStore:
 
 
 def _run_pipeline(capture_dir: Path, out_dir: Path, work_dir: Path, log: Callable[[str], None]) -> dict:
-    from . import pipeline
-    r = pipeline.Run(capture_dir, out_dir, work_dir, log=log)
-    return pipeline.run(r)
+    # Native libraries may abort a process on an unsupported worker. Keep the
+    # web server alive and isolate all native allocations to one bounded job.
+    args = [sys.executable, "-u", "-m", "plasticraft.twin", "run", str(capture_dir),
+            "--out", str(out_dir), "--work", str(work_dir)]
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors="replace") as proc:
+        last = ""
+        for line in proc.stdout:
+            if line.startswith("["):
+                log(line.strip()[:500])
+            elif line.startswith(("ValueError:", "RuntimeError:", "FileNotFoundError:")):
+                last = line.strip()[:400]
+        if proc.wait():
+            raise RuntimeError(last or f"reconstruction worker exited ({proc.returncode})")
+    return json.loads((out_dir / "twin.json").read_text())

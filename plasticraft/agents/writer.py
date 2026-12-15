@@ -68,6 +68,7 @@ class ReportWriter:
                       "label_name": LABEL_NAMES.get(c["label"], c["label"]), "kind": c["kind"],
                       "critical": c.get("critical", False), "sources": c["sources"],
                       "evidence_cards": cards_by_claim.get(c["claim_id"], 0),
+                      "clinician_note": (c.get("clinician") or {}).get("note"),
                       "edited_by_clinician": bool((c.get("clinician") or {}).get("edited"))}
                      for c in route_claims]
             sections.append({
@@ -154,6 +155,9 @@ def render_clinician_text(doc: dict) -> str:
         out.append(s["heading"])
         for i in s["findings"]:
             out.append(f"  [{i['label_name']}] {i['text']}")
+            if i.get("clinician_note"):
+                note = i["clinician_note"]
+                out.append(f"  Clinician annotation by {note['by']}: {note['text']} ({note['reason']})")
         for i in s["within_noise"]:
             out.append(f"  [within noise] {i['text']}")
         for l in s["limits"]:

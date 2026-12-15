@@ -2,10 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.plasticraft.example/contracts/v1/capture.schema.json",
   "title": "CaptureManifest",
-  "description": "What a phone sends with its photographs of a face (plasticraft.capture/1): the subject's kind, the consent record, the camera's frame size, the printed kit, and every frame with its digest and role. Hold-out frames check the twin and are never used to build it. The manifest is the only metadata that travels with the photographs, so it allows no other keys at any level: there is no room for a name, a date of birth, a location or a device serial. The server checks the same rules in plasticraft/twin/manifest.py and refuses frames that carry EXIF. Rules a schema cannot state (unique file names) are checked in verify.py. Synthetic identifiers only.",
+  "description": "What a phone sends with its photographs of a face (plasticraft.capture/1). Reserve separate hold-out photographs for validation. Never enter identifying information in text fields. The server also checks unique file names and digests, kit geometry, file integrity, JPEG metadata and dimensions.",
   "type": "object",
   "required": ["schema", "capture_id", "subject", "consent", "device", "kit", "frames"],
   "additionalProperties": false,
+  "if": { "required": ["protocol"], "properties": { "protocol": { "const": "face-rings-v1" } } },
+  "then": {
+    "properties": {
+      "kit": {
+        "const": {
+          "scale_card": { "type": "charuco", "dictionary": "DICT_4X4_50", "squares": [7, 5], "square_mm": 15, "marker_mm": 11, "margin_mm": 10 },
+          "check_bar": { "type": "aruco-pair", "dictionary": "DICT_4X4_50", "ids": [40, 41], "marker_mm": 20, "centre_distance_mm": 120, "card_mm": [36, 160] }
+        }
+      }
+    }
+  },
   "properties": {
     "schema": { "const": "plasticraft.capture/1" },
     "capture_id": { "$ref": "#/$defs/captureId" },
@@ -54,7 +65,7 @@
           "properties": {
             "type": { "const": "aruco-pair" },
             "dictionary": { "const": "DICT_4X4_50" },
-            "ids": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 49 }, "minItems": 2, "maxItems": 2 },
+            "ids": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 49 }, "minItems": 2, "maxItems": 2, "uniqueItems": true },
             "marker_mm": { "$ref": "#/$defs/mm" },
             "centre_distance_mm": { "$ref": "#/$defs/mm" },
             "card_mm": { "type": "array", "items": { "$ref": "#/$defs/mm" }, "minItems": 2, "maxItems": 2 }

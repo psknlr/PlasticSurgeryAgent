@@ -9,7 +9,7 @@ const { chromium } = require("playwright");
   const [url, out, paramsFile] = process.argv.slice(2);
   const params = JSON.parse(fs.readFileSync(paramsFile, "utf8"));
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined });
   const page = await browser.newPage({ viewport: { width: params.width, height: params.height }, deviceScaleFactor: 1 });
   const problems = [];
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));

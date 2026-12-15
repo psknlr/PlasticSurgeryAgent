@@ -38,11 +38,16 @@ def rasterize(xy: np.ndarray, z: np.ndarray, F: np.ndarray, width: int, height: 
     z0, z1, z2 = z[F[:, 0]], z[F[:, 1]], z[F[:, 2]]
     area = (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p2[:, 0] - p0[:, 0]) * (p1[:, 1] - p0[:, 1])
     ok = (z0 > 0) & (z1 > 0) & (z2 > 0) & (np.abs(area) > 1e-12)
+    ok &= np.isfinite(z0) & np.isfinite(z1) & np.isfinite(z2)
     ok &= np.isfinite(p0).all(1) & np.isfinite(p1).all(1) & np.isfinite(p2).all(1)
     if cull:
         ok &= np.sign(area) == cull
-    lo = np.floor(np.minimum(np.minimum(p0, p1), p2) - 0.5).astype(np.int64) + 1
-    hi = np.ceil(np.maximum(np.maximum(p0, p1), p2) - 0.5).astype(np.int64) - 1
+    # Edges passing through a pixel centre belong to at least one triangle. Open bounds
+    # on both sides drop an entire row of samples along axis-aligned shared edges.
+    low = np.minimum(np.minimum(p0, p1), p2) - 0.5
+    high = np.maximum(np.maximum(p0, p1), p2) - 0.5
+    lo = np.ceil(np.where(ok[:, None], low, 0).clip(-1, [width, height])).astype(np.int64)
+    hi = np.floor(np.where(ok[:, None], high, -1).clip(-1, [width, height])).astype(np.int64)
     lo = np.maximum(lo, 0)
     hi = np.minimum(hi, [width - 1, height - 1])
     ok &= (hi[:, 0] >= lo[:, 0]) & (hi[:, 1] >= lo[:, 1])
@@ -113,17 +118,15 @@ def visible(cam: Camera, pose: Pose, V: np.ndarray, F: np.ndarray, tolerance: fl
     not behind the surface by more than ``tolerance`` (same units as V)."""
     ras, xy, z = render_view(cam, pose, V, F, scale)
     h, w = ras.depth.shape
-    ix = np.clip(np.floor(xy[:, 0]).astype(np.int64), 0, w - 1)
-    iy = np.clip(np.floor(xy[:, 1]).astype(np.int64), 0, h - 1)
+    ix, iy = np.nan_to_num(xy).clip(0, [w - 1, h - 1]).astype(np.int64).T
     inside = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h) & (z > 0)
-    # the farthest surface in a 3 × 3 neighbourhood, so vertices on silhouettes are not lost to their own edges
-    far = np.where(np.isfinite(ras.depth), ras.depth, np.float32(0)).astype(np.float32)
-    near = cv2.dilate(far, np.ones((3, 3), np.uint8))
-    near[near == 0] = np.float32(1e30)
-    vis = inside & (z <= near[iy, ix] + tolerance)
+    # Do not let a far cheek in a neighbouring pixel override the nose at the projected
+    # sample. A point outside the raster has no supporting depth and cannot be a witness.
+    depth = ras.depth[iy, ix]
+    vis = inside & np.isfinite(depth) & (z <= depth + tolerance)
     if normals is not None:
         to_cam = pose.centre[None] - V
-        to_cam /= np.linalg.norm(to_cam, axis=1, keepdims=True)
+        to_cam /= np.maximum(np.linalg.norm(to_cam, axis=1, keepdims=True), 1e-12)
         vis &= (normals * to_cam).sum(1) > np.cos(np.radians(max_angle))
     return vis
 

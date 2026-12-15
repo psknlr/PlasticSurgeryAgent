@@ -55,7 +55,8 @@ def seed_demo(system: Any) -> list[str]:
     create(p("syn-surgeon-lin"), {"case_ref": "SYN-06", "purpose": "followup", "routes": ["R4"],
                                   "options": {"inject_overreach": ["R4"]}}, "demo-syn06")
     create(p("syn-researcher-he"), {"case_ref": "SYN-07", "purpose": "simulation_research", "routes": ["R5"],
-                                    "options": {"inject_overreach": ["R5"]}}, "demo-syn07")
+                                    "options": {"inject_overreach": ["R5"],
+                                         "breast_scenario": {"type": "fat_graft", "side": "L", "volume_ml": 60}}}, "demo-syn07")
     create(p("syn-researcher-he"), {
         "case_ref": "SYN-08", "purpose": "research", "routes": ["R6"],
         "question": "Does perioperative tranexamic acid reduce bleeding in rhinoplasty, and is it safe?",

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -30,7 +31,20 @@ def main(argv=None) -> int:
         from . import export, qa
         if len(a.twins) < 2:
             ap.error("compare needs at least two twins")
-        res = qa.repeatability([{"name": d.name, **export.read_ply(d / "twin.ply")} for d in a.twins])
+        twins = []
+        for d in a.twins:
+            path = d / "twin.ply"
+            report = json.loads((d / "twin.json").read_text())
+            if (hashlib.sha256(path.read_bytes()).hexdigest() != report["files"]["twin.ply"]
+                    or report["units"].get("ply") != "millimetres"):
+                ap.error(f"{d}: inconsistent PLY digest or units")
+            facts = report["grade"]["facts"]
+            checked = qa.grade(report["qa"]["scale_check"], report["qa"]["holdouts"],
+                               facts["measured_fraction"], facts["registered_fraction"])
+            if checked["grade"] != report["grade"]["grade"] or report["grade"] != report["qa"]["grade"]:
+                ap.error(f"{d}: inconsistent or outdated quality grade")
+            twins.append({"name": d.name, "grade": checked, **export.read_ply(path)})
+        res = qa.repeatability(twins)
         if a.out:
             a.out.write_text(json.dumps(res, indent=1))
         print(json.dumps({"surface_mm": res["surface_mm"]["median_of_pair_medians"], "vertex_mm": res["vertex_mm"],

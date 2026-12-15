@@ -1,9 +1,11 @@
 """The twin's files: binary glTF (three levels of detail), PLY and the manifest's file list.
 
 * ``twin.glb``: level 3 (~29k vertices), the measured surface, with its PBR material: base colour (the
-  delit albedo, sRGB JPEG), an ORM texture (occlusion in red, roughness in green, metal 0 in blue),
+  delit albedo, sRGB JPEG), an ORM texture (occlusion in red, roughness in green, metal 0 in blue,
+  regional specular strength in alpha),
   ``KHR_materials_specular`` and ``KHR_materials_ior`` (skin, 1.4), and the skin's scattering profile in the
-  material's extras. Per-vertex ``_CONFIDENCE`` (0–1), ``_PROVENANCE`` (0 measured, 1 inferred, 2 prior) and
+  material's extras. Per-vertex ``_CONFIDENCE`` (0–1), ``_PROVENANCE`` (0 measured, 1 inferred, 2 prior),
+  ``_OBSERVED`` (nearest UV texel colour sampled directly = 1, filled or outside = 0) and
   ``_REGION`` ride along as custom attributes, which any glTF viewer ignores and the twin viewer shows.
 * ``twin_lod1.glb`` and ``twin_lod2.glb``: levels 2 and 1, with tangent-space normal maps baked from level 3.
 * ``twin.ply``: level 3 in millimetres with normals, albedo colours, confidence, provenance and region.
@@ -78,13 +80,18 @@ class _Glb:
         path.write_bytes(struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body)
 
 
-def _jpeg(rgb01: np.ndarray, quality: int = 92) -> bytes:
+def _jpeg(rgb01: np.ndarray, quality: int = 95) -> bytes:
     bgr = cv2.cvtColor((np.clip(rgb01, 0, 1) * 255 + 0.5).astype(np.uint8), cv2.COLOR_RGB2BGR)
-    return cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+    params = [cv2.IMWRITE_JPEG_QUALITY, quality]
+    if hasattr(cv2, "IMWRITE_JPEG_SAMPLING_FACTOR_444"):
+        # Preserve colour edges at the lips and eyelids.
+        params += [cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]
+    return cv2.imencode(".jpg", bgr, params)[1].tobytes()
 
 
 def _png(rgb8: np.ndarray) -> bytes:
-    return cv2.imencode(".png", cv2.cvtColor(rgb8, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 9])[1].tobytes()
+    order = cv2.COLOR_RGBA2BGRA if rgb8.shape[2] == 4 else cv2.COLOR_RGB2BGR
+    return cv2.imencode(".png", cv2.cvtColor(rgb8, order), [cv2.IMWRITE_PNG_COMPRESSION, 9])[1].tobytes()
 
 
 def to_twin_frame(V: np.ndarray, similarity: tuple) -> np.ndarray:
@@ -99,12 +106,23 @@ def write(out: Path, mesh: topo.Mesh, similarity: tuple, baked: bake.Baked, conf
     out.mkdir(parents=True, exist_ok=True)
     Vmm = to_twin_frame(mesh.positions, similarity)
     F = mesh.triangles
-    albedo_srgb = bake.linear_to_srgb(baked.albedo)
+    if not np.isfinite(Vmm).all() or not np.isfinite(mesh.uvs).all():
+        raise ValueError("cannot export a twin with non-finite geometry or UVs")
+    if (confidence.shape != (mesh.n,) or not np.isfinite(confidence).all() or
+            np.any((confidence < 0) | (confidence > 1)) or provenance.shape != (mesh.n,) or
+            not np.isin(provenance, [0, 1, 2]).all()):
+        raise ValueError("invalid per-vertex confidence or provenance")
+    T = baked.size
+    seen = baked.mask & (baked.coverage > 0)
+    uvpx = np.clip((mesh.uvs * T).astype(int), 0, T - 1)
+    observed = seen[uvpx[:, 1], uvpx[:, 0]]
     size = texture_size or baked.size
-    if size != baked.size:
-        albedo_srgb = cv2.resize(albedo_srgb.astype(np.float32), (size, size), interpolation=cv2.INTER_AREA)
-    orm = np.stack([baked.occlusion, baked.roughness, np.zeros_like(baked.roughness)], axis=-1)
+    albedo = baked.albedo if size == baked.size else cv2.resize(
+        baked.albedo.astype(np.float32), (size, size), interpolation=cv2.INTER_AREA)
+    albedo_srgb = bake.linear_to_srgb(albedo)
+    orm = np.stack([baked.occlusion, baked.roughness, np.zeros_like(baked.roughness), baked.specular], axis=-1)
     orm8 = (np.clip(cv2.resize(orm.astype(np.float32), (size // 2, size // 2), interpolation=cv2.INTER_AREA), 0, 1) * 255 + 0.5).astype(np.uint8)
+    albedo_bytes, orm_bytes = _jpeg(albedo_srgb), _png(orm8)
     files = {}
 
     def mesh_glb(path: Path, V: np.ndarray, Fm: np.ndarray, uvs: np.ndarray, normal_png: bytes | None, extra_attrs: bool):
@@ -120,14 +138,16 @@ def write(out: Path, mesh: topo.Mesh, similarity: tuple, baked: bake.Baked, conf
             # floats: glTF aligns every vertex attribute's elements to 4 bytes, so bytes would cost as much
             attrs["_PROVENANCE"] = g.accessor(provenance.astype(np.float32), "SCALAR", 5126)
             attrs["_REGION"] = g.accessor(mesh.region.astype(np.float32), "SCALAR", 5126)
+            attrs["_OBSERVED"] = g.accessor(observed, "SCALAR", 5126)
         idx_type = 5123 if len(V) < 65536 else 5125
         ind = g.accessor(Fm.reshape(-1), "SCALAR", idx_type, target=34963)
-        base = g.texture(_jpeg(albedo_srgb), "image/jpeg")
-        ormt = g.texture(_png(orm8), "image/png")
+        base = g.texture(albedo_bytes, "image/jpeg")
+        ormt = g.texture(orm_bytes, "image/png")
         mat = {"name": "skin", "pbrMetallicRoughness": {"baseColorTexture": {"index": base}, "metallicFactor": 0.0,
                                                        "roughnessFactor": 1.0, "metallicRoughnessTexture": {"index": ormt}},
                "occlusionTexture": {"index": ormt, "strength": 1.0},
-               "extensions": {"KHR_materials_specular": {"specularFactor": 1.0}, "KHR_materials_ior": {"ior": 1.4}},
+               "extensions": {"KHR_materials_specular": {"specularFactor": 1.0, "specularTexture": {"index": ormt}},
+                              "KHR_materials_ior": {"ior": 1.4}},
                "extras": {"subsurface": SKIN_SCATTER, "roughness_and_specular": "regional priors, not measured"}}
         if normal_png is not None:
             mat["normalTexture"] = {"index": g.texture(normal_png, "image/png"), "scale": 1.0}
@@ -136,7 +156,9 @@ def write(out: Path, mesh: topo.Mesh, similarity: tuple, baked: bake.Baked, conf
                 "meshes": [{"name": "twin", "primitives": [{"attributes": attrs, "indices": ind, "material": 0}]}],
                 "materials": [mat], "extensionsUsed": ["KHR_materials_specular", "KHR_materials_ior"],
                 "extras": {"units": "metres", "frame": "face: +y up, +z out of the face, +x to the subject's left",
-                           "level": int(round(np.log2(max(len(Fm) // 898, 1)) / 2)), "vertices": int(len(V))}}
+                           "level": int(round(np.log2(max(len(Fm) // 898, 1)) / 2)), "vertices": int(len(V)),
+                           "purpose": "Research visualisation. No clinical accuracy established.",
+                           "colour": "Appearance may include filled texels. See textures/coverage.png."}}
         g.write(path, gltf)
         files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -148,12 +170,11 @@ def write(out: Path, mesh: topo.Mesh, similarity: tuple, baked: bake.Baked, conf
         mesh_glb(out / f"twin_lod{lod}.glb", Vmm[:n], coarse.triangles, mesh.uvs[:n], _png(nm), False)
 
     # PLY: millimetres, with albedo colours sampled at the vertices
-    T = baked.size
-    uvpx = np.clip((mesh.uvs * T).astype(int), 0, T - 1)
     col = (np.clip(bake.linear_to_srgb(baked.albedo[uvpx[:, 1], uvpx[:, 0]]), 0, 1) * 255 + 0.5).astype(np.uint8)
     N = topo.vertex_normals(Vmm, F)
     vdt = np.dtype([("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("nx", "<f4"), ("ny", "<f4"), ("nz", "<f4"),
-                    ("red", "u1"), ("green", "u1"), ("blue", "u1"), ("confidence", "<f4"), ("provenance", "u1"), ("region", "u1")])
+                    ("red", "u1"), ("green", "u1"), ("blue", "u1"), ("confidence", "<f4"), ("provenance", "u1"), ("region", "u1"),
+                    ("observed", "u1")])
     v = np.zeros(len(Vmm), vdt)
     for k, a in zip("xyz", Vmm.T):
         v[k] = a
@@ -161,6 +182,7 @@ def write(out: Path, mesh: topo.Mesh, similarity: tuple, baked: bake.Baked, conf
         v[k] = a
     v["red"], v["green"], v["blue"] = col.T
     v["confidence"], v["provenance"], v["region"] = confidence, provenance, mesh.region
+    v["observed"] = observed
     fdt = np.dtype([("n", "u1"), ("i", "<i4", (3,))])
     f = np.zeros(len(F), fdt)
     f["n"], f["i"] = 3, F
@@ -168,17 +190,18 @@ def write(out: Path, mesh: topo.Mesh, similarity: tuple, baked: bake.Baked, conf
               f"element vertex {len(v)}\n" + "".join(f"property {t} {n}\n" for n, t in [
                   ("x", "float"), ("y", "float"), ("z", "float"), ("nx", "float"), ("ny", "float"), ("nz", "float"),
                   ("red", "uchar"), ("green", "uchar"), ("blue", "uchar"), ("confidence", "float"),
-                  ("provenance", "uchar"), ("region", "uchar")]) +
+                  ("provenance", "uchar"), ("region", "uchar"), ("observed", "uchar")]) +
               f"element face {len(f)}\nproperty list uchar int vertex_indices\nend_header\n").encode()
     (out / "twin.ply").write_bytes(header + v.tobytes() + f.tobytes())
     files["twin.ply"] = hashlib.sha256((out / "twin.ply").read_bytes()).hexdigest()
     # the textures on their own, for tools that want them
     tex = out / "textures"
     tex.mkdir(exist_ok=True)
-    (tex / "albedo.jpg").write_bytes(_jpeg(albedo_srgb))
+    (tex / "albedo.jpg").write_bytes(albedo_bytes)
     (tex / "observed.jpg").write_bytes(_jpeg(bake.linear_to_srgb(baked.observed)))
-    (tex / "orm.png").write_bytes(_png(orm8))
-    for k in ("albedo.jpg", "observed.jpg", "orm.png"):
+    (tex / "orm.png").write_bytes(orm_bytes)
+    (tex / "coverage.png").write_bytes(cv2.imencode(".png", seen.astype(np.uint8) * 255)[1].tobytes())
+    for k in ("albedo.jpg", "observed.jpg", "orm.png", "coverage.png"):
         files[f"textures/{k}"] = hashlib.sha256((tex / k).read_bytes()).hexdigest()
     return files
 
@@ -209,7 +232,7 @@ def read_ply(path: Path) -> dict:
             v = np.frombuffer(data, dt, el["count"], off)
             off += dt.itemsize * el["count"]
             out["V"] = np.stack([v["x"], v["y"], v["z"]], axis=1).astype(np.float64)
-            for k in ("confidence", "provenance", "region"):
+            for k in ("confidence", "provenance", "region", "observed"):
                 if k in v.dtype.names:
                     out[k] = v[k].copy()
         elif el["name"] == "face":

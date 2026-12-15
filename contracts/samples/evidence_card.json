@@ -9,7 +9,7 @@
   "source_ref": "SYN-02-PHOTO-01",
   "locator": "photo.qc output · items[0].scale",
   "source_family": "tool_output",
-  "version": "photo.qc@1.2.0",
+  "version": "photo.qc@1.4.0",
   "stance": "insufficient",
   "applicability": "No scale reference was detected, so physical lengths and areas cannot be derived from this photograph.",
   "event_at": "2026-12-01T09:40:00+08:00",

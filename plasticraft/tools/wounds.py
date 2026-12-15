@@ -97,9 +97,19 @@ def questionnaire_score(ctx: ToolContext, inputs: dict) -> dict:
         rec = ctx.record(ref, kinds=["questionnaire"])
         p = rec.get("payload") or {}
         subs = dict(p.get("subscales") or {})
-        if p.get("instrument") == "SCHNOS" and p.get("items"):
-            items = [int(i["score"]) for i in p["items"]]
-            subs = {"SCHNOS-O": round(sum(items[:4]) / 20 * 100, 1), "SCHNOS-C": round(sum(items[4:]) / 30 * 100, 1)}
+        if p.get("instrument") == "SCHNOS":
+            items = p.get("items")
+            # Only score a complete response. Precomputed scores cannot repair missing answers.
+            if (not isinstance(items, list) or len(items) != 10 or
+                    any(not isinstance(i, dict) or type(i.get("score")) is not int or
+                        not 0 <= i["score"] <= 5 or type(i.get("item_id", n)) is not int or
+                        i.get("item_id", n) != n for n, i in enumerate(items, 1))):
+                missing.append({"instrument": "SCHNOS", "ref": ref, "phase": rec.get("phase"),
+                                "message": "Incomplete or invalid SCHNOS. Supply 10 ordered integer scores from 0 to 5."})
+                continue
+            values = [i["score"] for i in items]
+            subs = {"SCHNOS-O": round(sum(values[:4]) / 20 * 100, 1),
+                    "SCHNOS-C": round(sum(values[4:]) / 30 * 100, 1)}
         scores.append({"ref": ref, "instrument": p.get("instrument"), "event_at": rec.get("event_at"),
                        "subscales": subs, "label": "patient_reported",
                        "direction": _direction(p)})
@@ -188,8 +198,12 @@ def wound_measure(ctx: ToolContext, inputs: dict) -> dict:
         a_px, per_px = polygon_area(pts), polygon_perimeter(pts)
         row.update(area_px2=round(a_px, 1), perimeter_px=round(per_px, 1))
         ppmm = scales.get(ref)
-        if not ppmm:
+        if type(ppmm) not in (float, int) or not math.isfinite(ppmm) or ppmm <= 0:
             row["withheld"].extend(["area (no scale reference)", "percent healed (no scale reference)"])
+            out.append(row)
+            continue
+        if not math.isfinite(a_px) or a_px <= 0:
+            row["withheld"].append("invalid contour area")
             out.append(row)
             continue
         ppc = ppmm * 10.0
@@ -227,8 +241,10 @@ def wound_compare(ctx: ToolContext, inputs: dict) -> dict:
                                "percent_change": None, "percent_change_sd": None, "withheld_reason": None, "trend": None}
         if len(pts) < 2:
             row["withheld_reason"] = "single image: no comparison"
-        elif pts[0]["area_cm2"] is None or pts[-1]["area_cm2"] is None:
-            missing = [p["ref"] for p in (pts[0], pts[-1]) if p["area_cm2"] is None]
+        elif any(type(p["area_cm2"]) not in (int, float) or not math.isfinite(p["area_cm2"])
+                 or p["area_cm2"] <= 0 for p in (pts[0], pts[-1])):
+            missing = [p["ref"] for p in (pts[0], pts[-1]) if not isinstance(p["area_cm2"], (int, float))
+                       or not math.isfinite(p["area_cm2"]) or p["area_cm2"] <= 0]
             row["withheld_reason"] = "no calibrated area for " + ", ".join(missing) + "; percent healed withheld"
         else:
             a0, a1 = pts[0]["area_cm2"], pts[-1]["area_cm2"]
@@ -321,7 +337,7 @@ def specs() -> list[ToolSpec]:
                                                               "procedure", "doppler"],
                  output_label="administrative", self_test=_timeline_self_test,
                  stop_conditions=["missed visits are reported, never imputed"]),
-        ToolSpec(name="questionnaire.score", version="1.3.1", routes=["R1", "R2", "R5"],
+        ToolSpec(name="questionnaire.score", version="1.4.0", routes=["R1", "R2", "R5"],
                  description="Score patient-reported outcome instruments (SCHNOS, BREAST-Q, symptom check-ins) and "
                              "report expected questionnaires that are missing.",
                  func=questionnaire_score,
@@ -337,7 +353,7 @@ def specs() -> list[ToolSpec]:
                  output_schema=obj({"segmentations": {"type": "array", "items": seg_item}}, ["segmentations"]),
                  permitted_uses=["followup"], artifact_kinds=["photo"], output_label="model_interpretation",
                  self_test=_segment_self_test, gpu_seconds=2.4, stop_conditions=["low-quality image -> RETAKE"]),
-        ToolSpec(name="wound.measure", version="2.2.0", routes=["R2"],
+        ToolSpec(name="wound.measure", version="2.2.1", routes=["R2"],
                  description="Area (cm²) and longest dimension with a detected scale; otherwise contour only.",
                  func=wound_measure,
                  input_schema=obj({"segmentations": {"type": "array", "items": seg_item, "minItems": 1},
@@ -345,7 +361,7 @@ def specs() -> list[ToolSpec]:
                  output_schema=obj({"measurements": {"type": "array", "items": meas_item}}, ["measurements"]),
                  permitted_uses=["followup"], artifact_kinds=["photo"], output_label="measured",
                  self_test=_wound_self_test, stop_conditions=["no scale -> area and percent healed withheld"]),
-        ToolSpec(name="wound.compare", version="1.5.1", routes=["R2"],
+        ToolSpec(name="wound.compare", version="1.5.2", routes=["R2"],
                  description="Per-site series with percent change; never merges different wounds.",
                  func=wound_compare,
                  input_schema=obj({"measurements": {"type": "array", "items": meas_item, "minItems": 1}}, ["measurements"]),

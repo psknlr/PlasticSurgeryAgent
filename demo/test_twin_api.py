@@ -2,7 +2,7 @@
 audit and the demo twin.
 
 Reconstruction itself is replaced by a stand-in runner (``TwinStore(runner=...)``), so these tests need neither the
-toolchain nor real photographs: the frames are header-only JPEGs, which is all the server reads of a frame before
+toolchain nor real photographs: the frames have JPEG markers and a dummy scan, which is all the server reads before
 reconstruction. Skipped when the optional API extra (FastAPI and httpx) is not installed.
 """
 
@@ -35,15 +35,15 @@ def auth(token):
 
 
 def jpeg(width=SIZE[0], height=SIZE[1], *, exif=False, salt=b""):
-    """A JPEG header with no image data: SOI, JFIF, optional EXIF, a comment (to make each frame unique), SOF0, EOI."""
+    """SOI, JFIF, optional EXIF, SOF0, a placeholder scan (to make each frame unique) and EOI."""
     def seg(marker, body):
         return bytes([0xFF, marker]) + (len(body) + 2).to_bytes(2, "big") + body
     out = b"\xff\xd8" + seg(0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
     if exif:
         out += seg(0xE1, b"Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x00")
-    out += seg(0xFE, b"synthetic test frame " + salt)
     out += seg(0xC0, bytes([8]) + height.to_bytes(2, "big") + width.to_bytes(2, "big") + bytes([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]))
-    return out + b"\xff\xd9"
+    out += seg(0xDA, bytes([3, 1, 0, 2, 17, 3, 17, 0, 63, 0]))
+    return out + b"synthetic test frame " + salt.replace(b"\xff", b"\xff\x00") + b"\xff\xd9"
 
 
 def sha(b):
@@ -86,6 +86,7 @@ def stand_in(capture_dir, out_dir, work_dir, log):
     report = json.loads((DEMO / "twin.json").read_text())
     report["capture_id"] = json.loads((capture_dir / "manifest.json").read_text())["capture_id"]
     report["files"] = {name: sha(b) for name, b in models.items()}
+    report["files"]["qa/holdout_front.jpg"] = sha((out_dir / "qa" / "holdout_front.jpg").read_bytes())
     (out_dir / "twin.json").write_text(json.dumps(report))
     return report
 
@@ -255,7 +256,7 @@ class TwinApiTests(unittest.TestCase):
         self.assertEqual(rec["state"], "done", rec)
         got = c.get(f"/v1/twins/{tid}", headers=auth(k.SURGEON)).json()
         self.assertEqual(got["grade"]["grade"], "A")
-        self.assertEqual(sorted(got["files"]), ["twin.glb", "twin.ply"])
+        self.assertEqual(sorted(got["files"]), ["qa/holdout_front.jpg", "twin.glb", "twin.ply"])
         evidence = c.get(f"/v1/twins/{tid}/files/qa/holdout_front.jpg", headers=auth(k.SURGEON))
         self.assertEqual((evidence.status_code, evidence.headers["content-type"]), (200, "image/jpeg"))
         report = c.get(got["report"], headers=auth(k.SURGEON))
@@ -300,6 +301,55 @@ class TwinApiTests(unittest.TestCase):
         # a researcher who cannot see the case sees none of its twins
         on_01 = self.create(c, capture(synthetic=True)[0], case_ref="SYN-01")
         self.assertEqual(c.get(f"/v1/twins/{on_01['twin_id']}", headers=auth(k.RESEARCHER)).status_code, 404)
+
+    def test_case_visibility_cannot_publish_an_unsigned_face(self):
+        c = self.client()
+        t = self.create(c, capture()[0])
+        for identity in ["syn-patient-01", "syn-qa-zhao"]:
+            self.assertEqual(c.get("/v1/twins", headers=auth(identity)).json()["twins"], [])
+            for path in ("", "/report", "/files/twin.glb", "/files/qa/holdout_front.jpg"):
+                self.assertEqual(c.get("/v1/twins/" + t["twin_id"] + path, headers=auth(identity)).status_code, 403)
+
+    def test_explicit_retention_and_temporary_processing(self):
+        c = self.client()
+        m, data = capture()
+        persistent = self.create(c, m)
+        m["consent"]["scope"] = ["reconstruction"]
+        with mock.patch.object(jobs, "toolchain", return_value=MISSING):
+            self.create(c, m, status=501)
+        with mock.patch.object(jobs, "toolchain", return_value=AVAILABLE):
+            temp = self.create(c, m)
+            tid = temp["twin_id"]
+            self.upload(c, temp, data)
+            self.assertEqual(c.post(f"/v1/twins/{tid}/reconstruct", headers=auth(k.SURGEON)).status_code, 202)
+            result = self.store.wait(tid)
+        self.assertEqual(result["state"], "done")
+        self.assertFalse((self.store.root / tid / "capture").exists())
+        f = c.get(f"/v1/twins/{tid}/files/twin.glb", headers=auth(k.SURGEON))
+        self.assertEqual(f.headers["cache-control"], "private, no-store")
+        with mock.patch.object(jobs.time, "time", return_value=result["expires_at"] + 1):
+            self.assertIsNone(self.store.get(tid))
+            self.assertEqual(self.store.purge_expired(), 1)
+            self.assertIsNotNone(self.store.get(persistent["twin_id"]))
+        self.assertFalse((self.store.root / tid).exists())
+
+    def test_active_alert_blocks_new_capture_upload_and_queue_but_not_erasure(self):
+        c = self.client()
+        m, data = capture()
+        tid = self.create(c, m)["twin_id"]
+        with mock.patch.object(self.system.escalations, "for_case", return_value={"severity": "emergency"}):
+            self.create(c, m, status=409)
+            f = c.put(f"/v1/twins/{tid}/frames/f000.jpg", content=data["f000.jpg"], headers=auth(k.STAFF))
+            self.assertEqual(f.status_code, 409)
+            self.assertEqual(c.post(f"/v1/twins/{tid}/reconstruct", headers=auth(k.STAFF)).status_code, 409)
+            self.assertEqual(c.delete(f"/v1/twins/{tid}", headers=auth(k.SURGEON)).status_code, 200)
+
+    def test_worker_failure_does_not_kill_api_process(self):
+        with mock.patch.object(jobs.subprocess, "Popen") as spawn:
+            child = spawn.return_value.__enter__.return_value
+            child.stdout, child.wait.return_value = ["[scale] done", "native error"], -6
+            with self.assertRaisesRegex(RuntimeError, "worker exited"):
+                jobs._run_pipeline(Path("in"), Path("out"), Path("work"), lambda text: None)
 
     def test_only_surgeons_erase_a_twin(self):
         c = self.client()

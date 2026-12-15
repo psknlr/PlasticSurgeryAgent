@@ -31,7 +31,8 @@ class Scale:
 
     def to_dict(self) -> dict:
         return {"mm_per_unit": self.s, "R": self.R.tolist(), "t": self.t.tolist(), "card_corners": self.corners,
-                "card_fit_rms_mm": round(self.fit_rms_mm, 4), "scale_sd_mm_per_100mm": round(self.spread_per_100mm, 4),
+                "card_fit_rms_mm": round(self.fit_rms_mm, 4), "scale_sd_mm_per_100mm": (round(self.spread_per_100mm, 4)
+                    if np.isfinite(self.spread_per_100mm) else None),
                 "check": self.check}
 
 
@@ -106,6 +107,6 @@ def solve(cam: Camera, poses: dict[str, Pose], dets: dict[str, kit.Detection], c
                  "error_mm": round(length - bar.centre_distance_mm, 4),
                  "error_percent": round(100 * (length / bar.centre_distance_mm - 1), 4), "views": nviews}
     else:
-        check = {"expected_mm": bar.centre_distance_mm, "measured_mm": None,
+        check = {"expected_mm": bar.centre_distance_mm, "measured_mm": None, "error_mm": None,
                  "reason": "check strip not seen in enough frames"}
     return Scale(float(s), R, t, len(ids), float(np.sqrt(np.mean(resid ** 2))), spread, check)

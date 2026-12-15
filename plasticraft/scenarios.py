@@ -405,7 +405,8 @@ def r5_breast(c: Ctx) -> None:
     recommendation is removed."""
     res = c.p("syn-researcher-he")
     st, run = c.create(res, {"case_ref": "SYN-07", "purpose": "simulation_research", "routes": ["R5"],
-                             "options": {"inject_overreach": ["R5"]}})
+                             "options": {"inject_overreach": ["R5"],
+                                         "breast_scenario": {"type": "fat_graft", "side": "L", "volume_ml": 60}}})
     c.check("draft awaits signature", run["state"] == S.PENDING_APPROVAL.value, (run["state"], run["state_reason"]))
     labels = {cl["label"] for cl in _claims(run, "R5", "supported")}
     c.check("surface, simulation and patient-reported labels kept apart",

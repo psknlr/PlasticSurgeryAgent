@@ -310,7 +310,7 @@ def r4_stages(v: BranchView) -> list[Stage]:
 
         def seg(v: BranchView, ref: str = ref, task: Any = task) -> Inputs:
             out = {"artifact_ref": ref}
-            if task in ("smile", "brow"):
+            if task in ("smile", "brow", "eye_closure"):
                 out["task"] = task
             return out
 
@@ -323,7 +323,6 @@ def r4_stages(v: BranchView) -> list[Stage]:
 
 
 # -- R5 breast reconstruction ----------------------------------------------------------------------------
-DEFAULT_BREAST_SCENARIO = {"type": "fat_graft", "side": "L", "volume_ml": 60}
 
 
 def r5_stages(v: BranchView) -> list[Stage]:
@@ -334,9 +333,10 @@ def r5_stages(v: BranchView) -> list[Stage]:
         return {"artifact_ref": scan["ref"]} if scan else None
 
     def simulate(v: BranchView) -> Inputs:
-        if not scan or v.options.get("skip_simulation"):
+        scenario = v.options.get("breast_scenario")
+        if not scan or not scenario or v.options.get("skip_simulation"):
             return None
-        return {"artifact_ref": scan["ref"], "scenario": v.options.get("breast_scenario") or DEFAULT_BREAST_SCENARIO}
+        return {"artifact_ref": scan["ref"], "scenario": scenario}
 
     def prom(v: BranchView) -> Inputs:
         qs = v.refs("questionnaire")

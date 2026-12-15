@@ -14,7 +14,7 @@ served back to the clinical team of the case.
     DELETE /v1/twins/{id}                      erase the capture and the twin (surgeons)
 
 A face twin is identifiable. Capturing, uploading and reconstructing are for the clinical roles; seeing a twin is for
-whoever may see its case, except that researchers without access to originals see synthetic twins only. Every
+clinical staff with a case grant. Only synthetic twins can be shown to researchers. Every
 creation, reconstruction, report or model download and erasure is audited.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ DEMO_TWIN = Path(__file__).parent / "static" / "models" / "twin-demo"
 
 def public(rec: dict, store: jobs.TwinStore) -> dict:
     out = {k: rec.get(k) for k in ("twin_id", "case_ref", "capture_id", "state", "stage", "progress", "frames", "grade",
-                                   "error", "created_at", "updated_at", "created_by", "synthetic", "log")}
+                                   "error", "expires_at", "created_at", "updated_at", "created_by", "synthetic", "log")}
     if rec["state"] == "awaiting_frames":
         out["missing_frames"] = store.missing(rec["twin_id"])
     if rec["state"] == "done":
@@ -72,12 +72,21 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
     app.state.twins = store
     ApiError = error
 
+    def can_read(p: Principal, rec: dict) -> bool:
+        if rec.get("synthetic"):
+            return p.role in CLINICAL or p.role == Role.RESEARCHER.value
+        return p.role in CLINICAL and not (app.state.gateway and demo_mode())
+
+    def require_stable_case(p: Principal, case_ref: str):
+        if system.escalations.for_case(p.tenant_id, case_ref):
+            raise ApiError(409, "active_escalation", "Address the open clinical alert before capturing or reconstructing.")
+
     def twin_or_404(p: Principal, twin_id: str) -> dict:
         rec = store.get(twin_id)
         if rec is None or rec["tenant_id"] != p.tenant_id or not views.can_see_case(p, system.case(rec["case_ref"])):
             raise ApiError(404, "not_found", "twin not found or not accessible")
-        if not rec.get("synthetic") and p.role == Role.RESEARCHER.value and not p.can_view_originals:
-            raise ApiError(403, "forbidden", "a face twin is identifiable: researchers see synthetic twins only")
+        if not can_read(p, rec):
+            raise ApiError(403, "forbidden", "identifiable research surfaces require clinical case access")
         return rec
 
     def audit(p: Principal, action: str, rec: dict, **detail: Any) -> None:
@@ -86,7 +95,7 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
 
     @app.get("/v1/twins/protocol", tags=["twins"])
     def protocol(p: Principal = Depends(principal)):
-        return {"capture_schema": rules.SCHEMA, "twin_schema": rules.TWIN_SCHEMA, "protocol": rules.PROTOCOL,
+        return {"synthetic_only": bool(app.state.gateway and demo_mode()), "capture_schema": rules.SCHEMA, "twin_schema": rules.TWIN_SCHEMA, "protocol": rules.PROTOCOL,
                 "kit": rules.KIT, "kit_sheet": "/static/kit/plasticraft-capture-kit.svg", "limits": rules.LIMITS,
                 "grades": rules.GRADES, "consent_scopes": list(rules.CONSENT_SCOPES), "toolchain": jobs.toolchain()}
 
@@ -94,6 +103,7 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
     def create(body: dict = Body(...), p: Principal = Depends(principal)):
         need_role(p, CLINICAL, "capturing a 3D twin")
         case = case_or_404(p, str(body.get("case_ref", "")))
+        require_stable_case(p, case["case_ref"])
         m = body.get("manifest")
         errs = rules.validate(m)
         if errs:
@@ -102,6 +112,11 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
             raise ApiError(422, "invalid_manifest", "synthetic captures are accepted in demo mode only")
         if not m["consent"].get("synthetic") and m["consent"]["recorded_by"] != p.user_id:
             raise ApiError(422, "invalid_manifest", "consent must be recorded by the person uploading the capture")
+        if not m["consent"].get("synthetic"):
+            if app.state.gateway and demo_mode():
+                raise ApiError(403, "synthetic_only", "The shared demo accepts synthetic captures only.")
+            if "case_record" not in m["consent"]["scope"] and not jobs.toolchain()["available"]:
+                raise ApiError(501, "not_available", "Temporary capture requires a reconstruction worker.")
         rec = store.create(tenant_id=p.tenant_id, case_ref=case["case_ref"], created_by=p.user_id, manifest=m,
                            now=system.clock.now_str())
         audit(p, "twin.created", rec, capture_id=m["capture_id"], frames=len(m["frames"]),
@@ -111,7 +126,7 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
     @app.put("/v1/twins/{twin_id}/frames/{name}", tags=["twins"])
     async def put_frame(twin_id: str, name: str, request: Request, p: Principal = Depends(principal)):
         need_role(p, CLINICAL, "uploading a capture")
-        twin_or_404(p, twin_id)
+        require_stable_case(p, twin_or_404(p, twin_id)["case_ref"])
         limit = rules.LIMITS["max_frame_bytes"]
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > limit:
@@ -137,6 +152,7 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
     def reconstruct(twin_id: str, p: Principal = Depends(principal)):
         need_role(p, CLINICAL, "reconstructing a twin")
         rec = twin_or_404(p, twin_id)
+        require_stable_case(p, rec["case_ref"])
         tc = jobs.toolchain()
         if not tc["available"]:
             raise ApiError(501, "not_available", "this server has no reconstruction toolchain; the capture is kept",
@@ -156,7 +172,7 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
                 continue
             if not views.can_see_case(p, system.case(rec["case_ref"])):
                 continue
-            if not rec.get("synthetic") and p.role == Role.RESEARCHER.value and not p.can_view_originals:
+            if not can_read(p, rec):
                 continue
             out.append(public(rec, store))
         return {"twins": out}
@@ -183,7 +199,7 @@ def mount(app: FastAPI, *, system, principal: Callable, need_role: Callable, cas
         if f.suffix in (".glb", ".ply"):
             audit(p, "twin.model_downloaded", rec, file=path)
         return FileResponse(f, media_type=jobs.CONTENT_TYPES.get(f.suffix, "application/octet-stream"),
-                            headers={"Cache-Control": "private, max-age=3600"})
+                            headers={"Cache-Control": "private, no-store"})
 
     @app.delete("/v1/twins/{twin_id}", tags=["twins"])
     def delete(twin_id: str, p: Principal = Depends(principal)):

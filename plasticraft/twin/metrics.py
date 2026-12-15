@@ -1,7 +1,7 @@
 """Surface distances: exact point-to-triangle-mesh distance and closest points, vectorised.
 
-Candidate triangles come from a k-d tree over triangle centroids (the k nearest, widened until the search
-radius covers the largest triangle), then the exact closest point on each candidate (Ericson, *Real-Time
+A nearest-centroid seed supplies an upper bound. Radius-binned trees over all triangle centroids
+then find every triangle that can beat the seed. The final comparison uses exact closest points (Ericson, *Real-Time
 Collision Detection*, 5.1.5).
 """
 from __future__ import annotations
@@ -43,6 +43,22 @@ def closest_on_triangles(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndar
         denom = 1.0 / (va + vb + vc)
         v, w = vb * denom, vc * denom
         put(np.ones(len(p), bool), a + v[:, None] * ab + w[:, None] * ac)
+    # A repeated vertex can put a zero denominator on an edge even when the other
+    # two edges span a valid segment. Minimise over the closed segments in this case.
+    bad = ~np.isfinite(out).all(1)
+    if bad.any():
+        best = np.full(bad.sum(), np.inf)
+        result = a[bad].copy()
+        for x, y in ((a, b), (a, c), (b, c)):
+            x, y = x[bad], y[bad]
+            v = y - x
+            vv = (v * v).sum(1)
+            t = np.divide(((p[bad] - x) * v).sum(1), vv, out=np.zeros_like(vv), where=vv > 0)
+            q = x + t.clip(0, 1)[:, None] * v
+            d = ((q - p[bad]) ** 2).sum(1)
+            result[d < best] = q[d < best]
+            best = np.minimum(d, best)
+        out[bad] = result
     return out
 
 
@@ -51,24 +67,51 @@ class MeshDistance:
         self.V, self.F = np.asarray(V, dtype=np.float64), np.asarray(F, dtype=np.int64)
         tri = self.V[self.F]
         self.centroids = tri.mean(axis=1)
-        self.radius = float(np.max(np.linalg.norm(tri - self.centroids[:, None], axis=2)))
+        radii = np.linalg.norm(tri - self.centroids[:, None], axis=2).max(axis=1)
         self.tree = cKDTree(self.centroids)
+        self.lo, self.hi = tri.min(1), tri.max(1)
+        self.groups = []
+        # Group by radius so a few long, thin triangles cannot dictate the cost of every query.
+        bins = np.frexp(radii)[1]
+        for b in np.unique(bins):
+            ids = np.flatnonzero(bins == b)
+            self.groups.append((ids, cKDTree(self.centroids[ids]), radii[ids].max()))
+
+    def _closest(self, points, ids):
+        a, b, c = self.F[ids].T
+        return closest_on_triangles(points, self.V[a], self.V[b], self.V[c])
 
     def query(self, P: np.ndarray, k: int = 24) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Distances, closest points and closest triangle indices for points P (N × 3)."""
+        """Exact distances, closest points and triangle indices. k is a batching hint only."""
         P = np.asarray(P, dtype=np.float64)
-        k = min(k, len(self.F))
-        _, cand = self.tree.query(P, k=k)
-        cand = cand.reshape(len(P), k)
-        best_d = np.full(len(P), np.inf)
-        best_p = np.zeros_like(P)
-        best_t = np.zeros(len(P), dtype=np.int64)
-        for j in range(k):
-            t = cand[:, j]
-            q = closest_on_triangles(P, self.V[self.F[t, 0]], self.V[self.F[t, 1]], self.V[self.F[t, 2]])
-            d = np.linalg.norm(P - q, axis=1)
-            better = d < best_d
-            best_d[better], best_p[better], best_t[better] = d[better], q[better], t[better]
+        _, best_t = self.tree.query(P)
+        best_p = self._closest(P, best_t)
+        best_d = np.linalg.norm(P - best_p, axis=1)
+        for ids, tree, radius in self.groups:
+            # For a closer point q in a triangle with centroid c, |p-c| <= |p-q| + radius.
+            # Bound the batch even for pathological meshes with many overlapping faces.
+            step = max(1, min(8192, 2000000 // max(len(ids), k, 1)))
+            for i in range(0, len(P), step):
+                points = P[i:i + step]
+                reach = best_d[i:i + step] + radius
+                hits = tree.query_ball_point(points, np.nextafter(reach, np.inf), return_sorted=False)
+                counts = np.fromiter(map(len, hits), dtype=np.int64, count=len(points))
+                if not counts.any():
+                    continue
+                r = np.repeat(np.arange(i, i + len(points)), counts)
+                t = ids[np.concatenate(hits).astype(np.intp)]
+                # Reject using each triangle's bounding box before the more costly projection.
+                delta = np.maximum(0, np.maximum(self.lo[t] - P[r], P[r] - self.hi[t]))
+                possible = (t != best_t[r]) & ((delta * delta).sum(1) < best_d[r] ** 2)
+                r, t = r[possible], t[possible]
+                if not len(r):
+                    continue
+                q = self._closest(P[r], t)
+                d = np.linalg.norm(P[r] - q, axis=1)
+                before = best_d[r]
+                np.minimum.at(best_d, r, d)
+                win = (d < before) & (d == best_d[r])
+                best_p[r[win]], best_t[r[win]] = q[win], t[win]
         return best_d, best_p, best_t
 
 

@@ -53,14 +53,18 @@ Clinicians review standard views, editable landmarks and separate comparisons of
 
 | Tool | Version | Output label | Returns | Tool stop conditions |
 |---|---|---|---|---|
-| `photo.qc` | 1.2.0 | measured | View, sharpness, exposure, scale reference, side and mirroring; pair consistency; retake instructions; the one or two questions that unblock measurement | Unusable image → `RETAKE`; side or mirroring unknown → `NEED_INPUT` (one question) |
-| `rhino.landmarks` | 2.1.0 | model interpretation | Facial and nasal landmarks (frontal, lateral, basal), two annotation passes, per-landmark repeat error; clinician edits override | Repeat error above limit → `REVIEW_REQUIRED` |
-| `rhino.measure` | 2.0.1 | measured | Nasolabial and nasofrontal angles, Goode and hump ratios, alar/intercanthal ratio, tip deviation, nostril asymmetry; Monte Carlo SD per measure | No scale → lengths withheld (angles and ratios only); orientation unknown → side view withheld |
-| `rhino.align` | 1.4.0 | measured | Similarity alignment on stable anatomy; pre/post differences against combined measurement noise | Poor alignment → `REVIEW_REQUIRED` |
-| `questionnaire.score` | 1.3.1 | patient reported | SCHNOS obstruction and cosmesis subscales; missing questionnaires listed | — |
+| `photo.qc` | 1.4.0 | measured | View, sharpness, exposure, recorded calibration, orientation and pair consistency | Unusable image or unverified frontal/basal mirror status → `RETAKE`. Unknown lateral orientation → `NEED_INPUT` |
+| `rhino.landmarks` | 2.1.1 | model interpretation | Facial and nasal landmarks (frontal, lateral, basal), two annotation passes, per-landmark repeat error; clinician edits override | Repeat error above limit → `REVIEW_REQUIRED` |
+| `rhino.measure` | 2.1.0 | measured | Angles, perpendicular Goode projection, signed offsets, alar/intercanthal ratio, nostril asymmetry and simulated annotation SD | Withhold uncalibrated lengths, unverified orientations and metrics with invalid landmarks |
+| `rhino.align` | 1.6.0 | measured | Similarity alignment on stable anatomy and comparison against combined measurement noise | Invalid anchors, reversed phases or poor registration suppress change estimates |
+| `questionnaire.score` | 1.4.0 | patient reported | SCHNOS obstruction and cosmesis subscales; missing questionnaires listed | — |
 
 Pathway stop conditions:
 - Missing profile view → profile measures suppressed, never synthesized.
+- See [clinical photo safety](clinical_photo_safety.md) for evidence, signed measurements, test cases and limitations.
+- Lateral comparisons require a confirmed, unmirrored view on the same side. For each view, both distance and
+  focal length must be positive and differ by at most 10% of the larger reading (a demo setting).
+- SCHNOS needs ten ordered integer responses in the range 0–5. An incomplete response stays missing.
 - Changes within repeat-annotation noise are flagged as not distinguishable from measurement error.
 - A landmark edit creates a new revision; only affected measures are recomputed, retrieval is kept.
 - The reviewer removes any draft sentence that infers breathing from appearance and flags the missing self-assessment.
@@ -79,11 +83,11 @@ Clinicians review serial views of the same site, wound contours and handoff rece
 |---|---|---|---|---|
 | `timeline.build` | 1.1.1 | administrative | Records ordered by event time, images grouped by anatomical site, gaps listed | Missed visits are reported, never imputed |
 | `flap.monitor` | 1.0.4 | measured | Free-flap bedside rules on hourly checks; Doppler classifications with their limits | Any flap rule fires → `ESCALATE`; only the responsible clinician clears an alert |
-| `photo.qc` | 1.2.0 | measured | As in R1 | Unusable image → `RETAKE` |
+| `photo.qc` | 1.4.0 | measured | As in R1 | Unusable image → `RETAKE` |
 | `wound.segment` | 3.0.3 | model interpretation | Wound-bed boundary | Low-quality image → `RETAKE` |
-| `wound.measure` | 2.2.0 | measured | Area (cm²) and longest dimension with a detected scale; otherwise contour only | No scale → area and percent healed withheld |
-| `wound.compare` | 1.5.1 | measured | Per-site series with percent change; never merges sites | Missing calibration at either end → percent change withheld |
-| `questionnaire.score` | 1.3.1 | patient reported | Symptom check-ins (pain 0–10, higher is worse) with direction; missing items listed | — |
+| `wound.measure` | 2.2.1 | measured | Area (cm²) and longest dimension with a detected scale; otherwise contour only | No scale → area and percent healed withheld |
+| `wound.compare` | 1.5.2 | measured | Per-site series with percent change; never merges sites | Missing calibration at either end → percent change withheld |
+| `questionnaire.score` | 1.4.0 | patient reported | Symptom check-ins (pain 0–10, higher is worse) with direction; missing items listed | — |
 
 Pathway stop conditions:
 - Urgent concerns are handled before any image comparison (risk check precedes tools).
@@ -97,15 +101,17 @@ SAM-DR (burns), MEDIQA-WV (case retrieval), CW Doppler Free Flap, Free Flap Fail
 ## R3 · Digital twin (TwinAgent) — research environment only
 
 Purpose: `simulation_research`. Data: meshes, scans, procedure record.
-Clinicians review versioned 3D anatomy, differences between scenarios and error maps.
+Clinicians review versioned 3D anatomy, differences between scenarios and error maps. The scan must be registered
+on the 33 × 25 demonstration grid. Surface slope contributes to in-plane stiffness. The solver has no volumetric
+tissue model and the synthetic observations do not establish predictive performance.
 **Must prevent:** uncalibrated predictions; direct fabrication or device control.
 
 | Tool | Version | Output label | Returns | Tool stop conditions |
 |---|---|---|---|---|
-| `twin.geometry` | 0.9.3 | measured | Calibrated surface scan as a versioned mesh with landmarks and planned excision | Uncalibrated scan → stop (`uncalibrated_scan`) |
-| `twin.simulate` | 0.9.4 | simulation | Closure scenarios on the pre-operative geometry; predictions locked before outcome data is read | Solver not converged → `REVIEW_REQUIRED`; post-operative input → refuse |
-| `twin.sensitivity` | 0.9.5 | simulation | Sweep of lid laxity and defect radius; ranges, stability and solver failure rate | Unstable classification → `REVIEW_REQUIRED` |
-| `twin.calibrate` | 0.9.2 | measured | Locked prediction against the observed surface: mean surface distance, 95th-percentile Hausdorff, landmark error | Lock mismatch → stop; outside tolerance → `REVIEW_REQUIRED` |
+| `twin.geometry` | 0.9.4 | measured | Calibrated surface scan as a versioned mesh with landmarks and planned excision | Uncalibrated scan → stop (`uncalibrated_scan`) |
+| `twin.simulate` | 0.10.0 | simulation | Closure scenarios on the pre-operative geometry; predictions locked before outcome data is read | Solver not converged → `REVIEW_REQUIRED`; post-operative input → refuse |
+| `twin.sensitivity` | 0.10.0 | simulation | Sweep of lid laxity and defect radius; ranges, stability and solver failure rate | Unstable classification → `REVIEW_REQUIRED` |
+| `twin.calibrate` | 0.10.0 | measured | Locked prediction against the observed surface: mean surface distance, 95th-percentile Hausdorff, landmark error | Lock mismatch → stop; outside tolerance → `REVIEW_REQUIRED` |
 
 Pathway stop conditions:
 - Probability estimates are withheld for unvalidated inputs; sensitivity ranges are shown instead.
@@ -117,14 +123,16 @@ GPOSC-Net baselines; OralGPT-CMF and DentVLM for image review only.
 
 ## R4 · Dynamic facial function (MotionAgent) — pilot in the clinical environment
 
-Purposes: `followup`, `preop_review`. Data: video only.
+Purposes: `followup`, `preop_review`. Data: synthetic clips or pre-tracked landmark sequences
+with a tracker identifier and frame rate. No raw video inference is available. Movements include smiling,
+brow elevation and eye closure. Exclude occluded frames and unstable registrations.
 Clinicians review standardized movements, bilateral trajectories, key frames and corrections.
 **Must prevent:** conclusions from one frame; clinical grades assigned by the model.
 
 | Tool | Version | Output label | Returns | Tool stop conditions |
 |---|---|---|---|---|
-| `motion.segment` | 1.2.1 | measured | Baseline, onset, peak and return phases; dropped frames and blinks marked | No movement above noise → unmeasurable |
-| `motion.measure` | 1.3.1 | measured | Head-motion-corrected bilateral excursion (fraction of intercanthal distance), noise floor, asymmetry index `\|L − R\| / (\|L\| + \|R\|)` | Near noise floor → unmeasurable; one frame never suffices |
+| `motion.segment` | 1.3.0 | measured | Baseline, onset, peak and return phases; dropped frames and blinks marked | No movement above noise → unmeasurable |
+| `motion.measure` | 1.4.0 | measured | Head-motion-corrected bilateral excursion (fraction of intercanthal distance), noise floor, asymmetry index `\|L − R\| / (\|L\| + \|R\|)` | Near noise floor → unmeasurable; one frame never suffices |
 
 Pathway stop conditions:
 - Missing baseline or incomplete movement → affected changes withheld (`no_baseline`).
@@ -135,15 +143,16 @@ Candidate projects: Dynaface, Emotrics (manual baseline), Periorbital Dataset, p
 
 ## R5 · Breast reconstruction (BreastAgent) — research environment only
 
-Purpose: `simulation_research`. Data: meshes and questionnaires.
+Purpose: `simulation_research`. Data: meshes and questionnaires. An omitted scenario gives surface analysis only.
+A simulation needs a side and a volume. The fixed examples in demo seeding are illustrative.
 Clinicians review surface measurements, constrained simulations and patient reports.
 **Must prevent:** recommending an optimal implant; promising an outcome.
 
 | Tool | Version | Output label | Returns | Tool stop conditions |
 |---|---|---|---|---|
 | `breast.surface` | 1.1.0 | measured | Surface measures relative to inter-nipple distance, mirror-symmetry map; volumes only with a stable boundary and verified scale | Unstable boundary → volume withheld; no scale → relative shape only |
-| `breast.simulate` | 0.7.1 | simulation | Constrained synthetic shape change (fat-graft volume within a validated range), permanently labelled | Volume outside the validated range → refuse (`out_of_range`); implant scenario → `unsupported_scenario` |
-| `questionnaire.score` | 1.3.1 | patient reported | BREAST-Q module scores; missing items | — |
+| `breast.simulate` | 0.8.0 | simulation | Constrained synthetic shape change (fat-graft volume within a validated range), permanently labelled | Volume outside the validated range → refuse (`out_of_range`); implant scenario → `unsupported_scenario` |
+| `questionnaire.score` | 1.4.0 | patient reported | BREAST-Q module scores; missing items | — |
 
 Pathway stop conditions:
 - Patient-reported outcomes are never combined with images into an aesthetic score.
@@ -165,7 +174,7 @@ Clinicians review cited answers, disputed claims, staged case exercises and feed
 | `evidence.search` | 2.0.0 | literature | Pre-filtered hybrid retrieval (BM25 + vectors, RRF k = 60, rerank top 20, six complementary excerpts) with rewrite fallback; supporting, contrary and missing evidence | Insufficient after two rewrites → report missing evidence |
 | `evidence.exceptions` | 2.0.2 | literature | Separate search for exceptions, contraindications and contrary findings on high-impact claims | — |
 | `kg.query` | 1.0.1 | literature | Knowledge-graph neighbourhood of a concept with relation, conditions and source passage | — |
-| `tutor.stage` | 1.1.0 | literature | Staged teaching: only the requested stage, cited; feedback with one retry; gaps recorded | Stages release in order; feedback only after the trainee's attempt |
+| `tutor.stage` | 1.1.1 | literature | Staged teaching: only the requested stage, cited; feedback with one retry; gaps recorded | Stages release in order; feedback only after the trainee's attempt |
 
 Pathway stop conditions:
 - Unsupported fields stay empty; every claim carries an evidence card with stance supports, contradicts or insufficient.
@@ -182,10 +191,10 @@ Reviewers see region-specific alternatives, synthetic content labels and records
 
 | Tool | Version | Output label | Returns | Tool stop conditions |
 |---|---|---|---|---|
-| `photo.qc` | 1.2.0 | measured | As in R1 | Unusable image → `RETAKE` |
+| `photo.qc` | 1.4.0 | measured | As in R1 | Unusable image → `RETAKE` |
 | `preview.region` | 0.1.1 | administrative | Proposed outline, protected features and parameter limits for a clinician to confirm | — |
 | `preview.generate` | 0.7.0 | generated preview | Labelled, seeded variants inside the confirmed region | Region unconfirmed → `NEED_INPUT`; risk flag → cancel and suppress |
-| `preview.review` | 0.7.1 | administrative | Independent check: protected pixels unchanged, label present, no measurement claims | Failed preview withheld; the original with an outline is offered instead |
+| `preview.review` | 0.8.0 | administrative | Review protected landmarks, parameters and labels. The SVG endpoint clips changes to the approved polygon. | Failed preview withheld; the original with an outline is offered instead |
 
 Pathway stop conditions:
 - Nothing is generated until a clinician or authorized operator confirms the region; an adjusted outline that covers protected features is refused (`region_invalid`) and asked again.

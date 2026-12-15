@@ -11,10 +11,10 @@
   "grade": "A",
   "facts": {
    "check_error_mm": 0.0187,
-   "holdout_depth_mm": 0.0589,
+   "holdout_depth_mm": 0.0597,
    "holdout_region_p90_mm": 0.3597,
-   "holdout_ssim": 0.9409,
-   "holdout_landmark_mm": 2.2505,
+   "holdout_ssim": 0.9397,
+   "holdout_landmark_mm": 2.879,
    "measured_fraction": 0.7339,
    "registered_fraction": 1.0
   },
@@ -870,13 +870,9 @@
   },
   "clinical_distances_mm": {
    "intercanthal_width (en\u2013en)": 29.504,
-   "biocular_width (ex\u2013ex)": 83.722,
    "nasal_width (al\u2013al)": 33.143,
-   "mouth_width (ch\u2013ch)": 42.216,
-   "nasal_bridge_length (n\u2013prn)": 42.296,
    "nasal_tip_projection (sn\u2013prn)": 14.748,
-   "lower_face_height (sn\u2013gn)": 62.871,
-   "upper_lip_height (sn\u2013sto)": 17.854
+   "lower_face_height (sn\u2013gn)": 62.871
   },
   "bench": {
    "frame": "scale-card frame; no alignment fitted",
@@ -887,11 +883,6 @@
     "p95": 0.9229,
     "max": 2.6952,
     "n": 28881
-   },
-   "f_score": {
-    "0.5mm": 0.8873,
-    "1.0mm": 0.9565,
-    "2.0mm": 0.9953
    },
    "regions_mm": {
     "nose": {
@@ -977,58 +968,63 @@
    },
    "chamfer_mm": 0.5402,
    "implied_scale_error_percent": -0.042,
-   "clinical_distances_mm": {
+   "pronasale_error_mm": 1.985,
+   "surface_chord_residuals_mm": {
     "intercanthal_width (en\u2013en)": {
      "twin": 29.504,
-     "truth_surface": 29.531,
-     "error": -0.027
+     "error": -0.027,
+     "nearest_surface": 29.531
     },
     "biocular_width (ex\u2013ex)": {
      "twin": 83.722,
-     "truth_surface": 83.891,
-     "error": -0.169
+     "error": -0.169,
+     "nearest_surface": 83.891
     },
     "nasal_width (al\u2013al)": {
      "twin": 33.143,
-     "truth_surface": 32.848,
-     "error": 0.295
+     "error": 0.295,
+     "nearest_surface": 32.848
     },
     "mouth_width (ch\u2013ch)": {
      "twin": 42.216,
-     "truth_surface": 42.258,
-     "error": -0.042
+     "error": -0.042,
+     "nearest_surface": 42.258
     },
     "nasal_bridge_length (n\u2013prn)": {
      "twin": 42.296,
-     "truth_surface": 42.271,
-     "error": 0.025
+     "error": 0.025,
+     "nearest_surface": 42.271
     },
     "nasal_tip_projection (sn\u2013prn)": {
      "twin": 14.748,
-     "truth_surface": 14.68,
-     "error": 0.068
+     "error": 0.068,
+     "nearest_surface": 14.68
     },
     "lower_face_height (sn\u2013gn)": {
      "twin": 62.871,
-     "truth_surface": 62.561,
-     "error": 0.31
+     "error": 0.31,
+     "nearest_surface": 62.561
     },
     "upper_lip_height (sn\u2013sto)": {
      "twin": 17.854,
-     "truth_surface": 17.963,
-     "error": -0.109
+     "error": -0.109,
+     "nearest_surface": 17.963
     }
    },
-   "pronasale_error_mm": 1.985
+   "precision": {
+    "0.5mm": 0.8873,
+    "1.0mm": 0.9565,
+    "2.0mm": 0.9953
+   }
   },
   "grade": {
    "grade": "A",
    "facts": {
     "check_error_mm": 0.0187,
-    "holdout_depth_mm": 0.0589,
+    "holdout_depth_mm": 0.0597,
     "holdout_region_p90_mm": 0.3597,
-    "holdout_ssim": 0.9409,
-    "holdout_landmark_mm": 2.2505,
+    "holdout_ssim": 0.9397,
+    "holdout_landmark_mm": 2.879,
     "measured_fraction": 0.7339,
     "registered_fraction": 1.0
    },
@@ -1061,7 +1057,19 @@
    "reasons": [
     "all grade A limits met"
    ]
-  }
+  },
+  "withheld_distances": {
+   "biocular_width (ex\u2013ex)": "inferred endpoint",
+   "mouth_width (ch\u2013ch)": "inferred endpoint",
+   "nasal_bridge_length (n\u2013prn)": "inferred endpoint",
+   "upper_lip_height (sn\u2013sto)": "inferred endpoint"
+  },
+  "measurement_policy": {
+   "grade": "A",
+   "min_confidence": 0.5,
+   "geometry": "3D straight chords between template proxies. The sn\u2013prn chord is not a perpendicular projection. Research use only."
+  },
+  "reanalysis": "Legacy demo. Rechecked stored hold-out facts and GLB endpoints. Original camera angles and face geometry have not been recomputed."
  },
  "files": {
   "twin.glb": "f49ff154ab66be2cc0b8daa4d1b4cb7cd0cb65c3011469a835ad4740198644e0",
@@ -1070,7 +1078,10 @@
   "twin.ply": "c1aab6b575c53492bb3a1b317e03d1ec3946d6cf88db26acf676739f158ddea9",
   "textures/albedo.jpg": "b9c638e91c126dd7bffff5942ed952af728c154c65bab794ee007763e09dfcd0",
   "textures/observed.jpg": "004bd72473e6bdd947ac7318e9d96bd20f0e58f2af969fb1ace4fead5bf2d9b6",
-  "textures/orm.png": "6670b2ae987fa781603bad0e8a3c70c2f88b757fd7dd8f3dd4c1ba8aec246faf"
+  "textures/orm.png": "6670b2ae987fa781603bad0e8a3c70c2f88b757fd7dd8f3dd4c1ba8aec246faf",
+  "qa/holdout_side.jpg": "fa31babb2ab0acccf0b8e50719a80e1d3e74dbc01a66fabd758d549cd15d521b",
+  "qa/holdout_oblique.jpg": "514ed41f23f5ae772eb57d99bb5c7cc0b63f9a0b3061565941b186fb708fbdd8",
+  "qa/holdout_front.jpg": "379db2e0f99e6f10055c8ffa9a03180cf8a8b2b08aa3c94aff72814c23e952b5"
  },
  "models": {
   "face_landmarker.task": {

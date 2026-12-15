@@ -46,7 +46,9 @@ browser ──HTTPS──▶ Worker "plasticraft" (src/index.js, src/gate.js)
     top bar shows the impf.ai address and a **Sign out** button.
   - `"0"`: the account alone decides who someone is. The secret `PLASTICRAFT_ACCOUNTS` maps accounts to users, for
     example `{"usr_…": "U-SURG-01"}`. An account that is not mapped is refused with `403 no_role`, and demo tokens mean
-    nothing.
+    nothing. The default non-demo service starts with no synthetic identities or cases. An institutional directory
+    and data adapter must be supplied separately. Account mapping alone does not provision users. Keep the database
+    independent of the demo.
 - **Headers.** Every answer carries HSTS, `nosniff` and `X-Frame-Options: DENY`. Pages get a content-security policy
   that allows only this origin and Turnstile. API answers get `default-src 'none'; sandbox`. FastAPI's `/docs` page
   is allowed jsDelivr, which it loads Swagger UI from.

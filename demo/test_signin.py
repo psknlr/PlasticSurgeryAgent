@@ -71,7 +71,10 @@ class GatewayTests(unittest.TestCase):
 
     def test_outside_demo_mode_the_account_alone_decides_who_it_is(self):
         with mock.patch.dict(os.environ, {"PLASTICRAFT_DEMO": "0"}):
-            c = self.client(gateway_token=TOKEN, accounts={ACCOUNT: "U-SURG-01"})
+            # Inject fixtures explicitly. The non-demo application does not create any.
+            fixture = k.system()
+            self.addCleanup(fixture.close)
+            c = self.client(system=fixture, gateway_token=TOKEN, accounts={ACCOUNT: "U-SURG-01"})
             me = c.get("/v1/whoami", headers=through_gateway(ACCOUNT, bearer="syn-patient-02")).json()
             self.assertEqual((me["user_id"], me["role"], me["account"]), ("U-SURG-01", "surgeon", ACCOUNT),
                              "a demo token sent along is ignored")
@@ -83,8 +86,11 @@ class GatewayTests(unittest.TestCase):
 
     def test_a_suspended_user_loses_the_account_mapping(self):
         with mock.patch.dict(os.environ, {"PLASTICRAFT_DEMO": "0"}):
-            app = create_app(sim_time="2026-12-01T11:00:00+08:00", gateway_token=TOKEN, accounts={ACCOUNT: "U-SURG-01"})
+            fixture = k.system()
+            self.addCleanup(fixture.close)
+            app = create_app(system=fixture, gateway_token=TOKEN, accounts={ACCOUNT: "U-SURG-01"})
             with TestClient(app) as c:
+                self.assertEqual(c.get("/v1/whoami", headers=through_gateway(ACCOUNT)).status_code, 200)
                 app.state.system.identity.suspend_user("U-SURG-01")
                 r = c.get("/v1/whoami", headers=through_gateway(ACCOUNT))
                 self.assertEqual((r.status_code, r.json()["error"]), (403, "no_role"))

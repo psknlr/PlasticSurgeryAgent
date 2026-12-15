@@ -104,10 +104,10 @@ class AuthError(Exception):
 
 
 class IdentityService:
-    def __init__(self, clock: Optional[Clock] = None, *, token_ttl_hours: int = 12):
+    def __init__(self, clock: Optional[Clock] = None, *, token_ttl_hours: int = 12, include_fixtures: bool = True):
         self.clock = clock or Clock()
-        self._by_token = {tok: p for tok, p in _DIRECTORY}
-        self._by_user = {p.user_id: p for _, p in _DIRECTORY}
+        self._by_token = dict(_DIRECTORY) if include_fixtures else {}
+        self._by_user = {p.user_id: p for p in self._by_token.values()}
         self._revoked: set[str] = set()
         self.token_ttl_hours = token_ttl_hours
 
@@ -150,14 +150,14 @@ class IdentityService:
         return TENANT_ENVIRONMENT.get(tenant_id, "clinical")
 
     def oncall_roster(self, tenant_id: str) -> list[Principal]:
-        return [p for _, p in _DIRECTORY if p.tenant_id == tenant_id and p.oncall]
+        return [p for p in self._by_user.values() if p.tenant_id == tenant_id and p.oncall]
 
     def principals(self, tenant_id: Optional[str] = None) -> list[Principal]:
-        return [p for _, p in _DIRECTORY if tenant_id is None or p.tenant_id == tenant_id]
+        return [p for p in self._by_user.values() if tenant_id is None or p.tenant_id == tenant_id]
 
     def directory(self, tenant_id: Optional[str] = None) -> list[dict]:
         out = []
-        for tok, p in _DIRECTORY:
+        for tok, p in self._by_token.items():
             if tenant_id and p.tenant_id != tenant_id:
                 continue
             row = p.to_public()

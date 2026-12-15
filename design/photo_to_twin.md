@@ -1,11 +1,17 @@
-# Photo to twin: measured 3D faces from phone photographs
+# Calibrated 3D face reconstruction from phone photographs
 
-PlastiCraft turns about forty photographs from an ordinary phone into a *twin*: a metric 3D model of the patient's
-face. Every twin comes with the evidence that says how far to trust it. This note explains what "high precision" and
-"AAA quality" mean for a clinical face model, and the principles behind the design. It reviews what the 24 projects
-in *Multi-view 3D reconstruction with a smartphone* (14 December 2026) contribute, and then describes the capture,
-the reconstruction, the verification and the grade. It reports the results on a synthetic bench with exact ground
-truth, and the limits that remain.
+PlastiCraft estimates the visible facial surface from overlapping photographs of a still subject.
+The calibrated workflow uses a printed scale card, a separate check strip and three independent views for
+quality assessment. The output is a partial face mesh with a research report. It cannot show internal
+anatomy, predict postoperative appearance or establish clinical accuracy.
+
+For **ordinary photographs without a scale card**, use the [separate local preview](photo_preview.md).
+It requires 3–12 views including the front and both obliques and produces a normalized GLB with
+`extras.metric=false`. All geometry there is inferred. Unit extent has no physical interpretation.
+That tool does not produce a grade, a measurement table or a calibrated twin.
+
+[Current validation record](validation_zh.md) · [Two-dimensional nasal measurements](clinical_photo_safety.md) ·
+[Historical synthetic results](#7-historical-synthetic-benchmark)
 
 | Part | Where |
 |---|---|
@@ -18,63 +24,48 @@ truth, and the limits that remain.
 | Packages for the worker | `deploy/requirements-twin.txt` (hash-locked) and `python -m plasticraft.twin fetch-models` |
 | Demo twin | `plasticraft/api/static/models/twin-demo/`, seeded for case SYN-01 |
 
-**Results in brief.** The bench reconstructed four synthetic phone captures of a public head scan: three handheld and
-one on a tripod, each with 36 photographs and 3 hold-outs. Errors were measured against the exact surface, in the
-scale card's frame, with no alignment fitted:
+**Reading a report.** Start with the actual capture, software versions and validation views. A grade is a
+screening result under this project's engineering criteria. Only grade A can unlock research chords, subject
+to local support and integrity checks. B and C are for visual inspection. A valid export can still include
+unobserved skin, unsupported landmarks and texture filled from neighbouring samples.
 
-- median surface error 0.07–0.08 mm, 95th percentile 0.88–0.95 mm, F-score at 1 mm 0.95–0.96;
-- size right to within 0.05 %;
-- each of eight clinical distances within 0.33 mm.
+![Historical example of the viewer with a synthetic public reference head](figures/twin_viewer.jpg)
 
-All four twins graded A, and each took about 4 minutes on a 4-core CPU. The bench is synthetic, with one subject who
-never moves, so it favours the method. Section 8 lists what it cannot show.
+*The screenshot shows the earlier viewer. The seeded GLB retains its previous geometry. Reanalysis of a
+saved report cannot rerun capture, pose estimation, surface refinement or the new contact checks.*
 
-![The twin viewer showing the demo twin in the left oblique view, with its grade and evidence](figures/twin_viewer.jpg)
+## 1. Output and interpretation
 
-*The twin viewer (`#/twin/<id>`) with the demo twin, which is one of the bench captures. It shows the photoreal rendering in the left oblique view, and the grade with the facts that decided it.*
+The full GLB has 28,881 vertices, 57,472 triangles, fixed UVs and physically based materials. Two reduced
+meshes add normal maps baked from that surface. GLBs use metres and the full PLY uses millimetres. The
+production-quality rendering goal includes skin scattering, lighting control, close-ups and predictable
+export. These visual properties do not measure geometric fidelity.
 
-## 1. What the goal means here
+The template omits hair, ears, the back of the head and the interiors of the nostrils, mouth and eyes.
+A fixed topology gives comparable vertex identifiers across reconstructions. An identifier approximates a
+landmark and can slide over the skin. Repeated acquisitions still need registration, a region-specific
+comparison and independent anatomical references.
 
-**High precision** means metric geometry with a stated error. The error is checked against things the reconstruction
-never used: photographs held out from it, and a second printed length.
+## 2. Interpretation of evidence
 
-**AAA quality** is the games industry's term for production-grade assets. Here it means a deliverable that a
-real-time engine or a clinical viewer can use as it is:
-
-- one clean, fixed topology with a UV layout;
-- levels of detail with normal maps baked from the full surface;
-- physically based materials: delit albedo, occlusion-roughness-metal texture, the glTF specular and IOR extensions,
-  and a skin scattering profile;
-- glTF 2.0 in metres for viewing, and PLY in millimetres for measurement.
-
-The two goals pull apart in one place: texture can make a wrong surface look right. So the order is fixed. First
-measure the surface and say how well it is measured. Only then make it beautiful, without touching the measurement.
-
-## 2. Principles
-
-1. **Measured first, beautiful second.** The surface is a measurement with an error bar. Appearance is baked onto it
-   afterwards and never moves a vertex.
-2. **Every vertex says where it came from.** A vertex is *measured* where the photographs agree on it, and
-   *inferred* where the template carried it from measured neighbours. Each also has a confidence from 0 to 1. The
-   viewer shows both, and the grade counts them.
-3. **Capture is the product.** A guided protocol, a printed kit, live checks on every shot and three hold-out
-   photographs do more for accuracy than any later stage. No algorithm recovers what was never photographed.
-4. **One topology for every twin.** Vertex *i* is the same anatomical point on every twin. Before-and-after and
-   left-and-right comparisons therefore need no registration step to argue about.
-5. **Judge on what was not used.** The hold-outs, the check strip and, on the bench, the ground truth never shape
-   the twin. The grade follows fixed limits, and missing evidence fails a limit.
-6. **Licence-clean by default.** The default stack is BSD, Apache-2.0 and MIT: COLMAP, OpenCV, MediaPipe, NumPy and
-   SciPy. GPL, AGPL and non-commercial projects may only ever be adapters, and none is installed.
-7. **Private by construction.** Everything runs on the clinic's own CPU. The manifest has no field for a name, a
-   place or a device serial, and it refuses unknown keys. The browser re-encodes every photograph, which leaves its
-   EXIF behind, and the server refuses a frame that still carries EXIF. Consent is part of the capture.
-8. **Reproducible.** Every frame and every file carries a SHA-256. Stage results are cached and can be resumed, and
-   the bench is seeded.
+1. **Shape and appearance are separate.** Photometric support, confidence and colour coverage have
+   separate fields. Baking appearance leaves the final positions unchanged.
+2. **Keep validation views separate.** Capture views set the sharpness baseline, the scale fit, the
+   template and the colours. Hold-out cameras are localized against the fitted model. The check strip's
+   known length is excluded from scale fitting. The bench reference is used only for evaluation.
+3. **Inspect local support.** A high overall grade cannot qualify a vertex that depends on inference.
+   Confidence is a heuristic score in [0, 1]. It has no calibrated probability or millimetre interpretation.
+4. **Keep sensitive files private.** Command-line reconstruction runs on the local CPU. The capture page
+   uploads JPEGs to its configured server. Face meshes, textures, reports and validation panels remain
+   identifiable even if all original metadata is removed.
+5. **Reproduce from verified inputs.** The worker checks frame digests, binds caches to the capture and
+   records software versions. The bundled synthetic assets and software entries reflect their original run.
+   See section 11 for the current environment.
 
 ## 3. What the 24 projects contribute
 
-The guide reviews phone apps, photogrammetry, face capture, avatars, neural reconstruction and developer tools. The
-licences below are as the guide states them.
+The original survey, *Multi-view 3D reconstruction with a smartphone* (14 December 2026), covers phone apps,
+photogrammetry, face capture, avatars, neural reconstruction and developer tools.
 
 | # | Project | What it does | Licence | What this design takes | Status |
 |---|---|---|---|---|---|
@@ -103,13 +94,9 @@ licences below are as the guide states them.
 | 23 | Depth Anything 3 | Multi-view depth and poses | Base and Small Apache-2.0; Large and Giant CC BY-NC | Coverage preview while capturing | Adapter candidate (Base or Small); not built |
 | 24 | OOOSplat | Desktop splat app (FFmpeg, COLMAP, Brush) | Apache-2.0 | — | Not used |
 
-None of the face methods could be the core, for two reasons. The ones that fit a fixed topology from a few frames
-are GPL or depend on non-commercial weights. And their published errors are measured after a similarity transform
-and a rigid registration, which hides exactly the scale error that a clinical measurement must not have. The design
-therefore keeps COLMAP's geometry, a permissive template (MediaPipe's canonical face) and its own photometric
-refinement. The rest of the guide's projects remain references or candidate adapters (section 9).
-
-The guide's capture and evaluation advice is adopted almost word for word:
+The calibrated workflow uses COLMAP, MediaPipe's canonical face and its own photometric refinement.
+The table preserves the original survey of 24 projects. Licensing and benchmark entries describe that
+historical survey. Check the exact code, model and data licences before adopting an adapter.
 
 | The guide | Here |
 |---|---|
@@ -117,13 +104,12 @@ The guide's capture and evaluation advice is adopted almost word for word:
 | Faces: steady expression, hair aside, consent, local processing | Subject instructions, a consent step, reconstruction on the site's CPU |
 | Hold back a front, an oblique and a side view | Three hold-outs, never used to build; each is rendered against, measured by parallax and graded |
 | Calibrate with one known length and verify with another | The ChArUco card sets the scale; a separate check strip, two markers 120 mm apart, verifies it |
-| Capture three times and compare key regions | `python -m plasticraft.twin compare`: surface and per-vertex spread, regions, clinical distances |
+| Capture three times and compare key regions | `python -m plasticraft.twin compare` reports surface spread, vertex spread and jointly eligible chords |
 | Mannequin study: two apps' exports needed rescaling | Scale is measured in every capture and reported with its error |
 
-One choice departs from the guide's face protocol. The guide follows UVFaceFusion: 1080p video from 0.8–1.5 m,
-16 frames. That suits a fitted face at about a millimetre. Photometric refinement needs pixels on the skin, though.
-At 0.55 m a phone's 12-megapixel stills give about 0.2 mm per pixel, against about 0.9 mm for 1080p video at 1.2 m.
-Stills also avoid video compression and rolling-shutter motion. The protocol therefore takes stills at 0.45–0.7 m.
+The implementation uses stills from one lens. The shorter working distance and high pixel density
+help sample fine texture. Pixel pitch on the face depends on the actual camera and working distance.
+It does not bound the reconstruction error.
 
 ## 4. Capture
 
@@ -155,7 +141,7 @@ The kit is one A4 vector sheet, printed at 100 %, with three items:
 - **A 100 mm rule** for checking the print with a ruler.
 
 `tools/twin_kit.py` draws the patterns with OpenCV's own generator. Every module is a whole number of pixels, and the
-generator's output is traced into one filled path in millimetres, so the sheet is exact at any printer resolution.
+generator's output is traced into vector paths in millimetres. Check the printed size independently.
 
 The card sets the scale and the world frame, and a target cannot check itself. The strip is a second length
 elsewhere in the scene, used only to verify the first. It catches errors in how the scale was measured: a bent
@@ -164,75 +150,87 @@ card and the strip would shrink together. That is what the ruler check on the 10
 
 ### The capture page
 
-The capture page (`#/capture/<case>`, for surgeons and follow-up staff) has four steps:
+In an appropriately configured private installation, surgeons and follow-up staff can open
+`#/capture/<case>` for cases they can access. Confirm the consent scope, check the kit, collect or
+import the photographs, then review their roles before upload. The browser re-encodes JPEGs at quality
+0.92 with a maximum long side of 4,032 pixels. It checks the encoded image, computes its SHA-256, sends
+the manifest first and uses up to three concurrent frame uploads.
 
-1. **Consent.** Who recorded it (the signed-in clinician) and for which uses. Reconstruction is required; keeping
-   the photographs in the case record, research and teaching are optional.
-2. **Kit.** Print the sheet and confirm the 100 mm rule.
-3. **Photographs.** Either the camera with the shot plan (ring, angle, what to say to the patient) or an import from
-   the phone's gallery. Each frame is checked on arrival against the server's own measures:
-   - sharpness against the whole set's median;
-   - too dark, too bright, or clipped;
-   - the frame size.
-   Flagged shots are retaken or skipped.
-4. **Upload.** Each photograph is re-encoded at no more than 4032 px (JPEG quality 0.92), which drops its EXIF, and
-   hashed with SHA-256. The manifest goes first, then the frames, three at a time. The server checks every digest
-   and size, and refuses any frame with EXIF.
-
-**Reconstruct** then queues the job. The page follows its stage and, at the end, its grade.
+Aim for 36 capture views plus three hold-outs. The manifest accepts at least 20 capture frames and at most
+240 frames in total. Each hold-out label may occur at most once. A capture with fewer than three hold-outs
+can be stored, but any resulting twin will be grade C. Passing intake does not guarantee a usable fit.
 
 ### Consent, privacy and access
 
-- **Consent.** The consent record must include reconstruction. For a real subject, it must name who recorded it,
-  which must be the uploader, and when. Synthetic consent is accepted only in demo mode.
-- **The manifest.** It refuses unknown keys at every level. Frame names are plain (`[A-Za-z0-9][A-Za-z0-9_.-]*.jpg`).
-  Every frame carries a digest, all frames have one size, sides are 960–8192 px, and a frame is at most 25 MiB.
-  `contracts/capture.schema.json` states the same rules, and `demo/test_twin.py` checks that the schema and the server
-  agree on 22 variants.
-- **Who may do what.**
-  - Capturing, uploading and reconstructing are for the clinical roles.
-  - Viewing is for anyone who may see the case, except that researchers without access to originals see only
-    synthetic twins.
-  - Only surgeons erase. Erasing removes the capture and the twin from disk.
-  - Every creation, reconstruction, report or model download, and erasure is audited.
-- **Processing.** Faces never leave the site: nothing calls a third-party service, and the single model file
-  (MediaPipe's face landmarker, Apache-2.0) is fetched once and checked against its pinned SHA-256.
+| Operation | Behaviour |
+|---|---|
+| Shared gateway demo | The protocol returns `synthetic_only=true`. The page offers import of synthetic test renders and disables live personal capture. Real uploads are prohibited. The server checks the declaration and cannot prove the identity or origin of the pixels. Demo identities are shared. |
+| Private capture | Consent must include `reconstruction`. For non-synthetic records the uploader must match `recorded_by` and supply a time-zone-aware `recorded_at`. Synthetic consent is accepted only in demo mode. Optional scopes include `case_record`, `research` and `teaching`. Recording a scope does not implement all institutional authorization checks. |
+| Create, upload and queue | Requires surgeon or follow-up staff role and access to the case. An open clinical escalation on the case blocks these operations with HTTP 409. This check does not cancel a job already in flight. |
+| List and read | Requires tenant and case access. Clinical roles can see eligible twins. Researchers can see synthetic twins only. Other roles, including patients and proxies, cannot use the twin endpoints to view the model. Reports and file responses request private, no-store caching. |
+| Temporary processing | A non-synthetic capture without `case_record` requires an available worker. Its directory expires after one hour, including abandoned uploads. Queued and running jobs are exempt while active. On success the server removes source frames and the work cache, then starts a new one-hour window for the resulting identifiable files. |
+| Retention and erasure | Synthetic and case-record captures have no automatic expiry under this policy. The API removes expired directories on startup and checks periodically while running. A surgeon may delete a twin outside queued/running states. Downloads, backups and audit records are separate. Local CLI files require separate cleanup. |
+| Audit | The API records creation, queuing, report viewing, GLB and PLY retrieval and manual deletion. Avoid identifiers in capture IDs, filenames and free-text fields. |
+
+File checks include allowed manifest keys, plain JPEG filenames, distinct names and digests, dimensions
+matching one device profile, 960–8,192 pixels per side and a 25 MiB file limit. Both API and CLI validate
+the digest, declared byte count when supplied, and the JPEG container through the end marker. EXIF,
+comments, unrecognized application metadata and trailing bytes are rejected. Restricted JFIF, ICC and
+Adobe segments can remain. The worker decodes image pixels again and checks their dimensions.
+
+Keep the storage root private and outside the static web tree. Metadata controls, checksums and consent
+fields cannot anonymize a face or enforce the handling of separately downloaded assets. An offline
+installation needs the worker packages and verified model file staged in advance.
 
 ## 5. Reconstruction
 
 ```text
 capture/manifest.json + frames
-  → qc → kit → sfm → scale → landmarks → fit → refine → bake → qa → export
+  → qc → kit → sfm → scale → landmarks → fit → refine → surface → bake → qa → export
   → twin.glb, twin_lod1.glb, twin_lod2.glb, twin.ply, twin.json, textures/, qa/
 ```
 
 | Stage | What it does | The choice that matters |
 |---|---|---|
-| `qc` | Sharpness, exposure and clipping per frame | Sharpness is a ratio across scales, judged against the capture's own median. A soft or clipped frame still helps the camera poses, but it is kept out of the surface and the skin |
-| `kit` | Finds the card and the strip in every frame; a focal-length prior | The card doubles as a calibration target: Zhang's method on its views fixes the focal length |
-| `sfm` | COLMAP through pycolmap: SIFT, exhaustive matching, incremental mapping | One shared `SIMPLE_RADIAL` camera, seeded with the card's focal length. Hold-outs are localised afterwards and never shape the model |
-| `scale` | Metric scale and the world frame | The card's corners are triangulated and matched to the printed board (Umeyama). A bootstrap over frames gives the uncertainty, and the strip verifies the result |
-| `landmarks` | MediaPipe's 478 points in every frame, triangulated | Two passes: the rigid pose points first, then each landmark only from frames that see it (within 70°, not hidden by the placed template) |
-| `fit` | Places the template on the landmarks and the sparse points | A similarity, then a smooth non-rigid fit. The face outline is down-weighted, because the landmark model guesses it from the silhouette (biased by 3–9 mm on the bench) |
+| `qc` | Frame quality and near duplicates | Only fitting images contribute to the sharpness reference. Flagged frames stay out of photometry. |
+| `kit` | Detects card and strip | Calibration from fitting views can provide a focal prior. If unavailable, use the generic prior and still require a triangulated scale card. |
+| `sfm` | COLMAP via pycolmap, SIFT, exhaustive matching and incremental mapping | A shared `SIMPLE_RADIAL` camera. Hold-outs are localized separately. |
+| `scale` | Metric scale and world frame | Match triangulated corners to the printed board with a similarity transform. The independent strip length checks the result. |
+| `landmarks` | MediaPipe face detections | Of 478 detector points, 468 correspond to the canonical template. Triangulate rigid pose points first, then use template visibility for the rest. |
+| `fit` | Places the template on the landmarks and the sparse points | A similarity, then a smooth non-rigid fit. The face outline is down-weighted, because silhouette landmarks are uncertain (3–9 mm bias on the historical bench) |
 | `refine` | Moves every vertex along its normal to where the photographs agree | Quadric patches, coarse to fine, confidence-weighted smoothing (5.4) |
+| `surface` | Local orientation and contact checks | Bounded correction on inferred vertices, unresolved contacts excluded from measured provenance |
 | `bake` | Appearance in the UV layout | Per-frame gains, a two-band blend that resists glints, cautious delighting (5.6) |
 | `qa` | Hold-outs, parallax depth, landmarks, the strip, the bench's truth, the grade | Section 6 |
 | `export` | GLB in three levels of detail, PLY, the report | Section 5.7 |
 
-Each stage's result is cached under `work/stages/` together with its time. A re-run resumes where the last one
-stopped, and recomputing a stage invalidates the stages after it.
+### Cache safety and repeat runs
+
+`pipeline.Run` binds both output and work roots to the verified manifest via `.capture.sha256`.
+Choose new directories for a different manifest or for legacy outputs without the binding. The default
+CLI work directory is `OUT/_work`. Never import an untrusted stage cache. Its pickle files are private
+worker data, and dependency stamps control reuse without authenticating an arbitrary pickle.
+
+The worker combines the capture digest, installed worker package versions and the content of declared
+stage dependencies in execution order. Before recomputing a stage it invalidates its own and later stamps
+on disk. An explicit option such as `--refresh refine` repeats that stage and the following stages. QA and
+export always run again so changing the truth data or output files cannot silently reuse a cached score.
+The worker writes the final report by atomic replacement and disallows non-finite JSON numbers.
 
 ### 5.1 Frame quality
 
-Sharpness is the variance of the Laplacian at half resolution over its variance at quarter resolution. Blur removes
-fine detail before coarse detail, so the ratio falls with blur, while the amount of texture in the frame (a
-cluttered wall behind a bald profile) largely cancels out. A frame is *soft* below 0.6 times the median over all its
-capture's frames, hold-outs included. What counts as sharp depends on the phone, so the capture is its own
-reference. Frames are flagged *dark* below a mean grey of 45, *bright* above 215, and *clipped* when more than 2 % of
-pixels are saturated.
+Sharpness is the variance of the half-resolution Laplacian divided by the quarter-resolution variance.
+The baseline is the median of **capture frames only**. A frame is flagged below 0.6 times that baseline,
+outside mean grey 45–215 or when over 2% of pixels reach grey level 254 or above. The browser approximates
+the worker on re-encoded pixels. Minor implementation differences can change borderline results.
 
-The browser applies the same measures to the same whole-set median before upload, so a capture flags the same frames
-on the phone and on the server. On the bench, both flagged frames 22 and 36 of the first handheld capture.
+The worker also compares all photographs, including hold-outs, using 128 × 128 luminance thumbnails.
+An RMS difference of at most one 8-bit level is rejected as a likely duplicate. A distinct digest alone
+cannot prove an independent viewpoint. This heuristic can miss shifted duplicates.
+
+At least 20 usable fitting frames must pass before structure from motion and again among registered views.
+Flagged fitting frames may still contribute to camera estimation. Only usable registered capture frames
+enter photometric refinement and texture baking. A flagged hold-out disqualifies the validation set.
 
 ### 5.2 Cameras, scale and the check
 
@@ -241,10 +239,19 @@ centres are at +0.5, and poses map world to camera with OpenCV's axes. The card'
 adjustment, which also estimates the distortion: the card is small in the frame, but features cover the whole
 image.
 
-The card's corners, triangulated from every frame that sees them, are matched to the printed board. That match gives
-millimetres and a world frame. Re-estimating the scale from frames resampled with replacement gives its spread,
-0.003–0.005 mm per 100 mm on the bench. The strip's length, measured in the twin's frame, came out within
-0.02–0.10 mm of its 120 mm.
+Triangulation tests distinct camera centres, a bearing separation greater than 2° and below 178°,
+positive depth and finite reprojection residuals. The pixel RMS uses the squared two-dimensional
+Euclidean error per observation. Coincident views can have tiny pixel errors and still supply no depth.
+
+At least six ChArUco corners must triangulate for the metric fit. Each accepted card corner needs three
+views and at most 1.0 px RMS. The separate strip uses two or more views per centre and at most 1.5 px
+RMS. A failed card fit stops reconstruction. A missing strip prevents grade A or B. The bootstrap reports
+`null` when there are too few successful replicates. The original four synthetic runs reported a spread
+of 0.003–0.005 mm per 100 mm and a strip error of 0.02–0.10 mm. Those are historical values.
+
+The mapper checks that only capture frames registered in its fitting model. A separate absolute pose solve
+localizes each hold-out and requires at least 12 inliers. Section 6 describes the pose check against the
+declared view.
 
 ### 5.3 Template and fit
 
@@ -257,9 +264,9 @@ Loop subdivision makes it dense:
 |---|---|---|---|
 | 1 | 1,833 | 3,592 | Lowest level of detail |
 | 2 | 7,257 | 14,368 | Middle level of detail |
-| 3 | 28,881 | 57,472 | The measured surface, vertices about 0.9 mm apart |
+| 3 | 28,881 | 57,472 | Full mixed-provenance surface with measured and inferred vertices |
 
-Subdivision keeps the original vertices and their UVs, so vertex *i* < 468 is landmark *i* at every level. Seven
+The first 468 vertex IDs retain the canonical landmark indexing and UVs at every level. Seven
 regions are defined once on the template: nose, eyes, lips, chin, forehead, cheeks and other.
 
 The fit's unknowns are the displacements of the placed template's vertices. Three quadratic terms act on them:
@@ -268,15 +275,20 @@ The fit's unknowns are the displacements of the placed template's vertices. Thre
 - the SfM points on the face, point-to-plane with a robust weight, re-matched to the surface each iteration;
 - the squared Laplacian of the displacement.
 
-Each iteration is therefore one sparse solve. The fitted surface is as good as the landmarks, about 2.6 mm RMS on
-the inner face. Precision comes in the next stage.
+The worker rejects detections of multiple faces and requires a face in at least three registered
+capture frames. It excludes insufficient or degenerate landmark configurations. Face count cannot establish
+that all photographs depict the same subject. The operator must check identity, timing and neutral expression.
+
+The fit and each refinement update test the proposed triangle normals against the previous surface.
+Local relaxation and step reduction limit reversals and collapse. A deformation that cannot meet the
+orientation constraint fails. The final contact check is independent of these stepwise tests.
 
 ### 5.4 Photometric refinement: the precision step
 
 For each vertex, the most frontal frame that sees it (within 60°) is the reference, and up to six other frames that
-see it (within 65°) are witnesses. A 7 × 7 patch, about 1.5 pixels apart in the reference, is slid along the
+see it (within 65°) are witnesses. The rays from a vertex to the selected camera centres must differ by more than 3° from one another. A 7 × 7 patch, about 1.5 pixels apart in the reference, is slid along the
 vertex's normal. At each offset the patch is projected into every frame, and the witnesses' normalised
-cross-correlation with the reference is averaged, dropping the worst (an occluding nostril, a glint). The best offset
+cross-correlation with the reference is averaged over the strongest two thirds, rounded up. At least two valid witnesses are required at the chosen offset. The best offset
 is refined by a parabola through its neighbours. Its confidence (how high and how distinct the peak is) weights a
 smoothing solve, `(C + λ LᵀL) d = C δ`, so vertices on textureless skin take their neighbours' motion instead of
 noise. The green channel is used, because skin texture is sharpest there; red is softened by subsurface scattering.
@@ -290,43 +302,35 @@ Visibility is a z-buffer of the current surface, recomputed every pass.
 | 4 | 1 | ±0.5 mm | 0.0625 mm | 3 |
 | 5 | 1 | ±0.25 mm | 0.03125 mm | 3 |
 
-**Finding: a flat patch sinks into a curved nose.** In the first version, the patch lay in the vertex's tangent
+**Historical comparison of planar and curved patches.** In the first version, the patch lay in the vertex's tangent
 plane. At the coarse passes a patch spans ±6 mm, about the nasal tip's radius of curvature, and a flat patch on the
 tip correlates best when pushed into the skin. The tip ended about 1.5 mm inside the true surface, *with full
 confidence*. Across the four captures, the nose's 90th-percentile error was 1.1–1.4 mm, and the nasal bridge length
 (n–prn) came out 1.4–1.6 mm short. That is a systematic, confident error, the worst kind for planning a rhinoplasty.
 
 Each pass now fits every vertex's second fundamental form, `z = a u² + 2b uv + c v²` in its tangent frame, to the
-neighbours within six rings, and samples the patch on that quadric. With this change:
+neighbours within six rings, and samples the patch on that quadric. The original four-run comparison reported the following values.
 
-- the nose's 90th percentile is 0.52–0.66 mm;
-- n–prn is within +0.01 to +0.14 mm;
-- tip projection (sn–prn) is within ±0.07 mm.
+- The nose's 90th percentile was 0.52–0.66 mm.
+- The n–prn nearest-surface chord residual was +0.01 to +0.14 mm.
+- The nasal base-to-tip chord (sn–prn) was within ±0.07 mm of its nearest-surface comparator.
 
 `demo/test_twin.py` checks the quadric fit on a sphere cap.
 
 ### 5.5 Confidence and provenance
 
-The last pass gives every vertex its evidence, the product of four terms:
+The score combines peak correlation, texture and the number of witnesses. Coarse passes also use peak
+distinctness. Support is evaluated at the selected candidate. A bracketed peak may drive displacement.
+An edge peak can retain support only when the preceding pass supplied direct evidence. The deformation
+limiter and suspected local normal reversals can remove support.
 
-- how high the correlation peak is: `clip((peak − 0.4) / 0.4, 0, 1)`;
-- how distinct it is;
-- how much texture the patch has;
-- how many witnesses saw it.
+A vertex needs valid direct evidence above 0.2, fewer than half of the vertices in its two-ring
+neighbourhood peaking at a search boundary, and a two-ring confidence greater than 0.5 to count as measured.
+Invalid neighbours contribute zero. Smoothing alone cannot promote a point with no usable observations.
+The `measured_fraction` is a fraction of vertices, without area weighting.
 
-A peak on the edge of the search range moves nothing in that pass, since the true peak may lie beyond it.
-
-**Finding: judge a neighbourhood, not a vertex.** In the last pass (±0.25 mm, about half a pixel of parallax),
-19–28 % of the vertices peak on the edge, mostly at random. Judged one by one, these vertices speckled the confidence
-map with hundreds of small "inferred" islands, yet the bench measured them as accurate as their neighbours. The
-surface is decided at the scale of a neighbourhood: each vertex sits on a quadric fitted over six rings, and the
-smoothing couples neighbours. So the confidence is read at that scale too:
-
-1. the edge test is decided by majority over the vertex's two-ring;
-2. the evidence is averaged over the two-ring;
-3. a vertex is *measured* where that mean exceeds one half.
-
-The table compares the two rules on the pipeline's own last pass, against truth, on the four captures.
+**Historical comparison.** The earlier single-subject experiment compared a per-vertex rule with the
+original two-ring method. Its numbers predate the present central-evidence and geometry checks.
 
 | On four captures | Each vertex alone (cut at 0.2) | Two-ring rule (cut at 0.5) |
 |---|---|---|
@@ -336,25 +340,37 @@ The table compares the two rules on the pipeline's own last pass, against truth,
 | Error of measured vertices: 99th percentile | 0.85–0.99 mm | 0.46–0.60 mm |
 | Inferred islands of ten vertices or fewer | 441–843 | 12–16 |
 
-The rule is better on every row: a little more surface counts as measured, with a much tighter tail and a clean map.
-The rule is `refine.neighbourhood_confidence`, and `demo/test_twin.py` checks it on the template. The cut at one half
-was chosen on this bench, which has one subject. Real captures should choose it again, against reference scans
-(section 9).
+These thresholds are engineering choices informed by a synthetic case. They still need evaluation on
+independent reference surfaces with varied anatomy, skin appearance, lighting, devices and motion.
 
 ![The demo twin's confidence under each rule, side by side, from the same camera](figures/twin_confidence_rule.jpg)
 
 *Confidence on the demo twin under each rule, from white (0: inferred only) to dark blue (1: the photographs agree sharply). The surface is the same in both; only the rule differs.*
+
+### Surface corrections and exclusions
+
+After refinement, `surface.stabilise` checks triangle normals against their neighbouring vertex normals.
+It can relax **inferred vertices only**, for up to 16 iterations, using at most two additional rings
+and a 0.4 mm total displacement cap from the incoming position. It retains the best iteration.
+It checks non-adjacent triangles for contact, including coplanar overlap. The test skips triangles
+sharing a vertex, so this check cannot prove a watertight or globally intersection-free mesh.
+
+Any moved vertex receives zero confidence. Vertices on remaining suspect triangles or contact faces
+are removed from measured support and assigned zero confidence. The `surface` entry in
+`refine.passes` records affected triangles, contacts, movement and exclusions. Inspect it before
+interpreting individual regions.
 
 ### 5.6 Appearance
 
 Appearance is baked into the template's UV layout at 2048 × 2048 in five steps.
 
 1. **Gains.** Phones drift in exposure and white balance, so each frame gets an RGB gain, solved by least squares
-   over texels that several frames see. On the bench the gains spanned 0.83–1.21.
-2. **Two-band blend.** Low frequencies combine every frame that sees a texel, favouring frontal, near and sharp views
-   away from the frame's edge. The combination is a power mean with exponent −3, which leans towards the darker
-   samples, so a glint seen in one or two frames barely moves it. High frequencies come from the single best frame
-   that does not show a glint there, so pores stay sharp and nothing ghosts.
+   over texels that several frames see. In the historical bench runs the gains spanned 0.83–1.21.
+2. **Outlier checks and two-band blending.** A texel with three or more views can reject an isolated
+   glint or deep shadow using gain-corrected linear luminance. A difference from the median must exceed
+   0.025 and the ratio must be outside the range 1/3 to 3. The low band combines the surviving views
+   with a weighted power mean of exponent −3. The high band draws from a selected sharp view. Gap filling
+   keeps the atlas continuous, including where no photograph supplied the colour. Artefacts can remain.
 3. **Delighting, cautiously.** Ambient plus one directional term (first-order spherical harmonics) is fitted against
    the twin's normals and divided out. The correction is held within 0.7–1.4. That removes the key light's broad
    gradient without inventing colour in creases. Cast shadows and occlusion stay in the albedo, and the report says
@@ -364,30 +380,48 @@ Appearance is baked into the template's UV layout at 2048 × 2048 in five steps.
    - Tangent-space normal maps that carry the full surface onto the lower levels of detail.
    - Roughness and specular as regional skin priors. These are not measured, and the report and the material's
      extras say so.
-5. **Viewing.** The viewer's *photoreal* display renders the albedo under studio light, with pre-integrated skin
-   scattering. *As photographed* shows the blended photographs unlit, and *shape* shows clay, for judging the
-   surface alone.
+5. **Viewing.** The WebGL 2 viewer has nine presets covering the front, both obliques, both profiles,
+   nasal base, nose, eyes and lips. It offers up to eight displays depending on available attributes.
+
+| Display | Interpretation |
+|---|---|
+| Photoreal | Studio lighting with adjustable key direction and optional skin scattering |
+| Photo blend | Fused colour with gaps filled, without studio shading |
+| Shape | Clay shading to inspect contours |
+| Compare | Move the divider over the same geometry to compare photoreal and clay shading |
+| Confidence | Per-vertex heuristic score |
+| Provenance | Geometric support, including inferred vertices |
+| Regions | Seven anatomical template regions with subject-relative sides |
+| Colour source | Vertex samples of the UV coverage mask, available on new full-resolution exports |
 
 ### 5.7 Files
 
 | File | Contents |
 |---|---|
-| `twin.glb` | Level 3 in metres, in the face's frame: +y up, +z out of the face, +x to the subject's left. Base colour (the delit albedo, sRGB JPEG), an ORM texture, `KHR_materials_specular`, `KHR_materials_ior` (1.4), and the skin's scattering profile in the material's extras (mean free path 3.67, 1.37 and 0.68 mm for red, green and blue). Custom vertex attributes `_CONFIDENCE`, `_PROVENANCE` and `_REGION`, which other viewers ignore |
-| `twin_lod1.glb`, `twin_lod2.glb` | Levels 2 and 1, each with a normal map baked from level 3 |
-| `twin.ply` | Level 3 in millimetres: normals, albedo colour, confidence, provenance, region |
-| `twin.json` | The report (`plasticraft.twin/1`): grade, evidence, provenance, timings, software versions, and a SHA-256 for every file |
-| `textures/`, `qa/` | Albedo, the observed blend, ORM; one evidence panel per hold-out |
+| `twin.glb` | Level 3 in metres. Face axes point up (+y), outward (+z) and toward the subject's left (+x). The material includes albedo, ORM, specular and IOR extensions and skin scattering metadata. Full exports carry `_CONFIDENCE`, `_PROVENANCE`, `_REGION` and `_OBSERVED`. |
+| `twin_lod1.glb`, `twin_lod2.glb` | Levels 2 and 1 with baked tangent-space normal maps. Display only. |
+| `twin.ply` | Level 3 in millimetres, including normals, colour, confidence, provenance, region and observed-colour flag |
+| `twin.json` | `plasticraft.twin/1` report with grade, evidence, timings, software, model hashes and SHA-256 entries for generated mesh, texture and evidence files |
+| `textures/` | `albedo.jpg`, `observed.jpg`, `orm.png` and `coverage.png`. White coverage pixels mark photographed texels and black covers gaps or unused atlas space. |
+| `qa/` | Evidence panels where available. These can contain the original subject's face. |
+
+The `_OBSERVED` attribute tracks colour at the vertex's UV sample. It cannot promote an inferred point
+to measured provenance. General glTF viewers can ignore these attributes and cannot enforce PlastiCraft's
+measurement policy. The seeded legacy GLB lacks `_OBSERVED`.
 
 ## 6. Verification and grade
 
 ### Hold-out photographs
 
-COLMAP localises each hold-out against the finished model, without changing the model. The twin, with its observed
-texture, is rendered into the hold-out camera and compared with the photograph in two ways:
+The absolute pose of each hold-out is evaluated in the **fitted face frame**. Absolute yaw must be
+0–20° for front, 25–59° for oblique and 60–100° for side. Absolute pitch is limited to 30°.
+Unlocalized, out-of-band and quality-flagged frames record rejection reasons. A mislabeled profile
+cannot satisfy the requirement for a distinct frontal view.
 
-- **SSIM** over the face: 0.94–0.96 on the bench.
-- **Colour difference**, after correcting for the hold-out's own exposure. On one oblique hold-out the raw difference
-  was 12.3 grey levels and the corrected one 1.9. The raw difference was the exposure, not the twin.
+The worker renders the colour blend into each hold-out camera and computes greyscale SSIM over the
+interior face mask. The separate colour residual uses per-channel exposure compensation. In the
+historical bench runs, SSIM medians were 0.94–0.96. On one oblique view, the raw and corrected colour
+differences were 12.3 and 1.9 grey levels. Exposure compensation affects colour comparison only.
 
 ![The demo twin's oblique hold-out: photograph, twin, colour difference and parallax depth, with its numbers](figures/twin_holdout_oblique.jpg)
 
@@ -400,8 +434,8 @@ texture, is rendered into the hold-out camera and compared with the photograph i
 
 ### Parallax depth
 
-The hold-outs are also used to measure depth. This is the test that measures the surface itself, on views the
-reconstruction never used:
+The worker estimates a depth residual through parallax against usable fitting photographs. This is
+an image-based consistency check with assumptions about visibility, texture and motion.
 
 1. Pick capture frames about 25° from the hold-out (between 12° and 40°).
 2. Warp each of them into the hold-out camera through the twin's surface: a hold-out pixel goes to a surface point,
@@ -412,58 +446,107 @@ reconstruction never used:
 4. Compute dense optical flow (DIS) from the photograph to the warp. Projected on *e*, it gives δ per pixel.
 5. The flow across *e*, which no depth error can cause, gives the test's own noise floor.
 
-A pixel counts only if it has enough parallax (|*e*| ≥ 0.5 px/mm), texture, consistent flow in both directions, and
-an unoccluded source. The output for each hold-out is the median and 90th percentile of |δ| over the face, the
-signed offset along the normal, statistics per region, and an image for the evidence panel. On the bench the noise
-floor was 0.04–0.05 mm, the median depth error 0.04–0.07 mm, and 72–97 % of face pixels were covered.
+The implementation requires parallax of at least 0.5 px/mm, forward-backward flow mismatch below 0.5 px,
+local texture of at least 1.5 grey levels and an unoccluded source. It projects the ray displacement onto
+the surface normal before calculating the absolute median and p90 and the signed median. The report
+also records coverage and a noise estimate.
 
-**Is the gate right?** Over 72 region–view pairs from the four twins, the gate's 90th percentile per region was
-compared with the true one over the same pixels. The correlation is r = 0.876, and the median ratio of gate to truth
-is 0.92. It ranked the lips worst where the truth did. In places it under-reads by up to a factor of two: side-view
-lips 0.72 against 1.49 mm, and an oblique nose 0.28 against 0.51 mm. The likely cause is that dense flow averages
-over its patches where the error changes within a few pixels. The gate is therefore a good ranking and a fair
-typical value, but not an upper bound. The limits below allow for that.
+The historical four-run bench reported noise floors of 0.04–0.05 mm, median depth residuals of 0.04–0.07 mm
+and 72–97% coverage. Across 72 region–view pairs the original comparison against the reference gave
+r = 0.876 and a median estimate-to-reference ratio of 0.92. One profile lip region measured 0.72 mm
+against a 1.49 mm reference, and one oblique nose region measured 0.28 mm against 0.51 mm.
+These examples show why a parallax residual provides no upper bound on true error.
 
 ### Landmarks and the check strip
 
-- **Landmarks.** MediaPipe's landmarks, found in each hold-out, are compared with the twin's landmark vertices
-  projected there: a median of 1.9–2.4 mm on the bench. The detector's own noise is about 2 mm, so this only guards
-  against a gross misfit.
-- **The check strip.** Its length, measured in the twin's metric frame, is compared with 120 mm.
+A hold-out landmark error is a 2D reprojection residual scaled by depth and focal length. Only visible
+non-boundary template points contribute. This provides a gross fit check and shares the detector's
+potential biases. The check strip independently tests a length of 120 mm under the standard kit.
+The measured and expected lengths must be positive, and their difference must match the reported
+signed error within 0.00011 mm to account for numerical rounding.
 
 ### The grade
 
-| Fact | Grade A (measurement) | Grade B (planning) |
+The worker requires exactly one usable, localized hold-out for each of front, oblique and side. Each
+needs at least 500 valid parallax pixels. Each graded region needs a qualifying observation of at least
+200 pixels somewhere across the views. A region hidden in one view can be supported in another.
+Landmark checks are required for front and oblique. A side landmark result counts if present.
+
+| Fact | Grade A | Grade B |
 |---|---|---|
-| Check strip error | ≤ 0.5 mm | ≤ 1.0 mm |
-| Hold-out depth error, median over hold-outs | ≤ 0.5 mm | ≤ 1.0 mm |
-| Worst graded region (nose, eyes, lips, chin) at its worst hold-out, 90th percentile | ≤ 1.0 mm | ≤ 2.0 mm |
-| Hold-out SSIM, median | ≥ 0.80 | ≥ 0.70 |
-| Hold-out landmark distance, median | ≤ 3.0 mm | ≤ 4.0 mm |
-| Surface measured | ≥ 60 % | ≥ 40 % |
-| Capture frames with a camera pose | ≥ 90 % | ≥ 75 % |
+| Absolute check strip error | ≤ 0.5 mm | ≤ 1.0 mm |
+| Largest per-view median absolute depth residual | ≤ 0.5 mm | ≤ 1.0 mm |
+| Largest regional depth p90 among reported nose, eyes, lips and chin observations | ≤ 1.0 mm | ≤ 2.0 mm |
+| Lowest per-view SSIM | ≥ 0.80 | ≥ 0.70 |
+| Largest applicable per-view median landmark residual | ≤ 3.0 mm | ≤ 4.0 mm |
+| Fraction of full-resolution vertices classed as measured | ≥ 60% | ≥ 40% |
+| Fraction of fitting frames with a registered camera pose | ≥ 90% | ≥ 75% |
 
-Everything else is grade C, for viewing only.
+All seven facts must meet a grade's limits. The higher passing grade wins. Missing, rejected or invalid
+required evidence prevents A and B. The remaining grade C allows viewing only. The grader evaluates the
+stored observations without an additional rounding step at the decision boundary. Some upstream
+observations already have finite reporting precision. Limits and reasons travel with the report.
 
-- **Missing evidence fails a limit.** For example, a graded region that no hold-out measured fails it.
-- **Facts are rounded** to four decimals before they are judged, so a reader re-checking the report agrees with it.
-- **The limits travel with the report**, together with the list of facts judged "at least", so a report stays
-  readable if the policy changes later. `contracts/verify.py` (C32 and C33) and `demo/test_twin.py` pin them.
-- **The viewer acts on the grade.** It states the grade's meaning, and it refuses to measure on a grade C twin.
+### When a distance is available
+
+- Only **grade A** permits the report to include numerical research chords. B and C suppress all such
+  measurements. Scale, QA and synthetic bench diagnostics may still have numbers in millimetres.
+- Each of the eight candidate template pairs requires two measured endpoints with confidence at least
+  0.5 and a positive finite straight-line distance. The report gives exclusions under `withheld_distances`.
+  The legacy key `nasal_tip_projection (sn–prn)` is a nasal base-to-tip chord. It differs from the
+  perpendicular projection used in the [R1 Goode ratio](clinical_photo_safety.md).
+- The viewer checks the GLB SHA-256 against the report, units, topology, coordinate ordering, current
+  grade limits, fractions, strip and per-view evidence. Missing WebCrypto leaves measurement disabled.
+  An asset digest mismatch raises a load error. Use HTTPS or localhost for the verification step.
+- Picking two points requires every vertex of both hit triangles to be measured and to meet the
+  confidence threshold. The landmark table checks the two exact vertices and verifies the displayed
+  chord against the report within 0.001 mm. That tolerance checks serialization consistency only.
+- Downloads retain file units. The viewer cannot prevent measurement in a third-party application.
+  A research grade does not authorize patient care or surgical planning.
+
+### Precision, recall and F-score on the synthetic bench
+
+`qa.bench` compares geometry in the scale-card frame without fitting a transform to the face.
+`MeshDistance` uses radius bounds to expand the search beyond a fixed number of nearest centroids
+and resolves degenerate triangles against their segments. The old nearest-24 shortcut could miss
+long triangles with more distant centroids.
+
+For each threshold **t = 0.5, 1.0 or 2.0 mm**, the worker reports vertex-weighted statistics.
+
+| Output | Definition |
+|---|---|
+| `accuracy_mm`, `precision` | For every reconstructed vertex, find the nearest reference triangle. Precision P is the fraction of these distances strictly below t. |
+| `reference_support` | Include reference vertices whose nearest reconstructed triangle contains no boundary vertex and is less than 5 mm away. The report gives both included and total reference counts. |
+| `completeness_mm`, `recall_in_footprint` | For the included reference vertices, use distances to the reconstructed surface. Recall R is the fraction strictly below t. This restricted denominator can omit large holes and remote errors. |
+| `f_score` | Harmonic mean 2PR/(P+R), with zero when both fractions are zero. Empty reference support produces null recall and F-score. |
+| `chamfer_mm` | Half the sum of the two directional means using the same restricted reference support. Empty support yields null. |
+| `surface_chord_residuals_mm` | Compare template chords with chords between the nearest reference surface points. These residuals cannot test independent anatomical landmark placement. |
+| `pronasale_error_mm` | Euclidean error of the most forward reconstructed nose vertex against the bench's reference tip. |
+
+In the earlier code, `f_score` held only P. Its values cannot be converted to current F-scores without
+the reverse-direction data. Report the reference support and both directions with any new F-score.
+None of these synthetic truth metrics enters the photograph-based grade.
 
 ### Repeatability
 
-`python -m plasticraft.twin compare TWIN TWIN [TWIN …]` reads repeat twins of one face. It aligns them rigidly (no
-scaling: size is part of what is compared) to their mean shape, on vertices that every twin measured, away from the
-border. It reports:
+`python -m plasticraft.twin compare TWIN TWIN [TWIN …]` accepts at least two independent captures of
+one face in one visit. Verify subject and visit identity before comparison. The command checks PLY digests,
+millimetre units, agreement between grade records and the recomputed grade. It requires identical triangle
+indices and finite geometry. A rigid fit to the mean shape uses common measured vertices at least four
+rings inside the boundary without rescaling. At least 100 common eligible vertices and a shared measured
+triangle are required.
 
-- the surface distance between every pair;
-- each vertex's RMS distance from its mean position, which also counts a point sliding along the surface;
-- the same per region;
-- every clinical distance with its SD and range;
-- the spread of size.
+The report includes bidirectional distances on common measured triangles, per-vertex RMS spread by
+region and scale spread. Chord means, sample SDs and ranges require eligible endpoints in **every**
+repeat. A low repeatability error alone cannot exclude a systematic bias.
 
-## 7. Results on the bench
+## 7. Historical synthetic benchmark
+
+**Archived experiment.** All figures in this section come from the previous four-run implementation,
+before the current checks on camera separation, local support, triangle contact, hold-out poses,
+worst-view grading and distance evaluation. The table preserves the earlier results for comparison.
+See the [current validation record](validation_zh.md) for the revised workflow. Re-running the current
+worker on the same seeds can give different geometry, scores, eligible measurements and grades.
 
 ### The bench
 
@@ -490,27 +573,23 @@ frame with nothing fitted, so scale and placement errors are part of every numbe
 | | Handheld 1 | Handheld 2 | Handheld 3 | Tripod |
 |---|---|---|---|---|
 | Surface error: median / 90th / 95th percentile (mm) | 0.079 / 0.56 / 0.92 | 0.079 / 0.59 / 0.95 | 0.079 / 0.53 / 0.89 | 0.066 / 0.49 / 0.88 |
-| F-score at 0.5 / 1 / 2 mm | 0.887 / 0.957 / 0.995 | 0.880 / 0.954 / 0.994 | 0.894 / 0.962 / 0.997 | 0.902 / 0.959 / 0.996 |
-| Chamfer distance, symmetric mean (mm) | 0.540 | 0.547 | 0.530 | 0.520 |
+| One-way precision at 0.5 / 1 / 2 mm (legacy field `f_score`) | 0.887 / 0.957 / 0.995 | 0.880 / 0.954 / 0.994 | 0.894 / 0.962 / 0.997 | 0.902 / 0.959 / 0.996 |
+| Historical Chamfer distance, restricted reference support (mm) | 0.540 | 0.547 | 0.530 | 0.520 |
 | Size error (similarity needed to match truth) | −0.042 % | −0.049 % | −0.026 % | +0.002 % |
 | Surface measured | 73.4 % | 71.1 % | 74.4 % | 81.1 % |
 | Measured vertices: median / 90th / 95th (mm) | 0.061 / 0.20 / 0.30 | 0.057 / 0.19 / 0.28 | 0.059 / 0.20 / 0.28 | 0.053 / 0.16 / 0.23 |
 | Inferred vertices: median / 90th (mm) | 0.33 / 1.30 | 0.35 / 1.31 | 0.34 / 1.21 | 0.48 / 1.37 |
 | 90th percentile by region: nose / eyes / lips / chin / cheeks / forehead (mm) | 0.66 / 0.50 / 1.34 / 0.12 / 0.14 / 0.44 | 0.58 / 0.54 / 1.38 / 0.12 / 0.14 / 0.50 | 0.52 / 0.50 / 1.20 / 0.12 / 0.16 / 0.53 | 0.53 / 0.45 / 1.20 / 0.12 / 0.11 / 0.39 |
-| Nasal bridge length n–prn / tip projection sn–prn, error (mm) | +0.03 / +0.07 | +0.09 / +0.02 | +0.01 / −0.07 | +0.14 / −0.01 |
-| Largest error of the eight clinical distances (mm) | 0.31 | 0.33 | 0.32 | 0.27 |
+| Surface chord residuals for n–prn and sn–prn (mm) | +0.03 / +0.07 | +0.09 / +0.02 | +0.01 / −0.07 | +0.14 / −0.01 |
+| Largest of eight nearest-surface chord residuals (mm) | 0.31 | 0.33 | 0.32 | 0.27 |
 | Check strip error over 120 mm (mm) | 0.019 | 0.092 | 0.099 | 0.031 |
 | Hold-out depth, median / worst graded region, 90th percentile (mm) | 0.059 / 0.36 (eyes) | 0.066 / 0.72 (lips) | 0.055 / 0.85 (lips) | 0.041 / 0.28 (eyes) |
 | Hold-out SSIM, median | 0.941 | 0.952 | 0.954 | 0.958 |
-| Grade | A | A | A | A |
+| Original grade using earlier medians | A | A | A | A |
 
-The *measured* vertices hold the precision: a 90th percentile of 0.16–0.20 mm. The *inferred* vertices carry the
-template between measured regions, and their error is several times larger. That is why the viewer shows provenance
-and why the grade counts it.
-
-For each clinical distance, the truth is taken between the points on the true surface closest to the twin's
-landmark vertices. So it checks the surface along the distance, not where the landmark sits on it. The vertex
-spread in the repeatability report covers sliding.
+In these historical runs the measured subset had smaller residuals than the inferred subset.
+Nearest-point comparison can hide displacement along the skin, especially at the rounded nasal tip.
+The historical per-chord residuals use nearest surface points without independent landmark annotations.
 
 ### Repeatability
 
@@ -522,15 +601,14 @@ measured in all four.
 | Surface distance between twins, median of the six pairs' medians | 0.13 mm |
 | Vertex spread (RMS from the mean position): median / 90th / 95th | 0.25 / 0.45 / 0.53 mm |
 | Vertex spread by region, median: nose / eyes / lips / chin | 0.26 / 0.33 / 0.27 / 0.14 mm |
-| Clinical distances, SD over the four twins | 0.05–0.35 mm (n–prn 0.25, sn–prn 0.29, al–al 0.21) |
+| Template chords, SD over the original four twins | 0.05–0.35 mm (n–prn 0.25, sn–prn 0.29, al–al 0.21) |
 | Size, spread against the mean shape | 0.19 % |
 
 The size spread is larger than the true size errors (−0.049 % to +0.002 %), because it is fitted on shape that
 differs slightly between twins.
 
-Clinical distances vary more between repeat twins (SD up to 0.35 mm) than their error against the true surface
-suggests. Their landmark vertices slide along the surface, and that sliding does not count as surface error. The SD
-from repeat captures is the figure to quote with a measurement.
+The original SDs describe repeat variation for one rigid head only. Applying them as patient uncertainty
+intervals would overlook pose, expression, acquisition and population differences.
 
 ### Against published numbers
 
@@ -549,12 +627,11 @@ mm with no alignment at all, but the numbers are not comparable:
 - the capture has 36 views, not 16;
 - the stills are taken closer.
 
-All the comparison says is that, on clean data, the method is not what limits accuracy. Real captures will be worse
-(section 8).
+These datasets and evaluation protocols differ too much to support a ranking.
 
-### Time
+### Historical runtime
 
-On a 4-core machine with 15 GB of memory, two twins at a time with two threads each, a twin takes 4.2–4.4 minutes:
+On a 4-core machine with 15 GB of memory, two twins at a time with two threads each, each earlier reconstruction took 4.2–4.4 minutes.
 
 | Stage | Time |
 |---|---|
@@ -571,30 +648,30 @@ RTX 3090.
 
 ## 8. Limitations
 
+Numerical examples below refer to the earlier experiment in section 7.
+
 1. **The bench is synthetic and has one subject.** It is a rigid head, rendered. It has no sway, breathing, blinks,
    expression changes or hair. It lacks the variety of real skin, and the phone's own computational photography:
    multi-frame HDR, local tone mapping, noise reduction, beauty filters. All of these matter, and errors on real
-   captures will be larger.
+   captures remain unquantified.
 2. **The head must not move relative to the card.** The card is on the chest. If the head turns relative to the
    torso during the minute of capture, the scene is not rigid, and the bench cannot show what that does. A
    headrest, a shorter capture, or a pose estimated per frame from the face itself would address it.
 3. **The template has limits.** Its mouth and nostrils are closed, so the inner nostrils, the mouth and the eyes
    themselves are not measured. Ears and the back of the head are outside it.
-4. **The lips are the weakest region.** Their 90th percentile is 1.2–1.4 mm, mostly on inferred vertices: the
-   vermilion has little texture, and the template's lip line carries it. The forehead's border with the hairline is
-   inferred too.
+4. **The lips were the weakest region in this experiment.** Their 90th percentile was 1.2–1.4 mm,
+   predominantly on inferred vertices. The forehead near the hairline also depended on inference.
 5. **The parallax gate under-reads** by up to a factor of two in places, and it can only judge textured pixels with
    parallax (section 6).
-6. **Some biases are systematic.** On all four twins, alar width (al–al) is 0.22–0.32 mm too wide and lower face
-   height (sn–gn) 0.24–0.31 mm too long. With one subject, the cause is not settled. The most prominent nasal point
-   lands 1.6–2.3 mm from the true pronasale, sliding over the tip's dome even though the surface there is accurate.
-   Point landmarks on a twin need definitions that do not hinge on one vertex.
+6. **Consistent offsets in the four historical runs.** Relative to the nearest-surface comparator, the al–al
+   chord was longer by 0.22–0.32 mm and sn–gn by 0.24–0.31 mm. The most prominent nasal point lay
+   1.6–2.3 mm from the reference pronasale. These offsets illustrate the risk of relying on a single vertex.
 7. **Scale depends on the print.** The strip cannot catch a sheet printed at the wrong size, so the 100 mm rule must
    be checked with a ruler. The card must also be flat: mount it on card stock.
 8. **The camera is assumed to stay one camera.** At 0.45 m a phone's wide aperture leaves only a few centimetres in
    focus. Autofocus and image stabilisation also change the intrinsics a little from frame to frame, while the
    pipeline assumes a single camera.
-9. **Time.** About 4 minutes of CPU per twin, at most two at a time on a 4-core, 15 GB machine.
+9. **Time and memory.** Measure the full pipeline on your hardware. The added geometry and contact checks change the workload.
 10. **Not a medical device.** Nothing here establishes clinical accuracy or safety.
 
 ## 9. Adapters and the way to clinical use
@@ -625,53 +702,61 @@ report's provenance:
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /v1/twins/protocol` | The protocol, the kit, the limits, the grades, and whether this server can reconstruct |
+| `GET /v1/twins/protocol` | Protocol, kit, limits, grades, worker availability and `synthetic_only` |
 | `POST /v1/twins` | `{case_ref, manifest}` → the twin, and the frames still to upload |
 | `PUT /v1/twins/{id}/frames/{file}` | One JPEG; its SHA-256 must match the manifest. 413 over 25 MiB, counted as the bytes arrive; 507 when the frame would leave the server's disk with less than 1 GiB free |
 | `POST /v1/twins/{id}/reconstruct` | Queue the job; 501 when this server has no reconstruction toolchain |
-| `GET /v1/twins[?case_ref=]` | Twins of the cases you can see |
+| `GET /v1/twins[?case_ref=]` | Role-filtered results within the tenant and granted cases |
 | `GET /v1/twins/{id}` | State, stage, progress, grade |
 | `GET /v1/twins/{id}/report` | `twin.json` |
 | `GET /v1/twins/{id}/files/{path}` | `twin.glb`, `twin_lod1.glb`, `twin_lod2.glb`, `twin.ply`, `textures/…`, `qa/…` |
 | `DELETE /v1/twins/{id}` | Erase the capture and the twin (surgeons) |
 
-- **The API server needs none of the reconstruction packages.** Without them it still accepts, checks and keeps
-  captures, and serves finished twins. A reconstruction request then gets 501, with the install line. The packages
-  are in `deploy/requirements-twin.txt`: NumPy, SciPy, OpenCV (contrib), pycolmap and MediaPipe, hash-locked for
-  CPython 3.12 on x86-64 Linux.
-- **Contracts.** `contracts/capture.schema.json` and `contracts/twin.schema.json`, with checks C23–C34 in
-  `contracts/verify.py`.
-- **Tests.**
-  - `demo/test_twin.py`: the contract against the server; and, with the toolchain, the camera model, the fixed
-    topology, quadrics on a sphere, the neighbourhood confidence rule, frame QC, JPEG headers, model files and
-    repeatability.
-  - `demo/test_twin_api.py`: the API end to end, with a stand-in reconstruction.
+An API-only deployment can serve existing twins, accept synthetic test imports and, where eligible,
+retain explicitly authorized case-record captures. The reconstruction route and temporary non-synthetic
+captures return HTTP 501 without an available worker. The shared gateway demo accepts only synthetic
+test inputs. See [access and retention](#consent-privacy-and-access).
+
+The schemas in `contracts/` describe the wire format. Runtime checks also enforce cross-field constraints,
+unique image digests, JPEG structure and evidence rules. Run the following from the repository root.
+
+```bash
+python -B contracts/verify.py
+(cd demo && python -B -m unittest -v test_twin test_twin_api test_twin_quality test_capture_quality test_surface_fidelity test_photo_preview)
+node --test demo/js/capture.test.mjs demo/js/twin_evidence.test.mjs
+```
+
+Numerical and worker-specific tests need their optional packages. API tests use a stand-in worker for
+job lifecycle checks. Exercise a real reconstruction separately.
 
 ## 11. Reproduce
 
-```bash
-pip install --require-hashes -r deploy/requirements-twin.txt
-```
+Use a clean CPython 3.12 environment on x86-64 Linux. The worker lock pins NumPy 2.5.5, SciPy 1.18.1,
+OpenCV contrib 5.1.0.95, pycolmap 4.2.1 and MediaPipe 0.10.32. Install only one OpenCV wheel in that
+environment. Software recorded in the historical demo report belongs to its original run.
+Debian-family system libraries include `libgl1`, `libglib2.0-0`, `libegl1` and `libgles2`.
+
+The bench renderer uses Node with Playwright and Chromium. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`
+to use an existing compatible Chromium executable, otherwise install Playwright's browser.
+Package installation and the first verified model download require network access.
 
 ```bash
-apt-get install libgl1 libglib2.0-0 libegl1 libgles2
-```
-
-```bash
+python -m pip install --require-hashes -r deploy/requirements-twin.txt
 python -m plasticraft.twin fetch-models
-```
-
-```bash
 python -m plasticraft.twin.bench --out bench1 --seed 1 --scenario handheld
-```
-
-```bash
 python -m plasticraft.twin run bench1/capture --out twin1 --truth bench1/truth
 ```
 
+For a repeatability study, generate additional captures and reconstruct each in a fresh output directory.
+Omit `--truth` outside a benchmark with a compatible reference. The earlier synthetic runs used handheld
+seeds 1, 2 and 3 plus tripod seed 1.
+
 ```bash
+for i in 2 3; do
+  python -m plasticraft.twin.bench --out "bench$i" --seed "$i" --scenario handheld
+  python -m plasticraft.twin run "bench$i/capture" --out "twin$i" --truth "bench$i/truth"
+done
 python -m plasticraft.twin compare twin1 twin2 twin3 --out compare.json
 ```
 
-Rendering the bench needs Node with Playwright and Chromium. The other three captures used `--seed 2` and `--seed 3`,
-and `--scenario tripod --seed 1`.
+The [uncalibrated preview instructions](photo_preview.md) cover the separate workflow without a printed kit.

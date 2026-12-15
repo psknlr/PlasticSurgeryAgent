@@ -104,6 +104,14 @@ class Store:
                     self._conn.execute("COMMIT")
 
     def run_lock(self, run_id: str) -> threading.RLock:
+        # Sibling tasks must serialize authorization, merge and approval on the same case.
+        rows = self._q("SELECT tenant_id,case_ref FROM runs WHERE run_id=?", (run_id,))
+        if rows:
+            return self.case_lock(rows[0]["tenant_id"], rows[0]["case_ref"])
+        return self.case_lock("unbound", run_id)
+
+    def case_lock(self, tenant: str, case_ref: str) -> threading.RLock:
+        run_id = canonical_json([tenant, case_ref])
         with self._lock:
             lock = self._run_locks.get(run_id)
             if lock is None:
@@ -206,8 +214,14 @@ class Store:
                 (run["run_id"], step, node, d, canonical_json(body), self._now()))
         return {"step": step, "node": node, "digest": d}
 
+    def revoke_previews(self, run_id: str) -> None:
+        """Keep historical step hashes but remove replay data containing withdrawable variants."""
+        self._x("UPDATE checkpoints SET data=NULL WHERE run_id=?", (run_id,))
+        self._x("UPDATE outbox SET status='revoked', updated_at=? WHERE run_id=? "
+                "AND status IN ('pending','pending_verification')", (self._now(), run_id))
+
     def last_checkpoint(self, run_id: str) -> Optional[dict]:
-        rows = self._q("SELECT * FROM checkpoints WHERE run_id=? ORDER BY step DESC LIMIT 1", (run_id,))
+        rows = self._q("SELECT * FROM checkpoints WHERE run_id=? AND data IS NOT NULL ORDER BY step DESC LIMIT 1", (run_id,))
         if not rows:
             return None
         r = rows[0]

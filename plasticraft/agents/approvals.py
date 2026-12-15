@@ -29,6 +29,8 @@ SIGNATURE_MAX_MINUTES = 30
 def approval_binding(run: dict) -> dict:
     draft = run.get("draft") or {}
     return {"run_id": run["run_id"], "revision": run["revision"], "snapshot_digest": run["snapshot"]["digest"],
+            "review_digest": digest(run.get("review")), "claims_digest": digest(run.get("claims", [])),
+            "content_digest": digest(draft),
             "draft_digest": draft.get("digest"), "draft_version": draft.get("version", 1),
             "purpose": "release_clinical_output"}
 
@@ -150,6 +152,28 @@ class ApprovalService:
                              "detail": "A signature may be valid for at most "
                                        f"{SIGNATURE_MAX_MINUTES} minutes."}, False
             exp_str = fmt_ts(exp)
+        if decision == "edit":
+            edits = body.get("edits")
+            if not isinstance(edits, list) or not edits or self.redraft is None:
+                return 400, {"error": "edits_required"}, False
+            ids = set(run["draft"]["claims_used"])
+            seen = set()
+            for edit in edits:
+                cid = edit.get("claim_id") if isinstance(edit, dict) else None
+                if not isinstance(cid, str) or cid not in ids or cid in seen:
+                    return 422, {"error": "invalid_edit_target"}, False
+                seen.add(cid)
+                action = edit.get("action")
+                # Measurements and patient summaries are derived from data. Operators can correct
+                # those data via a revision, remove a finding or attach an explicitly separate note.
+                if action == "remove" and set(edit) <= {"claim_id", "action"}:
+                    continue
+                if (action != "annotate" or set(edit) != {"claim_id", "action", "text", "reason"}
+                        or not all(isinstance(edit[k], str) and 0 < len(edit[k].strip()) <= 800
+                                   for k in ("text", "reason"))):
+                    return 422, {"error": "verified_finding_read_only",
+                                 "reason": "Correct the source in a new revision, remove the finding, "
+                                           "or add a clinician-only annotation with a reason."}, False
         record = {"decision": decision, "revision": run["revision"], "digest": expected, "signer": principal.user_id,
                   "at": self.clock.now_str(), "reason": body.get("reason", ""),
                   "signature": self.sign(principal, expected, purpose, exp_str)}
@@ -160,9 +184,6 @@ class ApprovalService:
                              run_id=run["run_id"], case_ref=run["case_ref"], detail={"digest": expected})
             return 200, {"decision": record}, True
         if decision == "edit":
-            edits = body.get("edits") or []
-            if not edits or self.redraft is None:
-                return 400, {"error": "edits_required"}, False
             new_draft = self.redraft(run, edits, principal)
             run["draft"] = new_draft
             record["new_digest"] = approval_digest(run)
@@ -238,31 +259,49 @@ class ApprovalService:
     def dispatch(self) -> list[dict]:
         """Deliver pending outbox rows; store one receipt per idempotency key; retry failures."""
         results = []
-        for row in self.store.outbox_pending():
-            dest = self.destinations.get(row["destination"])
-            if dest is None:
-                continue
-            try:
-                ack = dest.deliver(row["idempotency_key"], row["payload"])
-            except ConnectionError as exc:
-                status = "failed" if row["attempts"] + 1 >= MAX_ATTEMPTS else "pending"
-                self.store.outbox_mark(row["outbox_id"], status)
-                self.store.audit(action="outbox.retry" if status == "pending" else "outbox.failed",
-                                 actor="system:outbox", run_id=row["run_id"],
-                                 detail={"destination": row["destination"], "error": str(exc),
-                                         "attempt": row["attempts"] + 1})
-                results.append({"outbox_id": row["outbox_id"], "status": status, "error": str(exc)})
-                continue
-            receipt, created = self.store.receipt_put(
-                receipt_id=f"RCPT-{row['outbox_id']}", idempotency_key=row["idempotency_key"],
-                outbox_id=row["outbox_id"], run_id=row["run_id"], destination=row["destination"],
-                status="delivered", data=ack)
-            self.store.outbox_mark(row["outbox_id"], "delivered")
-            self.store.audit(action="outbox.delivered", actor="system:outbox", run_id=row["run_id"],
-                             detail={"destination": row["destination"], "receipt": receipt["receipt_id"],
-                                     "duplicate_at_destination": ack.get("duplicate"), "new_receipt": created})
-            results.append({"outbox_id": row["outbox_id"], "status": "delivered", "receipt": receipt["receipt_id"]})
-            if self.bus is not None:
-                self.bus.publish(row["run_id"], "outbox.delivered", {"destination": row["destination"],
-                                                                     "receipt": receipt["receipt_id"]})
+        for item in self.store.outbox_pending():
+            with self.store.run_lock(item["run_id"]):
+                # A concurrent retry or revocation may already have consumed this item.
+                row = next((r for r in self.store.outbox_for(item["run_id"])
+                            if r["outbox_id"] == item["outbox_id"]), None)
+                if row and row["status"] in ("pending", "pending_verification"):
+                    self._dispatch_one(row, results)
         return results
+
+    def _dispatch_one(self, row: dict, results: list[dict]) -> None:
+        run = self.store.get_run(row["run_id"])
+        if not run or run["state"] != RunState.RELEASED.value or run.get("preview_revoked_at"):
+            return
+        # Hold an old patient-facing message while the case is under active triage.
+        if row["destination"] == "patient_portal" and any(
+                e["case_ref"] == run["case_ref"] for e in self.store.list_escalations(
+                    run["tenant_id"], open_only=True)):
+            return
+        dest = self.destinations.get(row["destination"])
+        if dest is None:
+            return
+        try:
+            ack = dest.deliver(row["idempotency_key"], row["payload"])
+            if not isinstance(ack, dict) or ack.get("accepted") is not True:
+                raise ConnectionError("no positive acknowledgement")
+        except OSError as exc:
+            status = "failed" if row["attempts"] + 1 >= MAX_ATTEMPTS else "pending"
+            self.store.outbox_mark(row["outbox_id"], status)
+            self.store.audit(action="outbox.retry" if status == "pending" else "outbox.failed",
+                             actor="system:outbox", run_id=row["run_id"],
+                             detail={"destination": row["destination"], "error": str(exc),
+                                     "attempt": row["attempts"] + 1})
+            results.append({"outbox_id": row["outbox_id"], "status": status, "error": str(exc)})
+            return
+        receipt, created = self.store.receipt_put(
+            receipt_id=f"RCPT-{row['outbox_id']}", idempotency_key=row["idempotency_key"],
+            outbox_id=row["outbox_id"], run_id=row["run_id"], destination=row["destination"],
+            status="delivered", data=ack)
+        self.store.outbox_mark(row["outbox_id"], "delivered")
+        self.store.audit(action="outbox.delivered", actor="system:outbox", run_id=row["run_id"],
+                         detail={"destination": row["destination"], "receipt": receipt["receipt_id"],
+                                 "duplicate_at_destination": ack.get("duplicate"), "new_receipt": created})
+        results.append({"outbox_id": row["outbox_id"], "status": "delivered", "receipt": receipt["receipt_id"]})
+        if self.bus is not None:
+            self.bus.publish(row["run_id"], "outbox.delivered", {"destination": row["destination"],
+                                                                 "receipt": receipt["receipt_id"]})

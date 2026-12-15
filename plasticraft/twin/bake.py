@@ -3,7 +3,8 @@
 1. **Texture-space raster.** Every texel of the template's UV layout gets its surface point and normal.
 2. **Per-frame gains.** Phones drift in exposure and white balance between frames, so each frame gets an RGB
    gain, solved by least squares over texels seen by several frames (and kept near 1).
-3. **Two-band blending.** Low frequencies combine every frame that sees a texel (weights favour frontal, near,
+3. **Two-band blending.** First discard transient deep shadows and blown highlights using a per-texel
+   multi-view median after gain correction. Low frequencies combine the surviving views (weights favour frontal, near,
    sharp views away from the frame's border) with a weighted power mean of exponent -3, which leans towards the
    darker samples: a specular glint, bright in one or two frames only, barely moves it. High frequencies come
    from the single best frame whose local brightness is not a glint, so pores stay sharp and nothing ghosts.
@@ -41,13 +42,16 @@ class Baked:
     gains: dict[str, list[float]]
     sh: np.ndarray              # 9 × 3 lighting coefficients
     mask: np.ndarray            # T × T, texels the mesh covers
+    rejected_colours: int = 0  # sample count, not a texel count
 
     def to_dict(self) -> dict:
         return {"size": self.size, "covered_texels": int(self.mask.sum()),
                 "seen_fraction": round(float((self.coverage[self.mask] > 0).mean()), 4),
                 "gain_range": [round(float(min(min(g) for g in self.gains.values())), 4),
                                round(float(max(max(g) for g in self.gains.values())), 4)] if self.gains else None,
-                "sh_rgb_dc": [round(float(x), 4) for x in self.sh[0]]}
+                "sh_rgb_dc": [round(float(x), 4) for x in self.sh[0]],
+                "rejected_colours": self.rejected_colours,
+                "coverage": "textures/coverage.png: 255 = direct colour sample, 0 = unobserved or outside atlas"}
 
 
 def srgb_to_linear(u):
@@ -68,9 +72,13 @@ def interpolate(ras: raster.Raster, F: np.ndarray, values: np.ndarray) -> np.nda
     """Per-vertex values interpolated to every covered texel (others are zero)."""
     m = ras.mask
     out = np.zeros(ras.tri.shape + values.shape[1:], dtype=np.float64)
-    tri = F[ras.tri[m]]
-    b = ras.bary[m].astype(np.float64)
-    out[m] = sum(b[:, k, None] * values[tri[:, k]] if values.ndim > 1 else b[:, k] * values[tri[:, k]] for k in range(3))
+    # Bound gather scratch space independently of atlas height.
+    for start in range(0, len(m), 64):
+        sl = slice(start, start + 64)
+        tri = F[ras.tri[sl][m[sl]]]
+        b = ras.bary[sl][m[sl]].astype(np.float64)
+        out[sl][m[sl]] = sum(b[:, k, None] * values[tri[:, k]] if values.ndim > 1
+                             else b[:, k] * values[tri[:, k]] for k in range(3))
     return out
 
 
@@ -154,11 +162,15 @@ def delight(observed: np.ndarray, normals: np.ndarray, mask: np.ndarray, bands: 
     C = observed.reshape(-1, 3)[pick]
     coeff = np.zeros((SH_BANDS, 3))
     coeff[:bands] = np.linalg.lstsq(Y, C, rcond=None)[0]              # albedo folded in
-    shading = sh_basis(normals) @ coeff                               # T × T × 3
+    shading = np.empty(normals.shape, dtype=np.float64)
+    for start in range(0, len(normals), 64):
+        sl = slice(start, start + 64)
+        shading[sl] = sh_basis(normals[sl]) @ coeff
     # the albedo's absolute level is ambiguous with the light's: keep the photographs' level at median shading
-    s_norm = shading / np.maximum(np.median(shading[mask], axis=0), 1e-6)
-    albedo = observed / np.clip(s_norm, *limits)
-    return np.clip(albedo, 0, 1), coeff
+    shading /= np.maximum(np.median(shading[mask], axis=0), 1e-6)
+    np.clip(shading, *limits, out=shading)
+    np.divide(observed, shading, out=shading)
+    return np.clip(shading, 0, 1, out=shading), coeff
 
 
 # ------------------------------------------------------------------------------------------- visibility
@@ -170,20 +182,109 @@ def texel_visibility(cam: Camera, pose: Pose, V: np.ndarray, F: np.ndarray, P: n
     and the last fraction of a millimetre of geometric error there mix the occluder's colour into the sample,
     and a blend that leans towards darker samples would print that as a seam. The allowance grows with the
     surface's obliquity, so a surface does not occlude itself across the window."""
+    maps = _depth_maps(cam, pose, V, F, scale, margin)
+    return _visibility(maps, pose, P, cosang, margin, tolerance)
+
+
+def _depth_maps(cam, pose, V, F, scale, margin):
     ras, _, _ = raster.render_view(cam, pose, V, F, scale)
     c = cam.scaled(scale) if scale != 1.0 else cam
-    xy, z = c.project(pose.R, pose.t, P)
-    h, w = ras.depth.shape
     depth = np.where(np.isfinite(ras.depth), ras.depth, np.float32(1e30)).astype(np.float32)
     k = 2 * margin + 1
     nearest = cv2.erode(depth, np.ones((k, k), np.uint8))
+    return c, ras.depth, nearest
+
+
+def _visibility(maps, pose, P, cosang, margin, tolerance):
+    c, depths, nearest = maps
+    xy, z = c.project(pose.R, pose.t, P)
+    h, w = depths.shape
     inside = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h) & (z > 0)
     ix = np.clip(np.floor(xy[:, 0]).astype(np.int64), 0, w - 1)
     iy = np.clip(np.floor(xy[:, 1]).astype(np.int64), 0, h - 1)
     cs = np.clip(cosang, 0.2, 1.0)
     lateral = margin * np.sqrt(2.0) * z / c.f                  # the window's half-width on the surface, in mm
     allowance = tolerance + lateral * np.sqrt(1 - cs * cs) / cs
-    return inside & (z <= nearest[iy, ix] + allowance)
+    # A large obliquity allowance is for nearby pixels on this surface only. A
+    # directly occluding foreground surface or missing z-buffer sample still fails.
+    direct = depths[iy, ix]
+    return inside & np.isfinite(direct) & (z <= direct + tolerance) & (z <= nearest[iy, ix] + allowance)
+
+
+# OpenCV remaps uint8 frames into uint8. Preserve these exact samples in RAM and
+# apply the same float32 sRGB transfer via a lookup when a band needs linear RGB.
+_LINEAR = srgb_to_linear(np.arange(256, dtype=np.float32) / 255.0)
+
+
+def _linear(rgb):
+    return _LINEAR[rgb] if rgb.dtype == np.uint8 else rgb
+
+
+def _collect_frame(mesh, cam, pose, image, sharpness, points, normals):
+    """One depth render per frame. Bound projection and sampling arrays to a tile."""
+    maps = _depth_maps(cam, pose, mesh.positions, mesh.triangles, 0.5, 2)
+    colours, weights, where = [], [], []
+    for start in range(0, len(points), 131072):
+        sl = slice(start, start + 131072)
+        pm, nm = points[sl], normals[sl]
+        xy, z = cam.project(pose.R, pose.t, pm)
+        to_cam = pose.centre[None] - pm
+        dist = np.linalg.norm(to_cam, axis=1)
+        cosang = (nm * to_cam).sum(1) / dist
+        tv = _visibility(maps, pose, pm, cosang, 2, 1.0)
+        border = np.minimum.reduce([xy[:, 0], cam.width - xy[:, 0], xy[:, 1], cam.height - xy[:, 1]])
+        w = np.clip(cosang, 0, 1) ** 2 * (600.0 / dist) ** 2 * np.clip(border / 80.0, 0, 1) * sharpness
+        k = np.flatnonzero(tv & (cosang > 0.2) & (z > 0) & (border >= 0.5) & (w > 0))
+        if not len(k):
+            continue
+        col = raster.sample(image, xy[k])
+        valid = np.isfinite(col).all(1)
+        if not valid.any():
+            continue
+        k = k[valid]
+        rgb = col[valid, ::-1]
+        colours.append(rgb.astype(np.uint8) if image.dtype == np.uint8 else srgb_to_linear(rgb / 255.0))
+        weights.append(w[k].astype(np.float32))
+        where.append((k + start).astype(np.int32))
+    if not colours:
+        return None
+    return np.concatenate(colours), np.concatenate(weights), np.concatenate(where)
+
+
+def _reject_transients(samples, weights, where, gains, npts, chunk=65536) -> int:
+    """Suppress isolated colour contamination before the dark-biased power mean.
+
+    A dark strand crossing a cheek in one view would otherwise dominate even
+    dozens of good frames. Only act with at least three observations and a large
+    disagreement. Persistent dark features and single-view texels keep their
+    measured colour. Bound scratch memory independently of atlas resolution.
+    """
+    names = list(samples)
+    if len(names) < 3:
+        return 0
+    rejected = 0
+    for lo in range(0, npts, chunk):
+        hi = min(lo + chunk, npts)
+        values = np.full((len(names), hi - lo), np.nan, np.float32)
+        slices = []
+        for i, name in enumerate(names):
+            sl = slice(*np.searchsorted(where[name], [lo, hi]))
+            j = where[name][sl] - lo
+            slices.append((sl, j))
+            # Use linear luminance, consistent with the lighting fit and blend.
+            rgb = _linear(samples[name][sl]) * gains[i].astype(np.float32)
+            values[i, j] = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        enough = np.isfinite(values).sum(0) >= 3
+        if not enough.any():
+            continue
+        med = np.zeros(hi - lo, np.float32)
+        med[enough] = np.nanmedian(values[:, enough], axis=0)
+        for i, (sl, j) in enumerate(slices):
+            ref, src = med[j], values[i, j]
+            bad = enough[j] & (np.abs(src - ref) > 0.025) & ((src < ref / 3) | (src > 3 * ref))
+            rejected += int(bad.sum())
+            weights[names[i]][sl][bad] = 0
+    return rejected
 
 
 # ------------------------------------------------------------------------------------------- the bake
@@ -198,33 +299,26 @@ def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str,
     Nt = interpolate(ras, F, N)
     Nt /= np.maximum(np.linalg.norm(Nt, axis=-1, keepdims=True), 1e-9)
     pm, nm = P[mask], Nt[mask]
+    del P
     names = [n for n in images if n in poses]
 
     # per-frame samples and weights, kept only where the frame sees the texel
     samples, weights, where = {}, {}, {}
     for n in names:
-        p = poses[n]
-        xy, z = cam.project(p.R, p.t, pm)
-        to_cam = p.centre[None] - pm
-        dist = np.linalg.norm(to_cam, axis=1)
-        cosang = (nm * to_cam).sum(1) / dist
-        tv = texel_visibility(cam, p, mesh.positions, F, pm, cosang)
-        border = np.minimum.reduce([xy[:, 0], cam.width - xy[:, 0], xy[:, 1], cam.height - xy[:, 1]])
-        w = np.clip(cosang, 0, 1) ** 2 * (600.0 / dist) ** 2 * np.clip(border / 80.0, 0, 1) * sharpness.get(n, 1.0)
-        w = np.where(tv & (cosang > 0.2) & (z > 0), w, 0.0)
-        if not (w > 0).any():
-            continue
-        k = np.flatnonzero(w > 0)
-        col = raster.sample(images[n], xy[k]) / 255.0
-        col = srgb_to_linear(np.nan_to_num(col))[:, ::-1]               # BGR → RGB, linear
-        samples[n], weights[n], where[n] = col.astype(np.float32), w[k].astype(np.float32), k
+        frame_samples = _collect_frame(mesh, cam, poses[n], images[n], sharpness.get(n, 1.0), pm, nm)
+        if frame_samples is not None:
+            samples[n], weights[n], where[n] = frame_samples
+        del frame_samples
+    npts = len(pm)
+    del pm, nm
     names = list(samples)
+    if not names:
+        raise ValueError("no visible face colours in the usable views; check registration and framing")
     log(f"[bake] {len(names)} frames sampled")
 
     # exposure and white-balance gains: texels seen well by several frames tie the frames together
-    npts = len(pm)
     wmax = max(float(weights[n].max()) for n in names)
-    count = np.zeros(npts, int)
+    count = np.zeros(npts, np.int32)
     for n in names:
         count[where[n][weights[n] > 0.15 * wmax]] += 1
     sel = np.flatnonzero(count >= 3)
@@ -236,7 +330,7 @@ def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str,
         pos = np.searchsorted(where[n], sel)
         hit = (pos < len(where[n])) & (where[n][np.minimum(pos, len(where[n]) - 1)] == sel)
         dense_w[f, hit] = weights[n][pos[hit]]
-        dense_c[f, hit] = samples[n][pos[hit]]
+        dense_c[f, hit] = _linear(samples[n][pos[hit]])
     gains = np.ones((len(names), 3))
     for c in range(3):
         Cm = dense_c[:, :, c]
@@ -251,16 +345,18 @@ def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str,
             g /= np.exp(np.mean(np.log(g)))
         gains[:, c] = g
 
+    del count, sel, dense_w, dense_c, Cm, Wm
+    rejected = _reject_transients(samples, weights, where, gains, npts)
     # two-band blend: pass 1, the low band (weighted power mean, exponent POWER); pass 2, the high band
     T = size
     POWER = -3.0
-    flat = np.flatnonzero(mask.ravel())
+    flat = np.flatnonzero(mask.ravel()).astype(np.int32)
 
     feather_px = max(4.0, 12.0 * T / 2048)
 
     def frame(k, n):
         img = np.zeros((T * T, 3), np.float32)
-        img[flat[where[n]]] = samples[n] * gains[k][None].astype(np.float32)
+        img[flat[where[n]]] = _linear(samples[n]) * gains[k][None].astype(np.float32)
         w = np.zeros(T * T, np.float32)
         w[flat[where[n]]] = weights[n]
         img, w = img.reshape(T, T, 3), w.reshape(T, T)
@@ -275,12 +371,19 @@ def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str,
     acc = np.zeros((T, T, 3), np.float32)
     den = np.zeros((T, T), np.float32)
     for k, n in enumerate(names):
-        _, w, lowc = frame(k, n)
-        acc += w[..., None] * np.power(np.maximum(lowc, 1e-3), POWER)
+        img, w, lowc = frame(k, n)
+        del img
+        np.maximum(lowc, 1e-3, out=lowc)
+        np.power(lowc, POWER, out=lowc)
+        lowc *= w[..., None]
+        acc += lowc
         den += w
+        del w, lowc
     seen = den > 0
-    low = np.zeros_like(acc)               # texels no frame sees stay black (and outside the mask)
-    low[seen] = np.power(acc[seen] / np.maximum(den[seen], 1e-9)[:, None], 1.0 / POWER)
+    low = acc
+    low /= np.maximum(den, 1e-9)[..., None]
+    np.power(low, 1.0 / POWER, where=seen[..., None], out=low)
+    del acc
     lum = lambda c: c @ np.array([0.2126, 0.7152, 0.0722], np.float32)
     low_l = np.maximum(lum(low), 1e-4)
     best_w = np.zeros((T, T), np.float32)
@@ -289,28 +392,43 @@ def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str,
         img, w, lowc = frame(k, n)
         w_hi = np.where(lum(lowc) / low_l < 1.12, w, 0)
         better = w_hi > best_w
-        high[better] = (img - lowc)[better]
+        np.subtract(img, lowc, out=high, where=better[..., None])
         best_w[better] = w_hi[better]
+        del img, w, lowc, w_hi, better
+        del samples[n], weights[n], where[n]
+    del low_l, best_w
     cover = den
-    observed = np.clip(low + high, 0, 1)
+    low += high
+    observed = np.clip(low, 0, 1, out=low)
+    del low, high
 
     # occlusion, delighting, priors
     ao_v = vertex_occlusion(mesh.positions, F, N)
     ao = interpolate(ras, F, ao_v)
     ao = np.where(mask, ao, 1.0)
     albedo, coeff = delight(observed, Nt, mask & seen)
-    region = interpolate(ras, F, np.eye(len(topo.REGIONS))[mesh.region])
+    del Nt
     rough_by_region = np.array([0.42, 0.5, 0.36, 0.52, 0.44, 0.52, 0.55])   # nose, eyes, lips, chin, forehead, cheeks, other
-    spec_by_region = np.array([1.15, 0.9, 1.1, 1.0, 1.1, 1.0, 1.0])
-    roughness = region @ rough_by_region
-    specular = region @ spec_by_region
+    # Relative regional priors, scaled to the glTF specular texture's [0, 1] range.
+    spec_by_region = np.array([1.15, 0.9, 1.1, 1.0, 1.1, 1.0, 1.0]) / 1.15
+    # Keep the same one-hot interpolation and summation order in bounded strips.
+    roughness = np.empty(mask.shape, np.float32)
+    specular = np.empty(mask.shape, np.float32)
+    labels = np.eye(len(topo.REGIONS))[mesh.region]
+    for start in range(0, T, 64):
+        sl = slice(start, start + 64)
+        strip = raster.Raster(ras.tri[sl], ras.bary[sl], ras.depth[sl])
+        region = interpolate(strip, F, labels)
+        roughness[sl] = region @ rough_by_region
+        specular[sl] = region @ spec_by_region
+    del ras, strip, region
 
     def fill(a, w=None):
         return push_pull(a, (seen & mask).astype(np.float32) if w is None else w)
     out = Baked(T, fill(albedo).astype(np.float32), fill(observed).astype(np.float32), cover,
                 push_pull(ao.astype(np.float32), mask.astype(np.float32)), push_pull(roughness.astype(np.float32), mask.astype(np.float32)),
                 push_pull(specular.astype(np.float32), mask.astype(np.float32)), ao_v,
-                {n: [round(float(x), 5) for x in gains[k]] for k, n in enumerate(names)}, coeff, mask)
+                {n: [round(float(x), 5) for x in gains[k]] for k, n in enumerate(names)}, coeff, mask, rejected)
     return out
 
 

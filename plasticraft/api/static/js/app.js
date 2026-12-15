@@ -224,7 +224,7 @@ function renderBanner() {
     return h("div", { class: "esc-item" }, icon("alert", 16),
       h("strong", `${humanize(e.severity)} · ${e.case_ref}`),
       h("span", (ess.reasons || []).join(", ") || (ess.categories || []).map(humanize).join(", ") || e.source),
-      h("span", { class: "esc-state" }, e.state === "acknowledged" ? `acknowledged by ${e.acknowledged_by || "—"} at ${fmtTime(e.acknowledged_at)}` : e.state === "backup_notified" ? `backup notified · ${e.backup}` : `open · acknowledge by ${fmtTime(e.ack_deadline)}`),
+      h("span", { class: "esc-state" }, e.state === "acknowledged" ? `acknowledged by ${e.acknowledged_by || "—"} at ${fmtTime(e.acknowledged_at)}` : ["delivery_failed", "manual_required"].includes(e.state) ? "Delivery or acknowledgement failed · contact on-call service directly" : e.state === "backup_notified" ? `backup notified · ${e.backup}` : `open · acknowledge by ${fmtTime(e.ack_deadline)}`),
       h("div", { class: "spacer" }),
       (e.run_ids || []).length ? h("a", { class: "btn-link", href: `#/run/${e.run_ids[e.run_ids.length - 1]}` }, "Open run") : null,
       h("a", { class: "btn-link", href: "#/escalations" }, "Details"));
@@ -632,7 +632,7 @@ function renderReport() {
   const rev = pkt.review || {};
   const claims = Object.fromEntries((pkt.claims || []).map((c) => [c.claim_id, c]));
   const canSign = isSurgeon() && run.state === "PENDING_APPROVAL";
-  const canEdit = isClinician() && run.state === "PENDING_APPROVAL";
+  const canEdit = canSign;
 
   const sections = (d.sections || []).map((sec) => h("section", { class: "doc-sec" },
     h("h3", h("i", { class: `route-dot hue-${ROUTE_HUE[sec.route]}` }), sec.heading),
@@ -674,13 +674,21 @@ function findingRow(f, claim, canEdit) {
     claim && (claim.evidence_cards || []).length ? h("details", { class: "ev-details" }, h("summary", `${claim.evidence_cards.length} evidence card(s)`), claim.evidence_cards.map((c) => evidenceMini(c))) : null);
   const actions = canEdit ? h("div", { class: "f-actions" },
     h("button", { type: "button", class: "ghost tiny", onclick: () => {
-      const ta = h("textarea", { rows: 3 }, f.text);
-      const save = h("button", { type: "button", class: "primary tiny", onclick: () => decide("edit", { edits: [{ claim_id: f.claim_id, text: ta.value.trim() }] }) }, "Save edit");
-      const cancel = h("button", { type: "button", class: "ghost tiny", onclick: () => mount(li, textEl, meta, actions) }, "Cancel");
-      mount(li, ta, h("div", { class: "row gap" }, save, cancel, h("span", { class: "small muted" }, "Editing produces a new draft version and a new digest to sign.")));
-    } }, icon("pen", 12), "Edit"),
+      const ta = h("textarea", { rows: 3, maxlength: 800, placeholder: "Clinician-only annotation" }, f.clinician_note?.text || "");
+      const reason = h("textarea", { rows: 2, maxlength: 800, placeholder: "Reason for annotation" }, f.clinician_note?.reason || "");
+      const save = h("button", { type: "button", class: "primary tiny", onclick: () => {
+        if (!ta.value.trim() || !reason.value.trim()) return toast("Supply a note and a reason.", "warning");
+        decide("edit", { edits: [{ claim_id: f.claim_id, action: "annotate", text: ta.value.trim(), reason: reason.value.trim() }] });
+      } }, "Save note");
+      const cancel = h("button", { type: "button", class: "ghost tiny", onclick: () => mount(li, textEl, meta, note, actions) }, "Cancel");
+      mount(li, textEl, ta, reason, h("div", { class: "row gap" }, save, cancel),
+        h("p", { class: "small muted" }, "To correct a measurement, edit the source data. Notes stay separate from the measured value and patient summary."));
+    } }, icon("pen", 12), "Annotate"),
     h("button", { type: "button", class: "ghost tiny", onclick: () => { if (confirm("Remove this finding from the report?")) decide("edit", { edits: [{ claim_id: f.claim_id, action: "remove" }] }); } }, icon("x", 12), "Remove")) : null;
-  return mount(li, textEl, meta, actions);
+  const note = f.clinician_note ? h("div", { class: "callout tone-info" },
+    h("strong", "Clinician annotation · " + f.clinician_note.by), h("p", f.clinician_note.text),
+    h("p", { class: "small muted" }, "Reason: " + f.clinician_note.reason)) : null;
+  return mount(li, textEl, meta, note, actions);
 }
 
 function evidenceMini(c) {
@@ -723,7 +731,7 @@ function signPanel(run, pkt, canSign) {
     canSign ? h("div", { class: "sign-actions" },
       h("button", { type: "button", class: "primary", onclick: () => decide("approve", {}) }, icon("signature", 14), "Sign and release"),
       h("button", { type: "button", class: "ghost", onclick: () => { const r = prompt("Reason for rejecting this draft:"); if (r) decide("reject", { reason: r }); } }, icon("x", 14), "Reject")) :
-      run.state === "PENDING_APPROVAL" ? h("p", { class: "small muted" }, isClinician() ? "Only a surgeon can sign; you can edit findings." : "Read-only for this role.") : null,
+      run.state === "PENDING_APPROVAL" ? h("p", { class: "small muted" }, isClinician() ? "Only a surgeon can sign, annotate or remove findings." : "Read-only for this role.") : null,
     decisions.length ? h("div", {}, h("h4", "Decisions"), h("ul", { class: "decisions" }, decisions)) : null,
     outbox);
 }
@@ -874,10 +882,19 @@ function newRunDialog(caseRef) {
   const purposes = S.me.purposes || [];
   const purSel = h("select", {}, purposes.map((p) => h("option", { value: p }, humanize(p))));
   const checks = h("div", { class: "route-checks" }, routes.map((r) => h("label", {}, h("input", { type: "checkbox", value: r }), routeChip(r, S.meta))));
-  const q = h("textarea", { rows: 3, placeholder: "Clinical question (optional; de-identified before any model sees it)" });
+  const side = h("select", { "aria-label": "Simulation side" },
+    h("option", { value: "" }, "Surface only"), h("option", { value: "L" }, "Left"), h("option", { value: "R" }, "Right"));
+  const amount = h("input", { type: "number", min: 10, max: 150, step: 1, placeholder: "Volume in mL", "aria-label": "Illustrative volume (mL)" });
+  const scenario = h("div", { class: "field" }, h("span", "Optional R5 teaching simulation · no suggested volume"), side, amount);
+  const toggle = () => { scenario.hidden = !checks.querySelector('input[value="R5"]:checked'); };
+  checks.addEventListener("change", toggle);
+  const q = h("textarea", { rows: 3, placeholder: "Optional question · use synthetic details only" });
   const sync = () => {
     const c = S.cases.find((x) => x.case_ref === caseSel.value) || {};
     for (const cb of checks.querySelectorAll("input")) cb.checked = cb.value === (c.pathway || {}).route;
+    side.value = "";
+    amount.value = "";
+    toggle();
     if (c.default_purpose && purposes.includes(c.default_purpose)) purSel.value = c.default_purpose;
   };
   caseSel.addEventListener("change", sync);
@@ -885,7 +902,12 @@ function newRunDialog(caseRef) {
   const submit = async () => {
     const sel = [...checks.querySelectorAll("input:checked")].map((x) => x.value);
     try {
-      const r = await api.post("/v1/runs", { case_ref: caseSel.value, purpose: purSel.value, routes: sel.length ? sel : undefined, question: q.value.trim() || undefined }, { "Idempotency-Key": uid("IDEM") });
+      const options = {};
+      if (sel.includes("R5") && side.value) {
+        if (!amount.value || !amount.checkValidity()) return toast("Enter a simulation volume in the study range (10–150 mL).", "warning");
+        options.breast_scenario = { type: "fat_graft", side: side.value, volume_ml: Number(amount.value) };
+      }
+      const r = await api.post("/v1/runs", { options, case_ref: caseSel.value, purpose: purSel.value, routes: sel.length ? sel : undefined, question: q.value.trim() || undefined }, { "Idempotency-Key": uid("IDEM") });
       dlg.close(); dlg.remove();
       await loadCases();
       location.hash = `#/run/${r.run.run_id}`;
@@ -897,7 +919,7 @@ function newRunDialog(caseRef) {
     h("label", { class: "field" }, h("span", "Case"), caseSel),
     h("label", { class: "field" }, h("span", "Purpose"), purSel),
     h("div", { class: "field" }, h("span", "Pathways (up to three run in parallel)"), checks),
-    h("label", { class: "field" }, h("span", "Question"), q),
+    scenario, h("label", { class: "field" }, h("span", "Question"), q),
     h("p", { class: "small muted" }, "Authorization, consent and pathway status are checked before anything runs; denied routes are listed on the run."),
     h("div", { class: "row gap end" }, h("button", { type: "button", class: "ghost", onclick: () => { dlg.close(); dlg.remove(); } }, "Cancel"), h("button", { type: "submit", class: "primary" }, icon("play", 13), "Start run"))));
   document.body.appendChild(dlg);
@@ -1052,7 +1074,7 @@ async function renderPortal({ keepChat = false } = {}) {
         h("header", { class: "portal-head" }, h("h1", `Hello, ${S.me.display_name.replace(/ \(synthetic\)$/, "")}`),
           h("p", { class: "muted" }, caseInfo.title ? `${caseInfo.title}. ` : "", "Only results your care team has reviewed and signed appear here.")),
         openEsc.map((e) => h("div", { class: "callout tone-critical big" }, icon("alert", 20), h("div", {},
-          h("strong", "Your care team has been alerted"),
+          h("strong", "Simulation only. No real clinician has been contacted."),
           h("ul", ((e.guidance || {}).lines || []).map((l) => h("li", l))),
           h("p", { class: "contacts" }, ((e.guidance || {}).contacts || []).map((c) => h("span", icon("phone", 13), `${c.label}: ${c.value}`)))))),
         statusCards.length ? h("section", {}, h("h2", "Status"), statusCards) : h("p", { class: "muted" }, "Nothing in progress."),

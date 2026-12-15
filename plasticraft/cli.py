@@ -19,7 +19,7 @@ DEMO_START = "2026-12-01T11:00:00+08:00"
 
 def _system(args: argparse.Namespace):
     from .system import PlastiCraft
-    return PlastiCraft(db_path=getattr(args, "db", None) or ":memory:", sim_time=getattr(args, "time", None) or DEMO_START)
+    return PlastiCraft.from_environment(db_path=getattr(args, "db", None) or ":memory:", sim_time=getattr(args, "time", None) or DEMO_START)
 
 
 # -- chat REPL -------------------------------------------------------------------------------------------
@@ -196,6 +196,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         from .engine import main as engine_main
         return engine_main(argv[1:])
     args = ap.parse_args(argv)
+    if getattr(args, "fn", None) in (chat, tokens):
+        from .system import demo_mode
+        if not demo_mode():
+            print("The synthetic chat and token commands require demo mode.", file=sys.stderr)
+            return 2
     if not getattr(args, "fn", None):
         ap.print_help()
         return 2

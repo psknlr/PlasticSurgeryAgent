@@ -1,5 +1,5 @@
-// PlastiCraft at https://plasti.impf.ai — the Worker's answers, apart from the container the API runs in (index.js);
-// tested under Node (test/gate.test.mjs).
+// PlastiCraft's signed-in workspace (deploy.sh sets its hostname from SITE_URL) — the Worker's answers, apart from the
+// container the API runs in (index.js); tested under Node (test/gate.test.mjs).
 //
 //   /auth/…, /account/…   the TaoChronos console's sign-in, passed on to it through the service binding CONSOLE as
 //                         TaoChronos's own site passes it (cloud/site/src/account.js in psknlr/TaoChronos): the

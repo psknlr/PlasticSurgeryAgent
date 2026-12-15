@@ -84,6 +84,7 @@ class Supervisor:
         self.rule_planner = RulePlanner()
         self.planner = planner or self.rule_planner
         self.draft_model = draft_model or OfflineDraftModel()
+        self.models = {"planner": {"active": self.planner.name}, "draft": {"active": self.draft_model.name}}
         self.writer = writer or ReportWriter()
         self.limits, self.session_limits = limits, session_limits
         self.approvals.redraft = self._redraft
@@ -93,8 +94,18 @@ class Supervisor:
     # =========================================================================================
     # run creation
     # =========================================================================================
+    def close(self) -> None:
+        self._pool.shutdown(wait=True, cancel_futures=True)
+
     def create_run(self, principal: Principal, body: dict, *, idempotency_key: Optional[str] = None,
                    advance: bool = True) -> tuple[int, dict]:
+        with self.store.case_lock(principal.tenant_id, str((body or {}).get("case_ref") or "")):
+            status, result = self._create(principal, body, idempotency_key=idempotency_key)
+        if advance and status == 201 and result["run"]["state"] == S.RUNNING.value:
+            result["run"] = self.public(self.advance(result["run"]["run_id"]))
+        return status, result
+
+    def _create(self, principal: Principal, body: dict, *, idempotency_key: Optional[str]) -> tuple[int, dict]:
         body, stripped = strip_claimed_privileges(dict(body or {}))
         key = idempotency_key or body.get("idempotency_key")
         idem_scope = f"run:{principal.tenant_id}:{principal.user_id}:{key}" if key else None
@@ -127,7 +138,7 @@ class Supervisor:
             "budget": BudgetLedger.fresh(self._limits_from(options)), "branches": {}, "tasks": {}, "gaps": {},
             "findings": {}, "claims": [], "review": None, "draft": None, "decisions": [], "escalations": [],
             "issues": [], "quarantine": [], "rounds": [], "trace": [], "history": [], "events_applied": [],
-            "stripped_claims": stripped, "guidance": None, "stats": {"tool_calls": 0}, "tool_calls": [],
+            "models": copy.deepcopy(self.models), "stripped_claims": stripped, "guidance": None, "stats": {"tool_calls": 0}, "tool_calls": [],
         }
         # 1. access to the case (identity, institution, grant, ownership)
         reason = self._access_problem(principal, case)
@@ -150,6 +161,12 @@ class Supervisor:
             self._persist_new(run, idem_scope, "run.escalated", principal,
                               {"rules": [f.rule_id for f in findings]})
             return 201, {"run": self.public(run), "guidance": run["guidance"]}
+        active = self.escalations.for_case(principal.tenant_id, case_ref)
+        if active:   # routine work waits for the alert; the refusal is on the record
+            self.store.audit(action="run.refused", actor=principal.user_id, tenant_id=principal.tenant_id,
+                             case_ref=case_ref, detail={"error": "active_escalation",
+                                                       "escalation_id": active.get("escalation_id")})
+            return 409, {"error": "active_escalation", "guidance": active["guidance"]}
         # 3. purpose, consent, role and pathway deployment
         session = self._session_problem(principal, case_ref)
         if session:
@@ -175,8 +192,6 @@ class Supervisor:
         self._persist_new(run, idem_scope, "run.created", principal,
                           {"routes": run["routes"], "denied": run["denied_routes"],
                            "snapshot": run["snapshot"]["snapshot_id"]})
-        if advance:
-            run = self.advance(run_id)
         return 201, {"run": self.public(run)}
 
     def _limits_from(self, options: dict) -> BudgetLimits:
@@ -254,6 +269,10 @@ class Supervisor:
                 if run["state"] != S.RUNNING.value:
                     return run
                 case = self.cases(run["case_ref"])
+                if self.escalations.for_case(run["tenant_id"], run["case_ref"]):
+                    self._transition(run, S.CANCELLED, "open alert on this case; start fresh after resolution")
+                    self._save(run, "cancelled")
+                    return run
                 # Check case: re-verify access before every round; block immediately if it lapsed.
                 d = self.policy.recheck(run, case)
                 if not d.allowed:
@@ -279,7 +298,8 @@ class Supervisor:
                     return run
                 ledger.charge_round(note=f"round {len(run['rounds']) + 1}")
                 proposal, repair = self._propose(run, view)
-                rnd = {"n": len(run["rounds"]) + 1, "at": self.clock.now_str(), "planner": self.planner.name,
+                rnd = {"n": len(run["rounds"]) + 1, "at": self.clock.now_str(),
+                       "planner": self.rule_planner.name if repair else self.planner.name,
                        "proposal": proposal, "repair": repair, "action": proposal["action"], "calls": 0}
                 run["rounds"].append(rnd)
                 self._trace(run, "plan", f"round {rnd['n']}: {proposal['action']} — {proposal.get('rationale', '')}",
@@ -359,15 +379,20 @@ class Supervisor:
 
     def _propose(self, run: dict, view: dict) -> tuple[dict, Optional[dict]]:
         repair = None
+        failure = None
         try:
             proposal = self.planner.propose(view)
         except Exception as exc:  # noqa: BLE001 - a failing planner must not stop the safety logic
-            proposal = {"action": "invalid", "rationale": f"planner error: {type(exc).__name__}: {exc}"}
+            failure = type(exc).__name__
+            proposal = {"action": "invalid", "rationale": f"planner error: {failure}"}
         ok, why = self._validate(run, view, proposal)
         if not ok:
             fallback = self.rule_planner.propose(view)
             ok2, why2 = self._validate(run, view, fallback)
             repair = {"rejected": proposal, "reason": why, "fallback_valid": ok2}
+            run["models"]["planner"].setdefault("fallbacks", []).append({
+                "active": self.rule_planner.name if ok2 else "stop", "reason": failure or why,
+                "revision": run["revision"], "at": self.clock.now_str()})
             BudgetLedger(run["budget"]).note_repair()
             self.store.audit(action="planner.rejected", actor="system:policy", tenant_id=run["tenant_id"],
                              run_id=run["run_id"], detail={"reason": why, "planner": self.planner.name})
@@ -378,6 +403,9 @@ class Supervisor:
     def _validate(self, run: dict, view: dict, proposal: dict) -> tuple[bool, str]:
         if not isinstance(proposal, dict):
             return False, "proposal is not an object"
+        for key in ("branches", "questions"):
+            if not isinstance(proposal.get(key, []), list) or any(not isinstance(x, dict) for x in proposal.get(key, [])):
+                return False, f"invalid {key}"
         return self.policy.validate_proposal(
             proposal, run=run, pending_routes=view["runnable"],
             open_gaps={g["gap_id"]: g for g in view["open_gaps"]},
@@ -485,6 +513,11 @@ class Supervisor:
 
         flags: set[str] = set()
         for st in stages_for(view):
+            case_ref = job["case"]["case_ref"]
+            if self.escalations.for_case(job["tenant_id"], case_ref):
+                break
+            if route == "R7" and not self.policy.consent_ok(self.cases(case_ref), "image_generation")[0]:
+                break
             rec = stages_state.get(st.name) or {"status": "pending"}
             if rec["status"] in ("done", "skipped"):
                 continue
@@ -584,7 +617,10 @@ class Supervisor:
         for job, res in zip(jobs, results):
             for c in res["calls"]:
                 run["tool_calls"].append({**c, "revision": job["revision"], "task_id": job["task"]["task_id"]})
-            if job["revision"] != run["revision"] or run["state"] != S.RUNNING.value:
+            if job["route"] == "R7" and (run.get("preview_revoked_at") or
+                                         run["state"] in (S.ESCALATE.value, S.CANCELLED.value)):
+                self._purge_route(run, "R7", "result arrived after withdrawal")
+            if job["revision"] != run["revision"] or run["state"] != S.RUNNING.value or run.get("preview_revoked_at"):
                 run["quarantine"].append({
                     "task_id": job["task"]["task_id"], "route": job["route"], "revision": job["revision"],
                     "current_revision": run["revision"], "result_ids": [c["result_id"] for c in res["calls"]],
@@ -681,6 +717,21 @@ class Supervisor:
         esc = self.escalations.raise_alert(tenant_id=run["tenant_id"], case_ref=run["case_ref"],
                                            run_id=run["run_id"], findings=findings, source=source, lang=lang,
                                            observed_at=observed_at)
+        # Hold the case lock while invalidating all sibling drafts, including other conversations.
+        for other in self.store.list_runs(tenant_id=run["tenant_id"], case_ref=run["case_ref"], limit=-1):
+            if (other["run_id"] == run["run_id"] or other["state"] in (
+                    S.CANCELLED.value, S.RELEASED.value, S.REJECTED.value, S.ESCALATE.value)):
+                continue
+            other["draft"] = None
+            for task in other["tasks"].values():
+                if task["status"] == "active":
+                    task["status"] = "cancelled"
+            self._transition(other, S.CANCELLED, "case escalated; fresh authorization required")
+            self._save(other, "cancelled")
+        if run["state"] in (S.RELEASED.value, S.REJECTED.value, S.CANCELLED.value):
+            # A red flag sent to a run that has closed: the alert is the case's, the closed run's record is left as
+            # it is, and any new work needs a new run (see _refuse_batch).
+            return esc
         if esc["escalation_id"] not in run["escalations"]:
             run["escalations"].append(esc["escalation_id"])
         run["guidance"] = esc["guidance"]
@@ -763,24 +814,13 @@ class Supervisor:
             interp = self.draft_model.interpret(run=run, claims=claims, records=records)
         except Exception as exc:  # noqa: BLE001
             interp = []
+            run["models"]["draft"]["fallback"] = {"active": "offline-draft", "reason": type(exc).__name__}
             self._trace(run, "verify_merge", f"draft model unavailable ({type(exc).__name__}); none added")
         if interp:
             self._trace(run, "verify_merge", f"draft model proposed {len(interp)} interpretation(s)")
         claims += interp
-        outputs = self._all_outputs(run)
-        reviewer = IndependentReviewer(kg=self.kg, kb=self.kb)
-        stage_status = {r: run["branches"][r]["stages"] for r in run["routes"]}
-        reviewer.prepare(run=run, snapshot=run["snapshot"], records=records, outputs=outputs,
-                         stage_status=stage_status, known_ids=self._known_ids(outputs) | set(records))
-        review = reviewer.review(claims)
-        status_map = {"supports": ClaimStatus.SUPPORTED.value, "contradicts": ClaimStatus.CONTRADICTED.value,
-                      "insufficient": ClaimStatus.INSUFFICIENT.value}
-        for c in claims:
-            v = review["verdicts"][c["claim_id"]]
-            c["status"] = status_map[v["stance"]]
-            c["review"] = {"stance": v["stance"], "reasons": v["reasons"]}
-        run["claims"] = claims
-        run["review"] = review
+        review = self._review(run, claims, records)
+        run["claims"], run["review"] = claims, review
         caught = [r for r in review["removed"] if r.get("origin") == "draft_model"]
         self._trace(run, "verify_merge", f"reviewer: {review['counts']}; removed {len(review['removed'])}"
                     + (f" (caught {len(caught)} draft overreach)" if caught else ""))
@@ -796,26 +836,48 @@ class Supervisor:
                                                       f"(revision {run['revision']})")
             self._trace(run, "submit_review", f"draft {draft['digest'][:19]}… bound to snapshot; awaiting signature")
 
+    def _review(self, run: dict, claims: list[dict], records: dict) -> dict:
+        outputs = self._all_outputs(run)
+        reviewer = IndependentReviewer(kg=self.kg, kb=self.kb)
+        stage_status = {r: run["branches"][r]["stages"] for r in run["routes"]}
+        reviewer.prepare(run=run, snapshot=run["snapshot"], records=records, outputs=outputs,
+                         stage_status=stage_status, known_ids=self._known_ids(outputs) | set(records))
+        review = reviewer.review(claims)
+        status_map = {"supports": ClaimStatus.SUPPORTED.value, "contradicts": ClaimStatus.CONTRADICTED.value,
+                      "insufficient": ClaimStatus.INSUFFICIENT.value}
+        for c in claims:
+            v = review["verdicts"][c["claim_id"]]
+            c["status"] = status_map[v["stance"]]
+            c["review"] = {"stance": v["stance"], "reasons": v["reasons"]}
+        return review
+
+    def _checked_draft(self, run: dict) -> dict:
+        refs = {r["ref"] for r in run["snapshot"]["records"]}
+        records = {r["ref"]: r for r in self.records_for(run["case_ref"]) if r["ref"] in refs}
+        review = self._review(run, run["claims"], records)
+        # Retain adjudications only for the same conflict under the same frozen evidence.
+        resolved = {i["issue_id"]: i for i in run["issues"] if i["status"] == "resolved"}
+        if review["inputs_digest"] == run["review"]["inputs_digest"]:
+            for issue in review["issues"]:
+                old = resolved.get(issue["issue_id"])
+                if old and issue["text"] == old["text"]:
+                    issue.update(old)
+        run["issues"] = review["issues"]
+        run["review"] = review
+        return self.writer.write(run=run, case=self.cases(run["case_ref"]), claims=run["claims"],
+                                 review=review, findings=run["findings"])
+
     def _redraft(self, run: dict, edits: list[dict], principal: Principal) -> dict:
         by_id = {c["claim_id"]: c for c in run["claims"]}
         for e in edits:
-            c = by_id.get(e.get("claim_id"))
-            if c is None:
-                continue
-            c["clinician"] = {"edited": True, "by": principal.user_id, "at": self.clock.now_str(),
-                              "action": e.get("action", "replace"), "original_text": c["text"]}
-            if e.get("action") == "remove":
-                c["status"] = ClaimStatus.REJECTED.value
-                run["review"]["verdicts"][c["claim_id"]]["stance"] = "contradicts"
-                run["review"]["verdicts"][c["claim_id"]]["reasons"].append(f"removed by {principal.user_id}")
-            elif e.get("text"):
-                c["text"] = str(e["text"])[:800]
-                c["status"] = ClaimStatus.EDITED.value
-                if c.get("details", {}).get("patient_text") and e.get("patient_text"):
-                    c["details"]["patient_text"] = str(e["patient_text"])[:800]
-        draft = self.writer.write(run=run, case=self.cases(run["case_ref"]) or {"case_ref": run["case_ref"]},
-                                  claims=run["claims"], review=run["review"], findings=run["findings"])
-        draft["version"] = (run.get("draft") or {}).get("version", 1) + 1
+            claim = by_id[e["claim_id"]]
+            by = {"by": principal.user_id, "at": self.clock.now_str()}
+            mark = {"edited": True, "action": e["action"], **by}
+            if e["action"] == "annotate":
+                mark["note"] = {**by, "text": e["text"].strip(), "reason": e["reason"].strip()}
+            claim["clinician"] = mark
+        draft = self._checked_draft(run)
+        draft["version"] = run["draft"].get("version", 1) + 1
         return draft
 
     # =========================================================================================
@@ -827,35 +889,106 @@ class Supervisor:
             run = self.store.get_run(run_id)
             if run is None or run["tenant_id"] != principal.tenant_id:
                 return 404, {"error": "not_found"}
-            if not events:
+            if self._access_problem(principal, self.cases(run["case_ref"])):
+                return 403, {"error": "forbidden"}
+            if not isinstance(events, list) or not events:
                 return 400, {"error": "no_events"}
             for ev in events:
+                if not isinstance(ev, dict) or not isinstance(ev.get("payload", {}), dict):
+                    return 400, {"error": "invalid_event"}
                 ok, why = self.policy.can_append_event(principal, run, ev.get("type", ""))
                 if not ok:
                     return 403, {"error": "forbidden", "reason": why}
             ids = [str(ev.get("event_id") or "") for ev in events]
             if not all(ids):
                 return 400, {"error": "event_id_required", "detail": "each event needs a client-generated event_id"}
-            for ev in events:
-                poly = (ev.get("payload") or {}).get("polygon") if ev.get("type") == "region_confirm" else None
-                if poly is not None and not preview_tools.valid_polygon(poly):
-                    return 400, {"error": "invalid_payload",
-                                 "detail": "polygon must be 3 to 24 [x, y] points inside the photograph"}
-            dups = [i for i in ids if self.store.get_event(i)]
-            if dups and len(dups) == len(ids):
-                return 200, {"duplicate": True, "event_ids": dups, "run": self.public(run)}
-            if dups:
-                return 409, {"error": "partial_duplicate", "event_ids": dups}
-            if expected_revision is not None and int(expected_revision) != run["revision"]:
-                return 409, {"error": "stale_revision", "current_revision": run["revision"]}
-            if run["state"] in (S.RELEASED.value, S.REJECTED.value, S.CANCELLED.value):
-                return 409, {"error": "run_closed", "state": run["state"]}
-            applied = self._apply_events(run, principal, events)
-            self._save(run, "events")
+            stored = {i: e for i in dict.fromkeys(ids) if (e := self.store.get_event(i))}
+            if (len(stored) == len(ids) and len(set(ids)) == len(ids)
+                    and all(e["run_id"] == run_id for e in stored.values())):
+                return 200, {"duplicate": True, "event_ids": ids, "run": self.public(run)}
+            status, refusal = self._batch_problem(run, principal, events, ids, stored, expected_revision)
+            if status:
+                return self._refuse_batch(run, principal, [ev for ev, i in zip(events, ids) if i not in stored],
+                                          status, refusal)
+            withdrawing = any(ev["type"] == "withdrawal" for ev in events)
+            if withdrawing:
+                with self.store.transaction():
+                    applied = self._apply_events(run, principal, events)
+                    self._save(run, "events", in_tx=True)
+            else:
+                applied = self._apply_events(run, principal, events)
+                self._save(run, "events")
             resp_run = run
         if advance and resp_run["state"] == S.RUNNING.value:
             resp_run = self.advance(run_id)
         return 200, {"applied": applied, "run": self.public(resp_run)}
+
+    def _batch_problem(self, run: dict, principal: Principal, events: list[dict], ids: list[str],
+                       stored: dict[str, dict], expected_revision: Optional[int]) -> tuple[int, dict]:
+        """Why an authorized batch cannot be applied as a whole, as (status, body); (0, {}) when it can."""
+        for ev in events:
+            if ev.get("type") == "answer":
+                answer = ev.get("payload") or {}
+                gap = run["gaps"].get(answer.get("gap_id"))
+                if (not gap or gap.get("type") == "region_confirm" or
+                        answer.get("ref", gap.get("ref")) != gap.get("ref")):
+                    return 400, {"error": "answer_gap_mismatch"}
+                if gap.get("audience") == "clinician" and principal.role not in ("surgeon", "followup_staff"):
+                    return 403, {"error": "clinician_answer_required"}
+            poly = (ev.get("payload") or {}).get("polygon") if ev.get("type") == "region_confirm" else None
+            if poly is not None and not preview_tools.valid_polygon(poly):
+                return 400, {"error": "invalid_payload",
+                             "detail": "polygon must be 3 to 24 [x, y] points inside the photograph"}
+        if len(set(ids)) != len(ids):
+            return 409, {"error": "duplicate_event_in_batch"}
+        if any(e["run_id"] != run["run_id"] for e in stored.values()):
+            return 409, {"error": "event_id_conflict"}
+        if stored:
+            return 409, {"error": "partial_duplicate", "event_ids": [i for i in ids if i in stored]}
+        if expected_revision is not None and int(expected_revision) != run["revision"]:
+            return 409, {"error": "stale_revision", "current_revision": run["revision"]}
+        withdrawing = any(ev["type"] == "withdrawal" for ev in events)
+        if withdrawing and (len(events) != 1 or (events[0].get("payload") or {}).get(
+                "scope", "image_generation") not in ("image_generation", "all")):
+            return 400, {"error": "submit_image_withdrawal_separately"}
+        if not withdrawing and run["state"] in (S.RELEASED.value, S.REJECTED.value, S.CANCELLED.value):
+            return 409, {"error": "run_closed", "state": run["state"]}
+        return 0, {}
+
+    def _refuse_batch(self, run: dict, principal: Principal, events: list[dict], status: int,
+                      body: dict) -> tuple[int, dict]:
+        """Refuse a batch without dropping a red flag in it.
+
+        The batch is not applied, but its messages, flags and bedside observations are still scanned. A risk
+        statement raises the alert, or joins the open one, before the refusal goes back. This matters most for a run
+        that has closed: an alert cancels every other run on the case, so a later report can arrive at a closed run."""
+        findings = [f for ev in events for f in self._event_risk(ev.get("type", ""), ev.get("payload") or {})]
+        if not findings:
+            return status, body
+        closed = run["state"] in (S.RELEASED.value, S.REJECTED.value, S.CANCELLED.value)
+        esc = self._escalate(run, findings, source=f"event (batch refused: {body.get('error')})", lang=run["lang"])
+        if not closed:
+            self._save(run, "escalated")
+        self.store.audit(action="event.refused_risk_raised", actor=principal.user_id, tenant_id=run["tenant_id"],
+                         run_id=run["run_id"], case_ref=run["case_ref"],
+                         detail={"error": body.get("error"), "escalation_id": esc["escalation_id"],
+                                 "rules": [f.rule_id for f in findings],
+                                 "event_ids": [str(ev.get("event_id")) for ev in events]})
+        return status, dict(body, escalation_id=esc["escalation_id"], guidance=esc["guidance"])
+
+    @staticmethod
+    def _event_risk(et: str, payload: dict) -> list[RiskFinding]:
+        """The risk statements one event carries, scanned the same way whether or not the event is applied."""
+        if et == "observation":
+            obs = payload.get("observation") or {k: v for k, v in payload.items() if k != "title"}
+            return scan_observation(obs) if isinstance(obs, dict) else []
+        if et in ("message", "risk_flag"):
+            text = str(payload.get("text", ""))
+            found = scan_text(text, source=et) if text else []
+            if et == "risk_flag":
+                found.append(preset_flag(et, str(payload.get("note", ""))))
+            return found
+        return []
 
     def _apply_events(self, run: dict, principal: Principal, events: list[dict]) -> list[dict]:
         applied: list[dict] = []
@@ -878,7 +1011,7 @@ class Supervisor:
                             value = self._parse_option(payload.get("option") or (value if isinstance(value, str)
                                                                                   else ""))
                         payload["value"] = value
-                        payload.setdefault("ref", g.get("ref"))
+                        payload["ref"] = g.get("ref")
                         g["status"], g["answer"] = "answered", value
                         touched.append(("answer", g.get("ref"), None))
                         note = f"answered {g['gap_id']}"
@@ -911,7 +1044,7 @@ class Supervisor:
                 note = f"new {rec['kind']} {rec['ref']}"
             elif et == "observation":
                 obs = payload.get("observation") or {k: v for k, v in payload.items() if k != "title"}
-                risk += scan_observation(obs)
+                risk += self._event_risk(et, payload)
                 rec = self._register_record(run, principal, {"kind": "observation", "payload": obs,
                                                              "title": payload.get("title", "Bedside check")})
                 payload = {"ref": rec["ref"], "observation": obs}
@@ -921,14 +1054,12 @@ class Supervisor:
                     run["as_of"] = rec["first_seen_at"]
                 note = f"observation {rec['ref']}"
             elif et in ("message", "risk_flag"):
-                text = str(payload.get("text", ""))
-                found = scan_text(text, source=et) if text else []
-                if et == "risk_flag":
-                    found.append(preset_flag(et, str(payload.get("note", ""))))
+                found = self._event_risk(et, payload)
                 risk += found
                 note = f"{len(found)} risk finding(s)" if found else "recorded"
             elif et == "withdrawal":
-                note = self._withdraw(run, principal, payload)
+                # "all" is a legacy R7 event (all previews), not a general data erasure request.
+                note = self.withdraw_previews(principal, run["case_ref"], current=run)
             elif et == "cancel":
                 note = "cancelled"
             elif et == "rescope":
@@ -978,6 +1109,10 @@ class Supervisor:
         if touched:
             self._new_revision(run, touched)
         elif "issue_resolution" in types and run["state"] == S.REVIEW_REQUIRED.value:
+            if any(i["status"] == "resolved" for i in run["issues"]):
+                version = run["draft"]["version"]
+                run["draft"] = self._checked_draft(run)
+                run["draft"]["version"] = version + 1
             if all(i["status"] == "resolved" for i in run["issues"]):
                 self._transition(run, S.PENDING_APPROVAL, "all review issues resolved with recorded reasons")
                 self._trace(run, "submit_review", "issues resolved; awaiting signature")
@@ -1004,10 +1139,9 @@ class Supervisor:
     @staticmethod
     def _parse_option(option: str) -> dict:
         o = (option or "").lower()
-        if not o:
-            return {}
-        return {"mirrored": "yes" if o.startswith("mirrored") or " mirrored" in o and "not mirrored" not in o else "no",
-                "side": "right" if "right" in o else ("left" if "left" in o else None), "option": option}
+        side = {"not mirrored, right side": "right", "not mirrored, left side": "left"}.get(o.strip())
+        return {"mirrored": "no" if side else "yes" if o.strip() == "mirrored" else "unknown",
+                "side": side, "option": option}
 
     def _register_record(self, run: dict, principal: Principal, payload: dict) -> dict:
         n = self.store.next_counter(f"rec:{run['case_ref']}")
@@ -1027,33 +1161,48 @@ class Supervisor:
         self.store.put_case_record(rec)
         return rec
 
-    def _withdraw(self, run: dict, principal: Principal, payload: dict) -> str:
-        scope = payload.get("scope", "image_generation")
-        rec = {"at": self.clock.now_str(), "by": principal.user_id, "scope": scope}
-        run.setdefault("withdrawals", []).append(rec)
-        if "R7" in run["routes"] and scope in ("image_generation", "all"):
-            b = run["branches"]["R7"]
-            b["status"], b["note"] = "cancelled", "consent withdrawn; previews suppressed and not stored"
-            if run["findings"].get("R7"):
-                run["findings"]["R7"]["suppressed"] = True
-            run["routes"] = [r for r in run["routes"] if r != "R7"]
-            run["draft"] = None
-            for g in run["gaps"].values():
-                if g["route"] == "R7" and g["status"] in ("open", "asked"):
-                    g["status"] = "withdrawn"
-            for t in run["tasks"].values():
-                if t["route"] == "R7" and t["status"] == "active":
-                    t["status"] = "cancelled"
-            purged = self._purge_route(run, "R7", "consent for image generation withdrawn")
-            rec["purged"] = purged
-            self.store.audit(action="consent.withdrawn", actor=principal.user_id, tenant_id=run["tenant_id"],
-                             run_id=run["run_id"], case_ref=run["case_ref"], detail={"scope": scope, "purged": purged})
-            if not run["routes"]:
-                self._transition(run, S.CANCELLED, "consent for image generation withdrawn")
-            elif run["state"] in (S.PENDING_APPROVAL.value, S.REVIEW_REQUIRED.value):
-                self._transition(run, S.RUNNING, "consent withdrawn; draft rebuilt without previews")
-            return f"withdrawal recorded ({scope}); {purged} stored preview item(s) deleted"
-        return f"withdrawal recorded ({scope})"
+    def withdraw_previews(self, principal: Principal, case_ref: str, current: Optional[dict] = None) -> str:
+        """One revocation boundary for chat and events, including already signed illustrations."""
+        tenant = principal.tenant_id
+        with self.store.case_lock(tenant, case_ref), self.store.transaction():
+            case = self.cases(case_ref)
+            if (self._access_problem(principal, case) or not case or
+                    principal.role not in ("patient", "proxy", "surgeon")):
+                raise ValueError("not authorized to withdraw previews")
+            now = self.clock.now_str()
+            override = self.store.kv_get(f"case:{case_ref}") or {}
+            consents = copy.deepcopy(case.get("consents") or {})
+            previous = consents.get("image_generation") or {}
+            consents["image_generation"] = {"status": "withdrawn", "recorded_at": now, "by": principal.user_id,
+                                            "version": previous.get("version", 0) + 1}
+            self.store.kv_set(f"case:{case_ref}", {**override, "consents": consents})
+            total = 0
+            for saved in self.store.list_runs(case_ref=case_ref, tenant_id=tenant, limit=-1):
+                run = current if current and saved["run_id"] == current["run_id"] else saved
+                if "R7" not in run["branches"] or run.get("preview_revoked_at"):
+                    continue
+                run["preview_revoked_at"] = now
+                run.setdefault("withdrawals", []).append({"at": now, "scope": "image_generation",
+                                                         "by": principal.user_id})
+                total += self._purge_route(run, "R7", "consent for image generation withdrawn")
+                self.store.revoke_previews(run["run_id"])
+                run["claims"] = [c for c in run["claims"] if c["route"] != "R7"]
+                for task in run["tasks"].values():
+                    if task["route"] == "R7":
+                        task["status"] = "revoked"
+                for gap in run["gaps"].values():
+                    if gap["route"] == "R7":
+                        gap["status"] = "withdrawn"
+                run["branches"]["R7"]["status"] = "cancelled"
+                if run["state"] not in (S.RELEASED.value, S.REJECTED.value, S.CANCELLED.value, S.ESCALATE.value):
+                    run["draft"] = None
+                    self._transition(run, S.CANCELLED, "image generation consent withdrawn")
+                if run is not current:
+                    self._save(run, "withdrawal", in_tx=True)
+            self.store.audit(action="consent.withdrawn", actor=principal.user_id, tenant_id=tenant,
+                             case_ref=case_ref, detail={"scope": "image_generation", "purged": total,
+                                                       "channel": "event" if current else "conversation"})
+            return f"consent withdrawn; {total} stored preview item(s) deleted"
 
     def _purge_route(self, run: dict, route: str, reason: str) -> int:
         """Delete a route's stored outputs, tool results and artifacts, leaving tombstones for the audit trail."""
@@ -1081,7 +1230,10 @@ class Supervisor:
         return n
 
     def _resolve_issue(self, run: dict, principal: Principal, payload: dict) -> str:
-        reason = str(payload.get("reason", "")).strip()
+        if run["state"] != S.REVIEW_REQUIRED.value:
+            return "rejected: not in review"
+        reason = payload.get("reason")
+        reason = reason.strip() if isinstance(reason, str) else ""
         if not reason:
             return "rejected: a reason is required"
         for i in run["issues"]:
@@ -1211,6 +1363,8 @@ class Supervisor:
             return 429, {"error": "session_limit", "reason": "too many tasks for this run"}
         with self.store.run_lock(run["run_id"]):
             run = self.store.get_run(run["run_id"])
+            if not self._task_allowed(run, principal, route) or run["revision"] != int(envelope["revision"]):
+                return 409, {"error": "task_no_longer_permitted"}
             case = self.cases(run["case_ref"]) or {}
             grants = self.policy.tool_grants(principal=principal, route=route, purpose=run["purpose"],
                                              requested_tools=list(envelope.get("allowed_tools") or []),
@@ -1241,11 +1395,26 @@ class Supervisor:
             self._save(run, "task")
         return 201, {"task": task, "token": token}
 
+    def _task_allowed(self, run: dict, principal: Principal, route: str) -> bool:
+        case = self.cases(run["case_ref"])
+        if not case or self._access_problem(principal, case) or case.get("risk_flags"):
+            return False
+        return (route in run["routes"] and run["state"] not in (S.RELEASED.value, S.ESCALATE.value,
+                S.REJECTED.value, S.BLOCKED_AUTH.value, S.CANCELLED.value)
+                and not self.escalations.for_case(run["tenant_id"], run["case_ref"])
+                and route in self.policy.recheck(run, case).effective_routes)
+
     def task_call(self, principal: Principal, task_id: str, tool: str, inputs: dict, token: dict) -> tuple[int, dict]:
+        with self.store.run_lock(self._run_id_of(task_id) or "-"):
+            return self._task_call(principal, task_id, tool, inputs, token)
+
+    def _task_call(self, principal: Principal, task_id: str, tool: str, inputs: dict, token: dict) -> tuple[int, dict]:
         run = self._run_for_task(task_id)
         if run is None or run["tenant_id"] != principal.tenant_id:
             return 404, {"error": "task_not_found"}
         task = run["tasks"][task_id]
+        if not self._task_allowed(run, principal, task["route"]) or task.get("issued_to") != principal.user_id:
+            return 409, {"error": "task_no_longer_permitted"}
         if task["status"] != "active" or task["revision"] != run["revision"]:
             return 409, {"error": "task_not_active", "status": task["status"], "current_revision": run["revision"]}
         ledger = BudgetLedger(run["budget"])
@@ -1282,9 +1451,12 @@ class Supervisor:
                 self._trace(run, "check_results", f"late {body.get('tool')} result for revision {rev} quarantined")
                 self._save(run, "quarantine")
                 return 409, {"error": "stale_revision", "quarantined": True, "current_revision": run["revision"]}
+            if not self._task_allowed(run, principal, task["route"]) or task.get("issued_to") != principal.user_id:
+                return 409, {"error": "task_no_longer_permitted"}
             counter_key = "res:" + run["run_id"]
             rid = f"RES-{run['run_id']}-{self.store.next_counter(counter_key)}"
-            self.store.kv_set(f"result:{rid}", {"external": True, "task_id": task_id, "body": body})
+            self.store.kv_set(f"result:{rid}", {"external": True, "task_id": task_id, "body": body,
+                                                "run_id": run["run_id"], "route": task["route"]})
             task.setdefault("external_results", []).append(rid)
             self._save(run, "external_result")
             return 202, {"accepted": True, "result_id": rid,
@@ -1319,6 +1491,47 @@ class Supervisor:
             if run is None or run["tenant_id"] != principal.tenant_id:
                 return 404, {"error": "not_found"}
             before = run["state"]
+
+            def refuse(status: int, error: dict) -> tuple[int, dict]:
+                # A refused signature is audited like any other decision, whichever check refused it.
+                self.store.audit(action="decision.refused", actor=principal.user_id, tenant_id=run["tenant_id"],
+                                 run_id=run_id, case_ref=run["case_ref"],
+                                 detail={"status": status, "error": error.get("error")})
+                return status, error
+
+            if body.get("decision") in ("approve", "edit") and before == S.PENDING_APPROVAL.value:
+                ok, why = self.policy.can_sign(principal, run)
+                if not ok:
+                    return refuse(403, {"error": "forbidden", "reason": why})
+                if self.escalations.for_case(run["tenant_id"], run["case_ref"]):
+                    return refuse(409, {"error": "active_escalation"})
+                case = self.cases(run["case_ref"])
+                decision = self.policy.recheck(run, case)
+                if not decision.allowed or set(run["routes"]) != set(decision.effective_routes):
+                    return refuse(403, {"error": "authorization_changed"})
+                if (case or {}).get("risk_flags"):
+                    return refuse(409, {"error": "case_risk_flag"})
+                refs = {r["ref"]: r["digest"] for r in run["snapshot"]["records"]}
+                current = {r["ref"]: digest(r) for r in self.records_for(run["case_ref"]) if r["ref"] in refs}
+                if current != refs:
+                    return refuse(409, {"error": "evidence_changed"})
+                original = {c["claim_id"]: c for route in run["routes"] for c in self._route_claims(run, route)}
+                for claim in run["claims"]:
+                    if claim.get("origin") == "draft_model":
+                        continue
+                    source = original.get(claim["claim_id"])
+                    if not source or any(source.get(key) != claim.get(key)
+                                         for key in ("text", "details", "unit", "value", "sources", "label", "route")):
+                        return refuse(409, {"error": "finding_changed"})
+                if body["decision"] == "approve":
+                    check = copy.deepcopy(run)
+                    rebuilt = self._checked_draft(check)
+                    rebuilt["version"] = run["draft"].get("version", 1)
+                    if (digest(rebuilt) != digest(run["draft"]) or
+                            check["review"]["inputs_digest"] != run["review"]["inputs_digest"] or
+                            any(i["status"] != "resolved" for i in check["issues"])):
+                        return refuse(409, {"error": "review_changed",
+                                            "reason": "Recheck the evidence and rebuild the draft."})
             status, resp, changed = self.approvals.decide(run, principal, body, run.get("claims", []))
             if changed and run["state"] != before:
                 done = {"approve": "approved", "reject": "rejected"}.get(body.get("decision"), body.get("decision"))

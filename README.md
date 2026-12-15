@@ -2,8 +2,8 @@
 
 Supervised multimodal agents for plastic and reconstructive surgery. One supervisor coordinates seven clinical
 pathways: rhinoplasty, wound and flap follow-up, digital twins, facial motion, breast reconstruction, evidence and
-teaching, and aesthetic previews. Every result passes an independent review and a surgeon's signature before it
-leaves the system. You can work with it three ways:
+teaching, and aesthetic previews. Routine clinical reports require independent review and a surgeon's signature before
+release. Reconstruction files have separate access controls and do not constitute signed reports. You can work with it three ways:
 
 - **in conversation**: patients, proxies, clinicians, trainees and quality staff, in the terminal or the browser;
 - **through a REST API**: server-sent events, plus a task API for external workers;
@@ -11,11 +11,16 @@ leaves the system. You can work with it three ways:
   motion trajectories, evidence graphs and labelled previews, plus a 3D studio that renders skin realistically and
   metric 3D twins of the face reconstructed from phone photographs.
 
-It deploys to **https://plasti.impf.ai**, where people sign in with their impf.ai account (the TaoChronos console's
-accounts); see [Sign-in and deployment](#sign-in-and-deployment).
+The [public capture page](https://plasti.impf.ai/) runs face detection and preview generation in the browser.
+The clinical workspace and API require a separate [signed-in deployment](#sign-in-and-deployment).
 
-> **Research prototype.** Every case, person, image, record and passage in this repository is synthetic. Nothing
-> here establishes clinical accuracy or safety, and it is not a medical device. Outputs require clinician review.
+> **Research prototype.** The demo uses synthetic cases and passages, a public 3D reference scan, and simulated
+> notifications and write-back. Do not enter real patient data into the shared demo. Clinical accuracy and safety
+> have not been established. The offline study reader processes only files supplied locally.
+
+[三维重建验证记录](design/validation_zh.md) · [鼻整形评估修订](design/clinical_photo_safety.md) ·
+[临床流程复核](design/clinical_review_zh.md) · [Repeat the original 25 checks](tools/replay_review.py) ·
+[Offline study example](demo/study_example.json)
 
 ![Architecture](figures/architecture.svg)
 
@@ -64,6 +69,14 @@ python3 -m plasticraft chat --as syn-surgeon-lin --time 2026-12-01T09:00:00+08:0
 python3 -m plasticraft scenarios --all
 ```
 
+## Offline research replay
+
+Run `python -m plasticraft.study demo/study_example.json` to see a coded intake, time-limited retrieval and
+longitudinal outcome report. The optional `study` extra adds local image reading, scale calibration, mask comparison
+and paired landmark measurements. The CLI does not upload data or write to a case. The source labels, clinical
+authorization, annotations, reference masks and externally scored domains must come from the study team.
+[Manifest fields, limits and example commands](design/clinical_review_zh.md).
+
 ## 3D studio
 
 `#/studio` in the workspace implements the PlastiCraft 3D realism review on a public reference head scan:
@@ -83,76 +96,110 @@ vendored by `tools/vendor_3d.sh`, which pins versions and checksums.
 
 ## 3D twins from phone photographs
 
-A *twin* is a metric 3D model of a patient's face. It is reconstructed on the clinic's own CPU from about forty
-photographs taken with an ordinary phone, and it reports how far it can be trusted.
-[design/photo_to_twin.md](design/photo_to_twin.md) explains the design and what the 24 public projects in
-*Multi-view 3D reconstruction with a smartphone* contribute to it. It also reports the measured results.
+Choose a workflow based on the photographs you have. Both produce a **facial surface**. Hair, ears, the
+back of the head, teeth, nasal cavities and deeper anatomy are outside the fitted template. Neither workflow
+predicts a surgical result. A single photograph cannot provide the views these tools require.
 
-![The twin viewer showing a bench twin with its grade and evidence](design/figures/twin_viewer.jpg)
+| Available input | Entry point | Output and limits |
+|---|---|---|
+| Ordinary photographs without the printed kit | [Local preview](design/photo_preview.md) · `tools/photo_preview.py` | 3–12 JPEG or PNG views, ideally 5–9. Includes a frontal view and both obliques. A textured GLB with inferred geometry, normalized to unit extent. No metric grade or physical measurements. |
+| One lens, printed ChArUco card and separate 120 mm check strip | [Calibrated reconstruction](design/photo_to_twin.md) · `#/capture/<case>` or `python -m plasticraft.twin run` | Target 36 fitting photographs plus 3 independent validation views. Full and reduced GLBs, PLY, textures and an evidence report. Only verified grade A surfaces with sufficient local support can yield research distances. |
+| No new capture | `#/studio` or the seeded SYN-01 twin in demo mode | Public reference head or a historical synthetic reconstruction. Suitable for learning the controls and comparing material and shape. |
 
-- **Capture** (`#/capture/<case>`). Consent comes first. The printed kit has a ChArUco scale card and a separate
-  check strip (`tools/twin_kit.py`). The photographs are three rings of 12 stills at 0.45–0.7 m plus three
-  hold-outs, and each one is checked for sharpness and exposure as it arrives. The browser re-encodes every
-  photograph, which drops its EXIF, and hashes it. The server refuses a frame that still carries EXIF or that the
-  manifest does not name.
-- **Reconstruction** (`plasticraft/twin/`, one module per stage):
-  - frame quality, then camera poses with COLMAP (pycolmap) and the metric scale from the card;
-  - MediaPipe landmarks, which place one fixed-topology face template, so vertex *i* is the same anatomical point
-    on every twin;
-  - photometric refinement on quadric patches, then the appearance bake;
-  - export as GLB in three levels of detail, PLY and `twin.json`.
-- **Evidence and grade.** The hold-out photographs and the check strip never shape the twin. They set its grade (A,
-  B or C) against fixed limits on:
-  - the strip's error;
-  - depth and image similarity against the hold-out photographs;
-  - landmark distance;
-  - the share of frames the cameras registered;
-  - the share of the surface the photographs measured.
+**Protect the files.** A face can identify someone after EXIF removal. The browser sends each selected JPEG
+to the configured API. The shared gateway demo accepts declared synthetic test renders only. Its demo
+identities are shared. Never upload personal or patient photographs there. The two command-line workflows
+process files locally after installation and model download. Keep their inputs, outputs and working directories private.
 
-  Each vertex is marked *measured* or *inferred* and has a confidence.
-- **Viewer** (`#/twin/<id>`):
-  - six renderings: photoreal, as photographed, shape, confidence, provenance and regions;
-  - seven standard views;
-  - a measuring tool, which refuses a grade C twin;
-  - each hold-out photograph beside the twin rendered from the same camera, with their colour difference and the
-    parallax depth;
-  - the grade with its evidence.
+### Public, device-local capture · 网页采集
 
-  The demo seeds a finished twin for case SYN-01, so the viewer works without the toolchain.
+[Open PlastiCraft Face](https://plasti.impf.ai/) on a phone or desktop. Tap 语音提示 for Mandarin audio cues.
+Select 前置自拍 (front) or 后置拍摄 (rear) above the viewfinder. Quick capture starts with the front camera
+and preserves photos on a switch. Only the selfie preview is mirrored. Three-ring capture starts with the rear
+camera and keeps the same lens after the first accepted live shot to preserve the single-camera calibration.
+Quick capture prompts you to turn your head. The three-ring protocol asks the photographer to move instead.
+When framing and pose are stable, the indicator turns green and the page says “很好，可以了” once.
+Choose 用公开头模试建 to try five rendered thumbnails of a public head scan (a real person, CC BY 3.0). Only the demo scales
+those thumbnails to twice their original dimensions. Personal inputs retain the native resolution checks.
+The separate static app uses on-device detection,
+multi-view fitting and texture projection. Photos stay in this tab until the user saves a file.
+The GLB is an **unscaled, inferred surface**. For reconstruction with physical references, export a
+three-ring capture with three independent checks and run it on the private workstation.
+See [capture steps, limitations and build instructions](design/browser_capture_zh.md).
 
-The bench has exact ground truth: four synthetic phone captures of a public head scan, three handheld and one on a
-tripod. On it:
+### Private guided capture · 中文引导拍摄
 
-- the median surface error was 0.07–0.08 mm, and the 95th percentile 0.88–0.95 mm;
-- size was right to within 0.05 %;
-- every twin graded A, in about 4 minutes on a 4-core CPU.
+[Set up a single-session local capture station](design/guided_capture_zh.md) with the reconstruction dependencies
+and FastAPI. Start it from the repository root with `python -m plasticraft.twin.station --out ~/PlastiCraft-private`.
+Use the complete URL printed by the process. A phone on the LAN requires a trusted HTTPS connection.
+The Chinese UI offers pose feedback, optional steady-shot capture, full-size rechecking, targeted retakes,
+and a rotatable result. The browser sends frames to this workstation. Files stay there until the operator removes them.
+This is a separate local process and is not enabled on the shared demo.
 
-The bench has one subject who never moves, so it favours the method. The design note lists what it cannot show.
+New reconstructions recheck the camera distribution after registration. Insufficient coverage forces grade C.
+Even a global A cannot authorize unsupported nasal tip readings. Experimental profile refinement is off by default.
 
-The API server needs none of the reconstruction packages. Without them it still accepts and checks captures and
-serves finished twins, and it answers a reconstruction request with `501`. The worker's packages are NumPy, SciPy,
-OpenCV, pycolmap and MediaPipe (BSD and Apache-2.0), hash-locked for CPython 3.12 on x86-64 Linux. OpenCV and
-MediaPipe also load `libgl1`, `libglib2.0-0`, `libegl1` and `libgles2`. To install them, fetch the face landmark
-model (checked against its pinned SHA-256), render a bench capture and reconstruct it:
+### Calibrated capture and review
+
+1. Print the [kit](plasticraft/api/static/kit/plasticraft-capture-kit.svg) at actual size and verify its 100 mm
+   rule independently. Keep the subject still under diffuse illumination. At 45–70 cm take three rings of
+   12 photographs and reserve separate frontal, oblique and profile images. Use the [capture guide](design/photo_to_twin.md#4-capture)
+   for camera angles, consent and retake criteria.
+2. The worker needs at least 20 usable fitting images both before and after registration. It rejects duplicate
+   or nearly identical frames, verifies camera geometry, fits and refines the face, checks surface conflicts,
+   then bakes appearance. The report distinguishes geometric support from colour coverage.
+3. Open `#/twin/<id>` with WebGL 2. The nine camera presets include the nasal base, nose, eyes and lips.
+   Up to eight displays are available. Compare uses the same geometry under studio lighting and clay shading.
+   Use Confidence and Provenance for shape, and Colour source for photographed versus filled colour on new exports.
+   Older meshes can lack the latter attribute.
+4. **B and C are for viewing only.** A also requires matching geometry, units, SHA-256 and quality evidence.
+   Each endpoint must be directly supported with confidence ≥ 0.5. For a picked point, all three triangle vertices
+   have to pass. The values are straight-line chords between surface points. The template's nasal base-to-tip
+   chord is distinct from the perpendicular projection ratio in R1. A small surface residual cannot establish
+   the accuracy of an anatomical landmark.
+
+[Current validation notes](design/validation_zh.md) · [Grading, precision, recall and F-score](design/photo_to_twin.md#6-verification-and-grade)
+
+The [historical four-run benchmark](design/photo_to_twin.md#7-historical-synthetic-benchmark) used a single rigid
+public head. Its original median point-to-surface distances of 0.07–0.08 mm and four A grades belong to the
+earlier implementation. Its old `f_score` was one-way precision. Current reports separate precision, recall
+within the evaluated footprint and their harmonic mean. The older demo GLB is retained for illustration.
+On four bench captures, the current version graded A on all four. Its whole-face 95th percentile was 0.85–0.89 mm
+and its two-way F-score at 1 mm was 0.838–0.842. Each twin reported 0–2 of the 8 research chords, because the
+rest had an inferred endpoint. See [current bench results](design/photo_to_twin.md#current-bench-results).
+
+### Worker setup and local example
+
+The [worker lockfile](deploy/requirements-twin.txt) targets CPython 3.12 on x86-64 Linux with NumPy 2.5.5,
+SciPy 1.18.1, OpenCV contrib 5.1.0.95, pycolmap 4.2.1 and MediaPipe 0.10.32. Use an isolated environment with
+one OpenCV distribution. Linux system libraries include `libgl1`, `libglib2.0-0`, `libegl1` and `libgles2`.
+These commands assume the repository root. The first two steps use the network. The model download is
+verified against the pinned SHA-256.
 
 ```bash
-pip install --require-hashes -r deploy/requirements-twin.txt
-```
-
-```bash
+python -m pip install --require-hashes -r deploy/requirements-twin.txt
 python -m plasticraft.twin fetch-models
 ```
 
-```bash
-python -m plasticraft.twin.bench --out bench1 --seed 1 --scenario handheld
-```
+For a local preview, use only an authorized set of images. Use a new output filename.
 
 ```bash
+python tools/photo_preview.py --authorized --out preview.glb front.jpg left25.jpg left40.jpg right25.jpg right40.jpg
+python tools/offline_viewer/pack.py preview.glb review.html
+```
+
+For a calibrated synthetic example, install Node, Playwright and its Chromium browser for the bench renderer.
+Use fresh output directories for each capture. The truth directory is used only in evaluation.
+
+```bash
+python -m plasticraft.twin.bench --out bench1 --seed 1 --scenario handheld
 python -m plasticraft.twin run bench1/capture --out twin1 --truth bench1/truth
 ```
 
-Rendering the bench needs Node with Playwright and Chromium. To measure repeatability, reconstruct three captures
-of one face and run `python -m plasticraft.twin compare twin1 twin2 twin3`.
+The server can display existing twins without the worker. Reconstruction and temporary non-synthetic
+capture requests return HTTP 501 when the worker is unavailable. The capture page distinguishes storage
+from reconstruction. See [access and retention](design/photo_to_twin.md#consent-privacy-and-access) for
+temporary processing, case-record consent and deletion.
 
 ## Engineering kit
 
@@ -169,9 +216,10 @@ python3 -B verify.py
 
 | Directory | Contents | Result |
 |---|---|---|
-| [`demo/`](demo) | Scenario engine (`engine.py --list` shows all 23) and 73 unit tests. They cover the review gate on all seven routine pathways, risk priority, one receipt for duplicate approvals, revisions, access, tools, retrieval, the API, sign-in, this kit and the 3D twins: their contracts, their API and the reconstruction's maths. | 23 scenarios, 144 checks; 73 tests pass on Python 3.10, 3.11 and 3.13. Without FastAPI the 28 API, sign-in and twin API tests skip. Without the reconstruction packages the 8 twin maths tests skip, and without `jsonschema` one schema test skips. |
 | [`contracts/`](contracts) | Four JSON Schemas (task envelope, evidence card, capture manifest, twin report), four synthetic samples, and `verify.py` with 34 checks of timing, scope, versions, evidence status, captures and twins. Needs `jsonschema` 4.18 or later. | 34/34 |
 | [`design/`](design) | Candidate tools and stop conditions for the seven pathways, role instructions, 30 proposed integration tests, an index of 43 candidate projects with access and licence notes, and the photo-to-twin design. | — |
+| [Demo and tests](demo) | Workflow, review, delivery, retrieval, API, identity and offline study regressions. | 23 scenarios with 144 checks. Run discovery above for the current test count. API and image tests require their optional dependencies. |
+| [Independent replay](tools/replay_review.py) | Run from the repository root using `python -B tools/replay_review.py --strict`. This is also one test in the API suite. | 25 synthetic checks in groups A–H. |
 | [`figures/`](figures) | Editable SVGs: architecture, agent loop, retrieval. | — |
 
 ## Conversation
@@ -209,14 +257,14 @@ patient> Show me my results
     may ask you to complete a short breathing questionnaire.
 ```
 
-If a patient writes that they suddenly feel worse, safety guidance comes first, the care team is paged with the
-essentials only, and no tool runs. A backup clinician is paged when the deadline passes. Only a clinician can clear
-an alert.
+When a risk rule fires, safety guidance takes priority. The simulator records primary and backup delivery attempts
+separately from acknowledgement. A failed delivery or missed acknowledgement may require manual intervention.
+An unresolved alert blocks further routine work for that case. No real clinician is paged.
 
 ## REST API
 
-Identity comes only from the bearer token. Privileges claimed in a request body are ignored. These examples use the
-demo server and `jq`.
+The local demo uses bearer tokens. A configured gateway also requires server-verified account headers.
+The server ignores privileges claimed in a request body. The examples use the local demo and `jq`.
 
 ```bash
 B=http://127.0.0.1:8000
@@ -252,7 +300,7 @@ through a transactional outbox keyed by institution, task, revision, action, pay
 
 External workers receive a task envelope (see [`contracts/task_envelope.schema.json`](contracts/task_envelope.schema.json))
 and a signed token. The token grants only the tools that remain after intersecting user rights, policy, the task
-and resource grants. With the design's sample envelope, `photo.qc` 1.2.0 reports `no_scale` and the ruler retake
+and resource grants. With the design's sample envelope, `photo.qc` 1.4.0 reports `no_scale` and the ruler retake
 instruction, while any other tool is refused:
 
 ```json
@@ -264,7 +312,7 @@ instruction, while any other tool is refused:
 The browser workspace at `/` shows one view per run. Every view has the agent loop, evidence cut-off and audit
 trail, and the patient sees a separate portal. The pathway panels:
 
-- **R1** photographs with detected landmarks, photo quality and calibration, change since surgery, SCHNOS.
+- **R1** synthetic landmarks, image quality, in-plane calibration, signed offsets, perpendicular Goode projection and SCHNOS. [Scope and safety checks](design/clinical_photo_safety.md).
 - **R2** wound timeline with the evidence cut-off, calibrated areas per site, free-flap monitoring, patient reports.
 - **R3** surface-strain maps for each closure scenario, sensitivity, assumptions, prediction error against the observed scan.
 - **R4** displacement trajectories synchronised with the video frame, peaks per side, asymmetry index.
@@ -294,12 +342,24 @@ Credentials for Claude:
 ant auth login   # or set ANTHROPIC_API_KEY
 ```
 
-If a provider is unavailable or refuses, the system falls back to the rules and records the reason.
+If a provider is unavailable or refuses, the supervisor records the fallback. Model interpretations require review.
+The health endpoint distinguishes requested and configured providers. Per-run metadata also records fallbacks.
+When model adapters are enabled, startup skips the preloaded demo runs to avoid sending any requests during seeding.
 
 ## Sign-in and deployment
 
-At https://plasti.impf.ai a Cloudflare Worker ([`deploy/cloudflare`](deploy/cloudflare/README.md)) serves the
-workspace. Sign-in uses TaoChronos's console, which is also how chat.impf.ai signs people in:
+Two services, two hostnames:
+
+- **The public capture page** is served by [GitHub Pages](https://github.com/psknlr/PlasticSurgeryAgent/tree/gh-pages)
+  at [plasti.impf.ai](https://plasti.impf.ai/). The `gh-pages` branch holds a self-contained static site: the model
+  files, spoken cues, examples and guide. It has no clinical API. `python tools/build_browser.py --out dist --cname
+  plasti.impf.ai` rebuilds it from source. The MediaPipe runtime comes from its npm package, checked against npm's
+  integrity value, and the face model from the URL the twin worker pins. The guide and the public-scan sample come
+  from the `gh-pages` copy. Every file must match `web/facefit/assets.lock.json`. Publish `.nojekyll` and `CNAME` with it.
+- **The signed-in workspace** (the full app and API) runs on a [Cloudflare Worker](deploy/cloudflare/README.md) at a
+  hostname of its own, which you choose. Nothing in the repository names it: the deploy takes it from the repository
+  variable `SITE_URL` and deploys nothing until it is set, so it cannot take over plasti.impf.ai. Sign-in uses the
+  TaoChronos console.
 
 - **One account.** You sign in with the same impf.ai account as at console.impf.ai and chat.impf.ai. The sign-in page
   (`/signin`) offers a password, an emailed code, a passkey, recovery codes and password reset, using the console's
@@ -310,27 +370,29 @@ workspace. Sign-in uses TaoChronos's console, which is also how chat.impf.ai sig
   Worker's token (`PLASTICRAFT_GATEWAY_TOKEN`). Each request also names the signed-in account (`X-PC-Account`),
   which the Worker takes from the console and never from the browser.
 - **Who you are inside.** In demo mode, a signed-in person picks one of the synthetic identities. Otherwise
-  `PLASTICRAFT_ACCOUNTS` decides which PlastiCraft user each account is.
+  the gateway maps accounts to identities in the configured directory. The default non-demo directory, case
+  store and knowledge base are empty. A mapping alone cannot create a clinician account. Use separate databases.
 
-`.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs two repository secrets:
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the account the console runs in. The console must also list
-`https://plasti.impf.ai` in its `CONSOLE_ORIGIN`, and its Turnstile widget must list the hostname. The deployment
-README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thing locally with a stand-in console.
+`.github/workflows/deploy.yml` deploys from `main` once `ci.yml` passes. It needs the repository variable `SITE_URL`
+(`https://<workspace host>`) and two repository secrets, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, from the
+account the console runs in. The console must also list the workspace's origin in `CONSOLE_ORIGIN`, and its
+Turnstile widget must list the hostname. The deployment README covers each step, and
+`bash deploy/cloudflare/dev.sh` runs the whole thing locally with a stand-in console.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PLASTICRAFT_DB` | in memory | SQLite file for runs, audit, outbox and receipts |
-| `PLASTICRAFT_DEMO` | `1` | Demo endpoints: token directory, clock control, scenarios, synthetic capture |
+| `PLASTICRAFT_DEMO` | `1` | Use demo identities, cases, clock and endpoints. Setting 0 disables those fixtures. Institution adapters must be supplied separately. |
 | `PLASTICRAFT_SIGNING_SECRET` | random per process | HMAC key for approval signatures (a stand-in for the hospital's signing service) |
 | `PLASTICRAFT_TOKEN_SECRET` | random per process | HMAC key for scoped tool tokens |
 | `PLASTICRAFT_DEV_UNLOCKED` | off | Development only: skip the tool lockfile check. Tools without a passing self-test stay disabled. |
-| `PLASTICRAFT_TWIN_DIR` | a new temporary directory | Where captures, stage results and twins are kept |
+| `PLASTICRAFT_TWIN_DIR` | a new temporary directory | Private worker storage for captures, stage results and twins. Keep the root outside the static web tree. |
 | `PLASTICRAFT_TWIN_MODELS` | `~/.cache/plasticraft/twin` | Where `python -m plasticraft.twin fetch-models` puts the face landmark model |
 | `PLASTICRAFT_PLANNER`, `PLASTICRAFT_DRAFT_MODEL` | `rules`, `offline` | Model providers (see above) |
 | `PLASTICRAFT_GATEWAY_TOKEN` | off | Behind the sign-in gateway: answer only requests with this token in `X-PC-Gateway` and a signed-in account in `X-PC-Account` (32+ characters; the Worker sets it) |
-| `PLASTICRAFT_ACCOUNTS` | none | Outside demo mode behind the gateway: a JSON object mapping each impf.ai account to a PlastiCraft user, `{"usr_…": "U-SURG-01"}`; other accounts are refused |
+| `PLASTICRAFT_ACCOUNTS` | none | Outside demo mode behind the gateway: a JSON object mapping each impf.ai account to a user of the institution's directory, `{"usr_…": "<user id>"}`. Outside demo mode the directory starts empty (the synthetic `U-SURG-01` exists only in demo mode), so a mapping alone signs nobody in; other accounts are refused with `403 no_role` |
 
 `plasticraft serve` accepts `--host`, `--port`, `--db`, `--time` (simulated clock start) and `--no-seed`.
 
@@ -346,7 +408,9 @@ README covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thin
 | Claimed privileges are stripped; tools are the intersection of rights, policy, task and resource grants | `demo/test_access.py`, `demo/test_api.py` |
 | Tools without a self-test, or whose code differs from the approved lockfile, are disabled | `demo/test_tools.py` |
 | Retrieval reports contrary evidence and exceptions, and refuses out-of-scope, superseded and injected passages | `demo/test_retrieval.py` |
-| A twin's grade follows from its own facts under fixed limits, and a missing fact fails its limit. A capture is refused without consent to reconstruct, with a field the manifest does not define (a name, a place, a device serial), or with a frame that carries EXIF or that the manifest does not name. Only surgeons erase a twin | `demo/test_twin.py`, `demo/test_twin_api.py`, `contracts/verify.py` C23–C34 |
+| Frame checks, consent, clinical holds, role restrictions and capture retention | `demo/test_capture_quality.py`, `demo/test_twin_api.py`, `demo/js/capture.test.mjs` |
+| Pose, surface integrity, withheld measurements, camera and grade evidence | `demo/test_twin.py`, `demo/test_surface_fidelity.py`, `demo/test_twin_quality.py`, `demo/js/twin_evidence.test.mjs` |
+| Nonmetric preview and clinical photo safeguards | `demo/test_photo_preview.py`, `demo/test_clinical_photo_safety.py` |
 | Only signed-in impf.ai accounts reach the workspace and API; the server answers its gateway alone, and a browser cannot name the account | `demo/test_signin.py`, `deploy/cloudflare/test/gate.test.mjs` |
 
 ## Repository layout
@@ -364,9 +428,9 @@ plasticraft/            the package (engine: standard library only)
   api/                  FastAPI service, the web workspace and its sign-in page (static/)
 demo/  contracts/  design/  figures/    the engineering kit (see above)
 tools/                  vendor_3d.sh (the 3D studio's assets), twin_kit.py (the printed capture kit),
-                        twin_canonical_face.py (the twin's template topology)
+                        twin_canonical_face.py (template topology), photo_preview.py (nonmetric local preview)
 deploy/                 hashed lockfiles (requirements-twin.txt: the reconstruction worker's); cloudflare/: the
-                        plasti.impf.ai Worker, its tests and deploy script
+                        optional workspace Worker, its tests and deploy script
 Dockerfile              the API server's image, as the Worker runs it
 .github/workflows/      ci.yml (tests, the image), deploy.yml (Cloudflare, from main)
 ```

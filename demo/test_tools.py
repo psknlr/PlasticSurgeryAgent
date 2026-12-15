@@ -55,7 +55,7 @@ class SampleEnvelopeTests(unittest.TestCase):
         st, res = self.sysm.supervisor.task_call(staff, resp["task"]["task_id"], "photo.qc",
                                                  {"artifact_refs": ["SYN-02-PHOTO-01"]}, resp["token"])
         self.assertEqual(st, 200)
-        self.assertEqual(res["version"], "1.2.0")
+        self.assertEqual(res["version"], "1.4.0")
         self.assertTrue(res["provenance"]["inputs_digest"].startswith("sha256:"))
         item = res["output"]["items"][0]
         self.assertIn("no_scale", [i["code"] for i in item["issues"]])
@@ -77,3 +77,58 @@ class SampleEnvelopeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrowserBuildTests(unittest.TestCase):
+    """tools/build_browser.py takes the MediaPipe runtime only from a tarball npm vouches for."""
+
+    @staticmethod
+    def _build_module():
+        import importlib.util
+        from pathlib import Path
+        path = Path(__file__).resolve().parent.parent / "tools" / "build_browser.py"
+        spec = importlib.util.spec_from_file_location("build_browser_under_test", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    @staticmethod
+    def _tarball(files, link=None):
+        import io
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name, data in files.items():
+                info = tarfile.TarInfo("package/" + name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            if link:
+                info = tarfile.TarInfo("package/" + link)
+                info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+                tar.addfile(info)
+        return buf.getvalue()
+
+    def test_runtime_files_come_only_from_a_tarball_matching_the_published_integrity(self):
+        import base64
+        import hashlib
+        build = self._build_module()
+        files = {name: name.encode() * 3 for name in build.MEDIAPIPE["files"]}
+        blob = self._tarball(files)
+        build.MEDIAPIPE["integrity"] = "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode()
+        self.assertEqual(build.mediapipe_runtime(blob), files)
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            build.mediapipe_runtime(blob + b"\0")
+        linked = self._tarball({k: v for k, v in files.items() if k != "vision_bundle.mjs"}, link="vision_bundle.mjs")
+        build.MEDIAPIPE["integrity"] = "sha512-" + base64.b64encode(hashlib.sha512(linked).digest()).decode()
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            build.mediapipe_runtime(linked)
+
+    def test_the_browser_model_is_the_twin_workers_pinned_model(self):
+        import json
+        from pathlib import Path
+        from plasticraft.twin.models import MODELS
+        build = self._build_module()
+        lock = json.loads((Path(build.SOURCE) / "assets.lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(build.MODEL_URL, MODELS["face_landmarker.task"]["url"])
+        self.assertEqual(lock["face_landmarker.task"], MODELS["face_landmarker.task"]["sha256"])
+        self.assertTrue(set(build.MEDIAPIPE["files"]) <= set(lock))

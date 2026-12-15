@@ -21,12 +21,29 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ..schema import iter_errors
 from ..util import sha256_hex
 
 LOCKFILE = os.path.join(os.path.dirname(__file__), "registry.lock.json")
+
+
+@lru_cache(maxsize=None)
+def _implementation_digest(module: str) -> str:
+    """Pin local helper code and the numeric engines used by the registered functions."""
+    folder = Path(__file__).resolve().parent
+    extra = {"research": ["meshes"], "motion_tools": ["motion", "fixtures"],
+             "imaging": ["faces"], "preview": ["faces"], "wounds": ["clinical", "fixtures"]}
+    files = [folder / (module + ".py"), folder / "context.py", folder.parent / "geometry.py"]
+    if module == "knowledge":
+        files.extend(sorted((folder.parent / "retrieval").glob("*.py")))
+    if module == "wounds":
+        files.append(folder.parent / "risk.py")
+    files.extend(folder.parent / "synthetic" / (m + ".py") for m in extra.get(module, ()))
+    return sha256_hex("\n".join(p.read_text(encoding="utf-8") for p in files))
 
 
 class ToolInputError(Exception):
@@ -57,6 +74,9 @@ class ToolSpec:
 
     def source_digest(self) -> str:
         parts = []
+        owner = getattr(self.func, "__module__", "") or ""
+        if owner.startswith("plasticraft.tools."):
+            parts.append(_implementation_digest(owner.rsplit(".", 1)[-1]))
         for fn in (self.func, self.self_test):
             if fn is None:
                 continue

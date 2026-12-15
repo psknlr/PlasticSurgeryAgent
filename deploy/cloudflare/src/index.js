@@ -1,6 +1,7 @@
-// PlastiCraft at https://plasti.impf.ai — the Worker (gate.js: sign-in through the TaoChronos console, the pages, the
-// gate) and the Durable Object that starts the API's container (../../Dockerfile) on demand and forwards the signed-in
-// calls to it. Deployed by deploy.sh (.github/workflows/deploy.yml); README.md says what it needs.
+// PlastiCraft's signed-in workspace (deploy.sh sets its hostname from SITE_URL) — the Worker (gate.js: sign-in through
+// the TaoChronos console, the pages, the gate) and the Durable Object that starts the API's container
+// (../../Dockerfile) on demand and forwards the signed-in calls to it. Deployed by deploy.sh
+// (.github/workflows/deploy.yml); README.md says what it needs.
 //
 // One container serves everyone (one object, "main"): the demo's runs, reviews and escalations are shared by all who
 // sign in, and live in its memory — after SLEEP_AFTER without calls it sleeps, and wakes to the seeded demo again.

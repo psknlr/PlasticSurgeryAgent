@@ -101,6 +101,8 @@ def triangulate(cam: Camera, poses: list[Pose], uv: np.ndarray, refine: int = 10
         A.append(x * P[2] - P[0])
         A.append(y * P[2] - P[1])
     _, _, vt = np.linalg.svd(np.asarray(A))
+    if abs(vt[-1, 3]) < 1e-13:
+        return np.full(3, np.nan), np.inf
     X = vt[-1, :3] / vt[-1, 3]
     for _ in range(refine):
         J, r = [], []
@@ -126,7 +128,7 @@ def triangulate(cam: Camera, poses: list[Pose], uv: np.ndarray, refine: int = 10
         if np.linalg.norm(step) < 1e-9 * (1 + np.linalg.norm(X)):
             break
     res = [cam.project(p.R, p.t, X[None])[0][0] - obs for p, obs in zip(poses, uv)]
-    return X, float(np.sqrt(np.mean(np.square(res))))
+    return X, float(np.sqrt(np.mean(np.sum(np.square(res), axis=1))))
 
 
 def triangulate_robust(cam: Camera, poses: list[Pose], uv: np.ndarray, threshold_px: float = 2.0,
@@ -137,24 +139,39 @@ def triangulate_robust(cam: Camera, poses: list[Pose], uv: np.ndarray, threshold
     if n < min_views:
         return None, np.zeros(n, bool), np.inf
     best = (None, np.zeros(n, bool), np.inf)
-    pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
+    # Two coincident or nearly parallel rays cannot establish reliable depth,
+    # whatever their reprojection residual. Select a baseline in bearing space.
+    rr = np.stack([p.R for p in poses])
+    tt = np.stack([p.t for p in poses])
+    rays = np.einsum("nji,nj->ni", rr, np.column_stack((cam.undistort(uv), np.ones(n))))
+    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+    centers = np.stack([p.centre for p in poses])
+    angles_ok = np.abs(rays @ rays.T) < np.cos(np.radians(2.0))
+    pairs = [(i, j) for i in range(n) for j in range(i + 1, n)
+             if angles_ok[i, j] and not np.array_equal(centers[i], centers[j])]
     if len(pairs) > 60:
         rng = np.random.default_rng(0)
         pairs = [pairs[k] for k in rng.choice(len(pairs), 60, replace=False)]
     for i, j in pairs:
         X, _ = triangulate(cam, [poses[i], poses[j]], uv[[i, j]], refine=3)
-        err, depth = [], []
-        for p, obs in zip(poses, uv):
-            q, z = cam.project(p.R, p.t, X[None])
-            err.append(np.linalg.norm(q[0] - obs))
-            depth.append(z[0])
-        inl = (np.asarray(err) < threshold_px) & (np.asarray(depth) > 0)
-        if inl.sum() > best[1].sum() or (inl.sum() == best[1].sum() and np.mean(np.asarray(err)[inl]) < best[2]):
-            best = (X, inl, float(np.mean(np.asarray(err)[inl])) if inl.any() else np.inf)
+        if not np.isfinite(X).all():
+            continue
+        xc = rr @ X + tt
+        depth = xc[:, 2]
+        err = np.linalg.norm(cam.distort(xc[:, :2] / np.maximum(depth[:, None], 1e-12)) - uv, axis=1)
+        inl = (err < threshold_px) & (depth > 0)
+        count = inl.sum()
+        if count < min_views or count < best[1].sum() or not angles_ok[inl][:, inl].any():
+            continue
+        mean = float(err[inl].mean())
+        if count > best[1].sum() or mean < best[2]:
+            best = (X, inl, mean)
     X, inl, _ = best
     if X is None or inl.sum() < min_views:
         return None, inl, np.inf
     X, rms = triangulate(cam, [p for p, k in zip(poses, inl) if k], uv[inl])
+    if not np.isfinite(rms) or np.any((rr[inl] @ X + tt[inl])[:, 2] <= 0):
+        return None, inl, np.inf
     return X, inl, rms
 
 

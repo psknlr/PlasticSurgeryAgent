@@ -17,7 +17,7 @@ const CONSENT_TEXT = "The patient (or their proxy) agreed that the photographs m
 const SCOPE_TEXT = {
   reconstruction: "Build a 3D model of the face from the photographs (required)",
   case_record: "Keep the photographs and the model in the case record",
-  research: "Use them, de-identified, in research",
+  research: "Use them for the agreed research purpose",
   teaching: "Use them in teaching",
 };
 
@@ -45,15 +45,6 @@ function canvas(w, hh) {
   return c;
 }
 
-function grey(source, W, H) {
-  const g = canvas(W, H).getContext("2d", { willReadFrequently: true });
-  g.imageSmoothingQuality = "high";
-  g.drawImage(source, 0, 0, W, H);
-  const d = g.getImageData(0, 0, W, H).data, y = new Float32Array(W * H);
-  for (let i = 0, p = 0; i < y.length; i++, p += 4) y[i] = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-  return y;
-}
-
 /** Variance of OpenCV's 3 × 3 Laplacian ([2 0 2; 0 -8 0; 2 0 2]) over the image's interior. */
 function laplacianVar(y, W, H) {
   let s1 = 0, s2 = 0, n = 0;
@@ -66,42 +57,81 @@ function laplacianVar(y, W, H) {
   return n ? s2 / n - (s1 / n) ** 2 : 0;
 }
 
-/** The server's frame checks (plasticraft/twin/qc.py), run on the frame as it will be sent: the sharpness ratio
- * (the Laplacian's variance at half resolution over quarter resolution: blur removes fine detail first, while the
- * amount of texture in view largely cancels), the mean level and the fraction clipped white. */
+/** Approximate the worker on decoded JPEG pixels. Count clipped pixels at full size: downscaling first
+ * hides isolated highlights. Use 2x2 area means for focus; ignore an unpaired border for focus only. */
 export function measure(source, w, hh) {
-  const half = grey(source, Math.max(8, Math.round(w / 2)), Math.max(8, Math.round(hh / 2)));
-  const qW = Math.max(8, Math.round(w / 4)), qH = Math.max(8, Math.round(hh / 4));
-  const quarter = grey(source, qW, qH);
-  const fine = laplacianVar(half, Math.max(8, Math.round(w / 2)), Math.max(8, Math.round(hh / 2)));
-  const coarse = laplacianVar(quarter, qW, qH);
+  const g = source.getContext("2d", { willReadFrequently: true });
+  const W = Math.floor(w / 2), H = Math.floor(hh / 2), half = new Float32Array(W * H);
+  const qW = Math.floor(W / 2), qH = Math.floor(H / 2), quarter = new Float32Array(qW * qH);
   let sum = 0, hi = 0;
-  for (let i = 0; i < quarter.length; i++) { sum += quarter[i]; if (quarter[i] >= 254) hi++; }
-  return { sharpness: fine / Math.max(coarse, 1e-6), mean: sum / quarter.length, clipped: hi / quarter.length };
+  for (let row = 0; row < hh; row += 128) {
+    const d = g.getImageData(0, row, w, Math.min(128, hh - row)).data;
+    let i = 0;
+    for (let y = row; y < Math.min(hh, row + 128); y++) {
+      const base = Math.floor(y / 2) * W;
+      for (let x = 0; x < w; x++, i += 4) {
+        const v = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        sum += v;
+        if (v >= 254) hi++;
+        if (x < 2 * W && y < 2 * H) half[base + (x >> 1)] += v / 4;
+      }
+    }
+  }
+  for (let y = 0; y < qH; y++) {
+    for (let x = 0; x < qW; x++) {
+      const i = 2 * (y * W + x);
+      quarter[y * qW + x] = (half[i] + half[i + 1] + half[i + W] + half[i + W + 1]) / 4;
+    }
+  }
+  const sharpness = laplacianVar(half, W, H) / Math.max(laplacianVar(quarter, qW, qH), 1e-6);
+  return { sharpness, mean: sum / (w * hh), clipped: hi / (w * hh) };
 }
 
-const median = (v) => { if (!v.length) return null; const a = [...v].sort((x, y) => x - y); return a[a.length >> 1]; };
+/** Use only the training frames, never a validation view, to decide how sharp a training shot must be. */
+export function focusReference(shots) {
+  const a = shots.filter((x) => x.role === "capture").map((x) => x.qc.sharpness).sort((x, y) => x - y);
+  if (a.length < 3) return null;
+  return (a[(a.length - 1) >> 1] + a[a.length >> 1]) / 2 || 1;
+}
 
-/** What is wrong with a shot by the server's limits (empty when it is fine). ``ref`` is the median sharpness
- * ratio of the capture, as the server takes it (every photograph, hold-outs included), or null while there are
- * too few photographs to tell. */
 export function judge(qc, ref) {
   const out = [];
-  if (ref && qc.sharpness < SOFT * ref) out.push("blurred: hold still, let the camera focus, and take it again");
+  if (!qc.sharpness || (ref && qc.sharpness < SOFT * ref)) out.push("blurred: hold still, let the camera focus, and take it again");
   if (qc.clipped > CLIPPED) out.push("highlights clipped: soften or move the light");
   if (qc.mean < DARK) out.push("too dark: add light (no flash)");
   if (qc.mean > BRIGHT) out.push("too bright: less light, or move out of the sun");
   return out;
 }
 
-/** Re-encode (which drops EXIF), at most MAX_LONG on the long side, and check. */
-async function encode(source, w, hh) {
-  const k = Math.min(1, MAX_LONG / Math.max(w, hh)), W = Math.round(w * k), H = Math.round(hh * k);
-  const c = canvas(W, H), g = c.getContext("2d");
-  g.imageSmoothingQuality = "high";
-  g.drawImage(source, 0, 0, W, H);
-  const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("the browser could not encode the photograph"))), "image/jpeg", QUALITY));
-  return { blob, width: W, height: H, qc: measure(c, W, H), url: URL.createObjectURL(blob) };
+export function frameSize(w, h, limits) {
+  const k = Math.min(1, Math.min(MAX_LONG, limits.max_side_px) / Math.max(w, h));
+  const size = [Math.round(w * k), Math.round(h * k)];
+  if (Math.min(...size) < limits.min_side_px) throw new Error('Short side must be at least ' + limits.min_side_px + ' px after resizing. Use the full-resolution camera.');
+  return size;
+}
+
+async function encodedPhoto(file, limits) {
+  const bmp = await createImageBitmap(file);
+  try { return await encode(bmp, bmp.width, bmp.height, limits); }
+  finally { bmp.close(); }
+}
+
+/** Scale, re-encode without EXIF, check the JPEG we will actually send and release the large canvas. */
+async function encode(source, w, hh, limits) {
+  const [W, H] = frameSize(w, hh, limits);
+  const c = canvas(W, H), g = c.getContext("2d", { willReadFrequently: true });
+  try {
+    g.imageSmoothingQuality = "high";
+    g.drawImage(source, 0, 0, W, H);
+    const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("the browser could not encode the photograph"))), "image/jpeg", QUALITY));
+    if (blob.type !== "image/jpeg" || blob.size > limits.max_frame_bytes) throw new Error("The encoded frame must be a JPEG within the upload limit.");
+    const digest = await sha256(blob);
+    const decoded = await createImageBitmap(blob);
+    try {
+      g.drawImage(decoded, 0, 0);
+      return { blob, width: W, height: H, qc: measure(c, W, H), sha256: digest };
+    } finally { decoded.close(); }
+  } finally { c.width = 0; c.height = 0; }
 }
 
 async function sha256(blob) {
@@ -114,6 +144,7 @@ async function sha256(blob) {
 /** The capture workflow for one case. */
 export function capturePage(caseRef, { me }) {
   const root = h("div", { class: "capture" });
+  const session = api.token;
   const st = {
     step: 0, protocol: null, plan: [], mode: "camera",
     consent: { scope: new Set(["reconstruction"]), confirmed: false, at: null },
@@ -128,15 +159,26 @@ export function capturePage(caseRef, { me }) {
     st.stream?.getTracks().forEach((t) => t.stop());
     st.stream = null; st.imageCapture = null;
   };
-  // leaving the page (another route replaced it) releases the camera
-  const onHash = () => setTimeout(() => {
-    if (!root.isConnected) { stopCamera(); window.removeEventListener("hashchange", onHash); }
-  }, 0);
-  window.addEventListener("hashchange", onHash);
+  function clearShots() {
+    for (const x of st.shots) URL.revokeObjectURL(x.url);
+    st.shots = []; st.at = 0; st.size = null; st.resume = null;
+  }
+  // A role switch may detach the page even when the hash is unchanged.
+  const observer = new MutationObserver(() => {
+    if (!root.isConnected) {
+      observer.disconnect();
+      st.upload?.abort();
+      stopCamera();
+      clearShots();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
 
   const go = (i) => { if (i !== 2) stopCamera(); st.step = i; render(); };
   const kept = () => st.shots.filter((x) => x.role !== "skip");
-  const captureCount = () => kept().filter((x) => x.role === "capture").length;
+  const usable = () => kept().filter((x) => x.role === "capture" && !x.issues?.length).length;
+  const available = () => st.protocol.toolchain?.available === true;
+  const syntheticOnly = () => st.protocol.synthetic_only === true;
   const views = () => new Set(kept().filter((x) => x.role === "holdout").map((x) => x.view));
 
   function render() {
@@ -147,18 +189,40 @@ export function capturePage(caseRef, { me }) {
 
   // ---------------------------------------------------------------- 1 consent
   function consentStep() {
-    const next = h("button", { type: "button", class: "primary", disabled: !st.consent.confirmed || null, onclick: () => { st.consent.at = new Date().toISOString(); go(1); } },
-      "Continue", icon("send", 13));
+    if (syntheticOnly()) {
+      const next = h("button", { type: "button", class: "primary", disabled: !st.consent.confirmed,
+        onclick: () => go(1) }, "Continue", icon("send", 13));
+      return h("div", { class: "capture-card" },
+        h("h2", "Shared demo · synthetic images only"),
+        h("div", { class: "callout tone-warning" }, icon("alert", 14),
+          "Never upload personal or patient photographs, even with consent. Other demo users may see the files and results."),
+        h("p", "Use synthetic test renders only. Uploaded files stay on the shared server until deletion."),
+        !available() ? h("p", "Reconstruction is unavailable here. This server can store a synthetic test capture only.") : null,
+        h("label", { class: "check strong" }, h("input", { type: "checkbox", checked: st.consent.confirmed,
+          onchange: (e) => { st.consent.confirmed = e.target.checked; next.disabled = !e.target.checked; } }),
+          "I confirm that all images are synthetic test renders and contain no patient photographs."),
+        h("div", { class: "capture-actions" }, h("a", { class: "btn-link ghost", href: "#/case/" + caseRef }, "Cancel"), next));
+    }
+    const allowed = () => available() || st.consent.scope.has("case_record");
+    const next = h("button", { type: "button", class: "primary", disabled: !st.consent.confirmed || !allowed() || null,
+      onclick: () => { st.consent.at ??= new Date().toISOString(); go(1); } }, "Continue", icon("send", 13));
+    const confirmation = h("input", { type: "checkbox", checked: st.consent.confirmed, onchange: (e) => {
+      st.consent.confirmed = e.target.checked; next.disabled = !e.target.checked || !allowed(); } });
     return h("div", { class: "capture-card" },
       h("h2", "Consent"),
-      h("p", "A 3D twin is built from about forty photographs of the face. They are processed on this site's own server, never by a third party."),
+      h("p", "This research prototype uses about 40 photographs. Face photographs, 3D models and validation images can identify the subject even after location and device metadata are removed."),
+      !available() ? h("div", { class: "callout tone-warning" }, icon("alert", 14),
+        "Reconstruction is unavailable on this server. Temporary uploads are disabled. Only store photographs here if the patient independently agreed to case-record retention.") : null,
+      h("p", { class: "small" }, "With case-record consent, the server keeps the files until manual deletion. Otherwise, it discards original frames after reconstruction and clears temporary results or interrupted jobs after one hour. Active jobs are exempt until they finish."),
       h("fieldset", { class: "capture-scopes" }, h("legend", "The patient agreed to"),
         Object.entries(SCOPE_TEXT).map(([k, t]) => h("label", { class: "check" },
           h("input", { type: "checkbox", checked: st.consent.scope.has(k), disabled: k === "reconstruction" || null,
-            onchange: (e) => { e.target.checked ? st.consent.scope.add(k) : st.consent.scope.delete(k); } }), t))),
-      h("label", { class: "check strong" }, h("input", { type: "checkbox", checked: st.consent.confirmed, onchange: (e) => {
-        st.consent.confirmed = e.target.checked; next.disabled = !e.target.checked; } }),
-        "The patient, or their proxy, gave this consent to me today."),
+            onchange: (e) => {
+              e.target.checked ? st.consent.scope.add(k) : st.consent.scope.delete(k);
+              confirmation.checked = st.consent.confirmed = false;
+              st.consent.at = null; next.disabled = true;
+            } }), t))),
+      h("label", { class: "check strong" }, confirmation, "The patient, or their proxy, gave this consent to me today."),
       h("p", { class: "small muted" }, `Recorded by ${me.display_name} (${me.user_id}) when you continue.`),
       h("div", { class: "capture-actions" }, h("a", { class: "btn-link ghost", href: `#/case/${caseRef}` }, "Cancel"), next));
   }
@@ -166,6 +230,15 @@ export function capturePage(caseRef, { me }) {
   // ---------------------------------------------------------------- 2 kit
   function kitStep() {
     const p = st.protocol;
+    if (syntheticOnly()) {
+      return h("div", { class: "capture-card" },
+        h("h2", "Synthetic test capture"),
+        h("p", "Use rendered views of one test head with the virtual scale card and check strip. The PlastiCraft bench generates 36 capture images and three hold-outs in its capture folder."),
+        h("p", "Import the JPEG images and keep front, oblique and side views separate for validation."),
+        h("div", { class: "capture-actions" },
+          h("button", { type: "button", class: "ghost", onclick: () => go(0) }, "Back"),
+          h("button", { type: "button", class: "primary", onclick: () => go(2) }, "Import synthetic images")));
+    }
     const items = [
       ["rule", "The 100 mm rule on the printed sheet measures 100 mm (printed at 100 %, not “fit to page”)."],
       ["place", p.protocol.kit],
@@ -194,23 +267,32 @@ export function capturePage(caseRef, { me }) {
     const modes = h("div", { class: "segmented", role: "group", "aria-label": "How to take the photographs" },
       [["camera", "Guided camera", "camera"], ["import", "Import photos", "image"]].map(([v, t, ic]) => h("button", {
         type: "button", class: st.mode === v ? "on" : "", "aria-pressed": String(st.mode === v),
-        onclick: () => { if (st.mode !== v) { st.mode = v; if (v !== "camera") stopCamera(); render(); } } }, icon(ic, 13), t)));
+        onclick: () => { if (!st.busy && st.mode !== v) { st.mode = v; if (v !== "camera") stopCamera(); render(); } } }, icon(ic, 13), t)));
     const strip = h("div", { class: "capture-strip" });
     const counter = h("div", { class: "capture-counter" });
     const next = h("button", { type: "button", class: "primary", onclick: () => { stopCamera(); go(3); } }, "Review and upload", icon("send", 13));
+    const clear = h("button", { type: "button", class: "ghost small", onclick: () => {
+      if (st.busy || !window.confirm("Remove every photograph from this unsent capture?")) return;
+      clearShots(); stopCamera(); render();
+    } }, "Clear local photos");
     const refresh = () => {
       rejudge();
-      const n = captureCount(), v = views();
+      const n = usable(), v = views();
       counter.replaceChildren(
-        h("span", { class: n >= st.protocol.limits.min_capture_frames ? "ok-text" : "" }, `${n} capture photo${n === 1 ? "" : "s"}`),
+        h("span", { class: n >= st.protocol.limits.min_capture_frames ? "ok-text" : "" }, `${n} usable capture photo${n === 1 ? "" : "s"}`),
         h("span", { class: "muted" }, ` (at least ${st.protocol.limits.min_capture_frames}; the protocol takes 36)`),
         h("span", " · hold-outs "), ...["front", "oblique", "side"].map((x) => h("span", { class: `badge ${v.has(x) ? "ok" : ""}` }, x)));
-      next.disabled = n < st.protocol.limits.min_capture_frames || null;
+      const flagged = kept().filter((x) => x.issues.length).length;
+      if (flagged) counter.append(h("span", { class: "warn-text" }, " · " + flagged + " flagged. Retake or leave out. The worker rechecks every frame."));
+      next.disabled = st.busy || n < st.protocol.limits.min_capture_frames;
+      clear.hidden = !st.shots.length;
+      clear.disabled = st.busy;
       strip.replaceChildren(...st.shots.map((x, i) => thumb(x, i, refresh)));
     };
-    wrap.append(h("div", { class: "row gap wrap" }, h("h2", "Photographs"), modes),
-      st.mode === "camera" ? cameraPane(refresh) : importPane(refresh), counter, strip,
-      h("div", { class: "capture-actions" }, h("button", { type: "button", class: "ghost", onclick: () => go(1) }, "Back"), next));
+    wrap.append(h("div", { class: "row gap wrap" }, h("h2", syntheticOnly() ? "Synthetic images only" : "Photographs"), syntheticOnly() ? null : modes),
+      !syntheticOnly() ? h("p", { class: "small muted" }, "Use one lens and one orientation throughout. Turn off filters, portrait blur and beauty modes. Keep the head still with a neutral expression. Include the full nose, chin and both printed targets wherever visible.") : h("p", { class: "warn-text" }, "Do not select personal or patient photographs. The shared demo accepts synthetic images only."),
+      !syntheticOnly() && st.mode === "camera" ? cameraPane(refresh) : importPane(refresh), counter, strip, clear,
+      h("div", { class: "capture-actions" }, h("button", { type: "button", class: "ghost", onclick: () => { if (!st.busy) go(1); } }, "Back"), next));
     refresh();
     return wrap;
   }
@@ -222,33 +304,65 @@ export function capturePage(caseRef, { me }) {
       const v = e.target.value;
       if (v.startsWith("holdout:")) {
         const view = v.slice(8);
-        for (const o of st.shots) if (o.role === "holdout" && o.view === view) o.role = "capture";
+        for (const o of st.shots) if (o.role === "holdout" && o.view === view) o.role = "skip";
         x.role = "holdout"; x.view = view;
       } else { x.role = v; delete x.view; }
       refresh();
     } }, [["capture", "Capture"], ["holdout:front", "Hold-out: front"], ["holdout:oblique", "Hold-out: oblique"], ["holdout:side", "Hold-out: side"], ["skip", "Leave out"]]
-      .map(([v, t]) => h("option", { value: v, selected: (x.role === "holdout" ? `holdout:${x.view}` : x.role) === v || null, disabled: (v !== "skip" && x.wrongSize) || null }, t)));
+      .map(([v, t]) => h("option", { value: v, selected: (x.role === "holdout" ? `holdout:${x.view}` : x.role) === v || null }, t)));
     return h("figure", { class: `capture-thumb ${x.role}${issues.length ? " warn" : ""}` },
-      h("img", { src: x.url, alt: label, loading: "lazy" }),
+      h("button", { type: "button", class: "ghost", style: { padding: "0", width: "100%" }, "aria-label": "Inspect " + label,
+        disabled: st.busy, onclick: () => inspect(x, label) },
+        h("img", { src: x.url, alt: label, loading: "lazy", style: { objectFit: "contain" } })),
       h("figcaption", {}, h("b", label), issues.length ? h("span", { class: "small warn-text", title: issues.join("; ") }, icon("alert", 11), issues[0].split(":")[0]) : h("span", { class: "small muted" }, `${x.width}×${x.height}`), pick));
   }
 
-  function accept(fr, extra) {
-    const shot = { ...fr, ...extra };
-    if (!st.size) st.size = [fr.width, fr.height];
-    shot.wrongSize = fr.width !== st.size[0] || fr.height !== st.size[1];
-    if (shot.wrongSize) shot.role = "skip";
-    return shot;
+  /** Review the actual JPEG before upload. A crop in the thumbnail must never hide a missing target. */
+  function inspect(x, label) {
+    const img = h("img", { src: x.url, alt: label, style: { display: "block", width: "100%", maxWidth: "none" } });
+    const viewport = h("div", { style: { overflow: "auto", maxHeight: "58vh" } }, img);
+    const zoom = h("button", { type: "button", class: "small", onclick: () => {
+      const full = img.style.width === "100%";
+      img.style.width = full ? x.width + "px" : "100%";
+      zoom.textContent = full ? "Fit image" : "Actual pixels";
+      viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
+      viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+    } }, "Actual pixels");
+    const retake = st.mode === "camera" && Number.isInteger(x.slot) && x.slot !== st.at
+      ? h("button", { type: "button", class: "small", onclick: () => {
+        st.resume ??= st.at;
+        st.at = x.slot;
+        dialog.close();
+        stopCamera(); render();
+        body.querySelector(".capture-camera")?.scrollIntoView({ block: "center" });
+      } }, "Retake this view") : null;
+    const dialog = h("dialog", { class: "dialog", "aria-label": "Inspect " + label, onclose: () => dialog.remove() },
+      h("h2", label + " · " + x.width + "×" + x.height),
+      viewport,
+      h("p", { class: "small muted" }, "Check focus on eyelids, nostril rims and lips. Inspect the scale card and check strip for glare, cropping or bending."),
+      x.issues.map((issue) => h("p", { class: "warn-text small" }, issue)),
+      h("div", { class: "capture-actions" }, zoom, retake,
+        h("button", { type: "button", class: "small primary", onclick: () => dialog.close() }, "Close")));
+    root.append(dialog);
+    dialog.showModal();
   }
 
-  /** Judge every photograph against the whole set, as the server will: sharpness is relative to the set's median,
-   * so a photograph that looked fine early on can turn out soft once the rest are in (and the other way round). */
+  function accept(fr, extra, replacing = -1) {
+    if (replacing < 0 && st.shots.length >= st.protocol.limits.max_frames) throw new Error("Reached the frame limit.");
+    if (st.shots.some((x, i) => i !== replacing && x.sha256 === fr.sha256))
+      throw new Error("Duplicate photograph. Take a new view, including for hold-outs.");
+    if (!st.size) st.size = [fr.width, fr.height];
+    if (fr.width !== st.size[0] || fr.height !== st.size[1])
+      throw new Error("Different frame size. Use " + st.size.join("×") + " px, the same lens and orientation.");
+    if (extra.role === "holdout") {
+      for (const x of st.shots) if (x.role === "holdout" && x.view === extra.view) x.role = "skip";
+    }
+    return { ...fr, ...extra, url: URL.createObjectURL(fr.blob) };
+  }
+
   function rejudge() {
-    const same = st.shots.filter((x) => !x.wrongSize);
-    const ref = same.filter((x) => x.role !== "skip").length >= 3 ? median(same.filter((x) => x.role !== "skip").map((x) => x.qc.sharpness)) : null;
-    for (const x of st.shots) x.issues = x.wrongSize
-      ? [`a different size (${x.width}×${x.height}): every photo must come from the same camera, held the same way`]
-      : judge(x.qc, ref);
+    const ref = focusReference(st.shots);
+    for (const x of st.shots) x.issues = judge(x.qc, ref);
   }
 
   function cameraPane(refresh) {
@@ -257,8 +371,12 @@ export function capturePage(caseRef, { me }) {
     const say = h("div", { class: "capture-say", "aria-live": "polite" });
     const status = h("div", { class: "capture-status", "aria-live": "polite" });
     const shutter = h("button", { type: "button", class: "capture-shutter", "aria-label": "Take the photograph", onclick: () => shoot() }, h("span"));
-    const keep = h("button", { type: "button", class: "small ghost", hidden: true, onclick: () => { st.at++; keep.hidden = true; status.textContent = ""; show(); } }, "Keep it anyway");
-    const finish = h("button", { type: "button", class: "small ghost", onclick: () => { st.at = st.plan.findIndex((p) => p.role === "holdout"); show(); } }, "Skip to the hold-outs");
+    const advance = () => { st.at = st.resume ?? st.at + 1; st.resume = null; keep.hidden = true; };
+    const keep = h("button", { type: "button", class: "small ghost", hidden: true, onclick: () => { advance(); status.textContent = ""; show(); } }, "Keep it anyway");
+    const finish = h("button", { type: "button", class: "small ghost", onclick: () => {
+      st.at = st.resume ?? st.plan.findIndex((p) => p.role === "holdout");
+      st.resume = null; keep.hidden = true; status.textContent = ""; show();
+    } }, "Skip to the hold-outs");
     const pane = h("div", { class: "capture-camera" }, h("div", { class: "capture-viewport" }, video, guide), say, status,
       h("div", { class: "capture-controls" }, finish, shutter, keep));
 
@@ -271,7 +389,8 @@ export function capturePage(caseRef, { me }) {
         return;
       }
       shutter.disabled = false;
-      finish.hidden = p.role !== "capture" || captureCount() < st.protocol.limits.min_capture_frames;
+      finish.textContent = st.resume != null ? "Return to sequence" : "Skip to the hold-outs";
+      finish.hidden = st.resume == null && (p.role !== "capture" || usable() < st.protocol.limits.min_capture_frames);
       if (p.role === "capture") {
         say.replaceChildren(h("b", `Ring ${p.ringIndex + 1} of ${p.rings} (${p.ring}) · shot ${p.index + 1} of ${p.of}`), h("br"),
           `${p.say} Now: ${aroundText(p.yaw)}.`);
@@ -298,53 +417,55 @@ export function capturePage(caseRef, { me }) {
       if (st.busy || !st.stream) return;
       const p = st.plan[st.at];
       if (!p) return;
-      st.busy = true; shutter.disabled = true; status.textContent = "…";
+      st.busy = true; shutter.disabled = finish.disabled = keep.disabled = true; refresh(); status.textContent = "…";
       try {
-        let fr = null;
+        let photo;
         if (st.imageCapture) {
-          try {
-            const bmp = await createImageBitmap(await st.imageCapture.takePhoto());
-            fr = await encode(bmp, bmp.width, bmp.height);
-            bmp.close();
-          } catch { st.imageCapture = null; }      // some cameras refuse stills: use the video from now on
+          try { photo = await st.imageCapture.takePhoto(); }
+          catch { st.imageCapture = null; } // some cameras offer video only
         }
-        if (!fr) fr = await encode(video, video.videoWidth, video.videoHeight);
-        const shot = accept(fr, p.role === "holdout" ? { role: "holdout", view: p.view } : { role: "capture", ring: p.ring, index: p.index });
-        // a retake replaces the last shot of the same slot
+        const limits = st.protocol.limits;
+        const fr = photo ? await encodedPhoto(photo, limits) : await encode(video, video.videoWidth, video.videoHeight, limits);
+        if (!pane.isConnected) return;
         const prev = st.shots.findIndex((o) => o.slot === st.at);
-        shot.slot = st.at;
+        const shot = accept(fr, { ...p, slot: st.at }, prev);
         if (prev >= 0) { URL.revokeObjectURL(st.shots[prev].url); st.shots[prev] = shot; } else st.shots.push(shot);
         rejudge();
         if (shot.issues.length) {
           status.replaceChildren(icon("alert", 13), ` ${shot.issues.join("; ")}`);
           status.className = "capture-status warn-text";
-          keep.hidden = shot.wrongSize;
+          keep.hidden = false;
         } else {
           status.replaceChildren(icon("check", 13), " Sharp and well exposed.");
           status.className = "capture-status ok-text";
-          keep.hidden = true;
-          st.at++;
+          advance();
         }
         show();
-        refresh();
       } catch (e) {
+        status.className = "capture-status warn-text";
         status.textContent = `The photograph failed: ${errorText(e)}`;
       } finally {
         st.busy = false;
+        finish.disabled = keep.disabled = false;
         shutter.disabled = !st.plan[st.at];
+        refresh();
       }
     }
 
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("this browser offers no camera on this page (it needs https)");
-      st.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
         video: { facingMode: { ideal: "environment" }, width: { ideal: 4096 }, height: { ideal: 4096 } } });
-      video.srcObject = st.stream;
+      if (!pane.isConnected) { stream.getTracks().forEach((t) => t.stop()); return; }
+      video.srcObject = st.stream = stream;
       await video.play().catch(() => {});
-      const track = st.stream.getVideoTracks()[0];
+      if (stream !== st.stream || !pane.isConnected) return;
+      const track = stream.getVideoTracks()[0];
       if ("ImageCapture" in window && track) st.imageCapture = new window.ImageCapture(track);
       show();
     })().catch((e) => {
+      if (!pane.isConnected) return;
+      stopCamera();
       pane.replaceChildren(h("div", { class: "callout tone-warning" }, icon("alert", 14),
         h("span", `The camera is not available here (${errorText(e)}). Take the photographs with the phone's camera app instead, following the same rings, and import them.`)));
     });
@@ -352,55 +473,68 @@ export function capturePage(caseRef, { me }) {
   }
 
   function importPane(refresh) {
-    const input = h("input", { type: "file", accept: "image/*", multiple: true, class: "visually-hidden", onchange: async (e) => {
+    const input = h("input", { type: "file", accept: syntheticOnly() ? ".jpg,.jpeg,.png" : "image/*", multiple: true, class: "visually-hidden", onchange: async (e) => {
       const files = [...e.target.files].sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name));
       e.target.value = "";
       progress.textContent = `Reading ${files.length} photo${files.length === 1 ? "" : "s"}…`;
-      let bad = 0;
-      for (const f of files) {
-        try {
-          const bmp = await createImageBitmap(f);      // applies the photo's own rotation, then the re-encode drops it
-          const fr = await encode(bmp, bmp.width, bmp.height);
-          bmp.close();
-          st.shots.push(accept(fr, { role: "capture", source: f.name }));
-        } catch { bad++; }
-        rejudge();
+      input.disabled = st.busy = true;
+      refresh();
+      const skipped = new Map();
+      try {
+        for (const f of files) {
+          if (!input.isConnected) return;
+          try {
+            const fr = await encodedPhoto(f, st.protocol.limits);
+            if (!input.isConnected) return;
+            const view = syntheticOnly() && /^h_(front|oblique|side)\.jpg$/.exec(f.name)?.[1];
+            st.shots.push(accept(fr, view ? { role: "holdout", view } : { role: "capture" }));
+          } catch (e) {
+            const reason = e instanceof DOMException ? "Could not read image. Try exporting as JPEG." : errorText(e);
+            skipped.set(reason, (skipped.get(reason) || 0) + 1);
+          }
+          refresh();
+        }
+        progress.textContent = [...skipped].map(([why, count]) => count + " skipped. " + why).join(" ");
+      } finally {
+        input.disabled = st.busy = false;
         refresh();
       }
-      progress.textContent = bad ? `${bad} file(s) could not be read (HEIC opens in Safari only: export as JPEG).` : "";
     } });
     const progress = h("p", { class: "small muted", "aria-live": "polite" });
     return h("div", { class: "capture-import" },
-      h("p", "Take the photographs with the phone's own camera app, following the protocol: three rings round the face, ear to ear in 12 steps each (camera at chin height, eye height and above the forehead), then a front, an oblique and a profile photograph for the hold-outs. Keep the phone the same way up throughout."),
-      h("label", { class: "btn-link primary" }, icon("image", 13), "Choose photographs", input),
+      syntheticOnly() ? null : h("p", "Take three rings of 12 photographs each (camera at chin height, eye height and above the forehead), then separate front, oblique and profile photographs for the hold-outs."),
+      h("label", { class: "btn-link primary" }, icon("image", 13), syntheticOnly() ? "Choose synthetic images" : "Choose photographs", input),
       progress,
-      h("p", { class: "small muted" }, "Then mark three photographs as the hold-outs (front, oblique, side) below. Hold-outs are not used to build the twin: they check it."));
+      h("p", { class: "small muted" }, "Check the assignments below. Reserve one front, oblique and side image for validation. These views do not build the twin."));
   }
 
   // ---------------------------------------------------------------- 4 upload
   function uploadStep() {
-    const ks = kept(), n = captureCount(), v = views();
+    const ks = kept(), n = ks.filter((x) => x.role === "capture").length, v = views();
     const bytes = ks.reduce((a, x) => a + x.blob.size, 0);
     const warn = [];
     if (v.size < 3) warn.push(`Missing hold-out${3 - v.size > 1 ? "s" : ""}: ${["front", "oblique", "side"].filter((x) => !v.has(x)).join(", ")}. Without all three the twin cannot be checked, and is graded C (viewing only).`);
-    if (n < 36) warn.push(`${n} capture photographs: fewer than the protocol's 36, so parts of the face may be inferred rather than measured.`);
+    if (usable() < 36) warn.push(`${n} capture photographs, ${usable()} usable: fewer than the protocol's 36, so parts of the face may be inferred rather than measured.`);
     const flagged = ks.filter((x) => x.issues?.length).length;
-    if (flagged) warn.push(`${flagged} photograph(s) kept despite a warning; the server sets aside blurred or badly exposed frames from the surface measurement.`);
+    if (flagged) warn.push(`${flagged} photograph(s) kept despite a warning. The server sets aside blurred or badly exposed frames from the surface measurement.`);
+    if (ks.some((x) => x.role === "holdout" && x.issues.length)) warn.push("A flagged hold-out can invalidate measurement. Retake it before uploading.");
+    if (!available()) warn.push("This upload only stores the photographs. The server cannot yet reconstruct a model.");
     const bar = h("progress", { max: 1, value: 0, class: "capture-progress", hidden: true });
     const phase = h("p", { class: "small", "aria-live": "polite" });
     const out = h("div");
     const send = h("button", { type: "button", class: "primary", onclick: async () => {
       send.disabled = true; back.disabled = true; bar.hidden = false;
       try { await upload({ bar, phase, out }); } catch (e) { phase.replaceChildren(h("span", { class: "warn-text" }, icon("alert", 13), ` ${errorText(e)}`)); send.disabled = false; back.disabled = false; }
-    } }, icon("send", 13), "Upload and reconstruct");
+    } }, icon("send", 13), syntheticOnly() ? "Upload synthetic images" : available() ? "Upload and reconstruct" : "Store photographs only");
     const back = h("button", { type: "button", class: "ghost", onclick: () => go(2) }, "Back");
     return h("div", { class: "capture-card" },
-      h("h2", "Upload"),
+      h("h2", syntheticOnly() ? "Upload synthetic images to the shared demo" : "Upload"),
+      syntheticOnly() ? h("p", { class: "warn-text" }, "Personal and patient photographs are prohibited. Other demo users may see these images.") : null,
       h("dl", { class: "kv" },
         h("dt", "Case"), h("dd", caseRef),
         h("dt", "Photographs"), h("dd", `${n} capture + ${v.size} hold-out · ${st.size ? `${st.size[0]}×${st.size[1]} px` : ""} · ${fmtNum(bytes / 2 ** 20, 1)} MB`),
-        h("dt", "Consent"), h("dd", `${[...st.consent.scope].map(humanize).join(", ")} · recorded by ${me.display_name}`),
-        h("dt", "Processing"), h("dd", "On this site's server, about five minutes on its CPU")),
+        syntheticOnly() ? null : [h("dt", "Consent"), h("dd", [...st.consent.scope].map(humanize).join(", ") + " · recorded by " + me.display_name)],
+        h("dt", "Retention"), h("dd", syntheticOnly() ? "Shared demo until deletion" : st.consent.scope.has("case_record") ? "Case record until manual deletion" : "Temporary processing. Results expire after one hour.")),
       warn.length ? h("div", { class: "callout tone-warning" }, icon("alert", 14), h("ul", {}, warn.map((w) => h("li", w)))) : null,
       bar, phase, out,
       h("div", { class: "capture-actions" }, back, send));
@@ -408,8 +542,10 @@ export function capturePage(caseRef, { me }) {
 
   async function upload({ bar, phase, out }) {
     const ks = kept();
-    phase.textContent = "Hashing the photographs…";
-    for (const x of ks) x.sha256 = x.sha256 || await sha256(x.blob);
+    if (usable() < st.protocol.limits.min_capture_frames) throw new Error("Too few usable frames.");
+    if (!st.consent.confirmed || session !== api.token) throw new Error("Review the session and confirmation before uploading.");
+    if (!syntheticOnly() && !available() && !st.consent.scope.has("case_record")) throw new Error("Temporary processing is unavailable.");
+    const attempt = st.upload = new AbortController();
     let ci = 0;
     const names = ks.map((x) => (x.role === "holdout" ? `holdout_${x.view}.jpg` : `f${String(++ci).padStart(3, "0")}.jpg`));
     const stamp = new Date(st.consent.at || Date.now());
@@ -417,9 +553,10 @@ export function capturePage(caseRef, { me }) {
     const manifest = {
       schema: st.protocol.capture_schema,
       capture_id: `${caseRef}-${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`,
-      subject: { kind: "face" },
-      consent: { scope: [...st.consent.scope], recorded_by: me.user_id, recorded_at: st.consent.at, statement: CONSENT_TEXT },
-      device: { model: "phone (browser capture)", camera: st.mode === "camera" ? "browser camera" : "imported photographs", width: st.size[0], height: st.size[1] },
+      subject: syntheticOnly() ? { kind: "face", synthetic: true } : { kind: "face" },
+      consent: syntheticOnly() ? { synthetic: true, scope: ["reconstruction"] }
+        : { scope: [...st.consent.scope], recorded_by: me.user_id, recorded_at: st.consent.at, statement: CONSENT_TEXT },
+      device: { model: syntheticOnly() ? "synthetic" : "phone (browser capture)", camera: st.mode === "camera" ? "browser camera" : "imported images", width: st.size[0], height: st.size[1] },
       kit: st.protocol.kit,
       protocol: st.protocol.protocol.id,
       frames: ks.map((x, i) => ({ file: names[i], sha256: x.sha256, bytes: x.blob.size, role: x.role, ...(x.role === "holdout" ? { holdout_view: x.view } : {}) })),
@@ -435,23 +572,32 @@ export function capturePage(caseRef, { me }) {
     const queue = ks.map((x, i) => [names[i], x]);
     const worker = async () => {
       while (queue.length) {
+        if (attempt.signal.aborted || !root.isConnected || session !== api.token) throw new Error("Upload interrupted.");
         const [name, x] = queue.shift();
         const res = await fetch(`/v1/twins/${rec.twin_id}/frames/${encodeURIComponent(name)}`,
-          { method: "PUT", headers: api.headers({ "Content-Type": "image/jpeg" }), body: x.blob });
+          { method: "PUT", headers: api.headers({ "Content-Type": "image/jpeg" }), body: x.blob, signal: attempt.signal });
         if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));
         sent += x.blob.size; done++;
         bar.value = sent / total;
         phase.textContent = `Uploading: ${done} of ${ks.length} photographs`;
       }
     };
-    await Promise.all(Array.from({ length: UPLOADS }, worker));
+    try { await Promise.all(Array.from({ length: UPLOADS }, worker)); }
+    catch (e) { attempt.abort(); throw e; }
+    if (!root.isConnected || session !== api.token) return;
+    if (!available()) {
+      toast(syntheticOnly() ? "Synthetic images saved." : "Photographs saved to the case record.", "good");
+      location.hash = "#/twin/" + rec.twin_id;
+      return;
+    }
     phase.textContent = "Starting the reconstruction…";
     try {
       await api.post(`/v1/twins/${rec.twin_id}/reconstruct`);
+      if (!root.isConnected || session !== api.token) return;
       toast("Uploaded: the twin is being reconstructed.", "good");
       location.hash = `#/twin/${rec.twin_id}`;
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 501) throw e;
+      if (!(e instanceof ApiError) || e.status !== 501 || !st.consent.scope.has("case_record")) throw e;
       const tc = e.body?.toolchain || {};
       phase.textContent = "";
       out.replaceChildren(h("div", { class: "callout tone-warning" }, icon("alert", 14), h("div", {},
@@ -465,6 +611,10 @@ export function capturePage(caseRef, { me }) {
   body.append(h("div", { class: "loading" }, "Loading the protocol…"));
   api.get("/v1/twins/protocol").then((p) => {
     st.protocol = p;
+    if (syntheticOnly()) {
+      steps.splice(0, 3, "Demo", "Bench", "Images");
+      st.mode = "import";
+    }
     st.plan = shotPlan(p.protocol);
     render();
   }).catch((e) => body.replaceChildren(h("div", { class: "callout tone-critical" }, icon("alert", 14), h("span", errorText(e)))));

@@ -1,6 +1,6 @@
 """The photo-to-twin pipeline: a capture directory in, a twin directory out.
 
-    capture/manifest.json + frames  →  qc → kit → sfm → scale → landmarks → fit → refine → bake → qa → export
+    capture/manifest.json + frames  →  qc → kit → sfm → scale → landmarks → fit → refine → surface → bake → qa → export
 
 Each stage's result is cached in the work directory (``work/stages/<stage>.pkl``), so a re-run resumes where the
 last one stopped and a change to a late stage does not repeat structure from motion. Everything runs on the CPU,
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pickle
 import time
 from dataclasses import dataclass
@@ -47,9 +48,10 @@ def load_capture(root: Path) -> Capture:
     if errs:
         raise ValueError("the capture manifest is not acceptable: " + "; ".join(errs[:6]))
     for fr in m["frames"]:
-        data = (root / fr["file"]).read_bytes()
-        if hashlib.sha256(data).hexdigest() != fr["sha256"]:
-            raise ValueError(f"{fr['file']}: content does not match the manifest's digest")
+        path = root / fr["file"]
+        if path.is_symlink() or path.stat().st_size > manifest_rules.LIMITS["max_frame_bytes"]:
+            raise ValueError(f"{fr['file']}: expected a local JPEG within the frame limit")
+        manifest_rules.check_frame(path.read_bytes(), fr, m["device"])
     sc, cb = m["kit"]["scale_card"], m["kit"]["check_bar"]
     card = kit.ScaleCard(tuple(sc["squares"]), sc["square_mm"], sc["marker_mm"], sc["margin_mm"], sc["dictionary"])
     bar = kit.CheckBar(tuple(cb["ids"]), cb["marker_mm"], cb["centre_distance_mm"], tuple(cb["card_mm"]), cb["dictionary"])
@@ -59,22 +61,43 @@ def load_capture(root: Path) -> Capture:
 
 class Run:
     def __init__(self, capture_dir: Path, out_dir: Path, work_dir: Path | None = None, truth_dir: Path | None = None,
-                 log: Callable[[str], None] = print, refresh: tuple[str, ...] = ()):
+                 log: Callable[[str], None] = print, refresh: tuple[str, ...] = (), *, apex_consensus: bool = False):
         self.capture = load_capture(Path(capture_dir))
         self.out = Path(out_dir)
         self.work = Path(work_dir) if work_dir else self.out / "_work"
         self.truth = Path(truth_dir) if truth_dir else None
         self.log = log
         self.refresh = set(refresh)
+        self.apex_consensus = apex_consensus
         self.timings: dict[str, float] = {}
-        (self.work / "stages").mkdir(parents=True, exist_ok=True)
+        if self.refresh.difference(STAGES):
+            raise ValueError("unknown stages: " + ", ".join(sorted(self.refresh.difference(STAGES))))
+        # Pickled stage files are private worker data, never part of a capture. Bind both work
+        # and output to this exact verified manifest before considering any cached geometry.
+        digest = hashlib.sha256(json.dumps(self.capture.manifest, sort_keys=True).encode()).hexdigest()
+        for root in (self.out, self.work):
+            root.mkdir(parents=True, exist_ok=True)
+            marker = root / ".capture.sha256"
+            if marker.exists():
+                if marker.read_text().strip() != digest:
+                    raise ValueError("capture changed: choose a fresh output and work directory")
+            else:
+                if any((root / f).exists() for f in ("stages", "twin.json", "twin.glb", "qa", "textures")):
+                    raise ValueError("unbound older output or stage cache: choose a fresh directory")
+                marker.write_text(digest)
+        (self.work / "stages").mkdir(exist_ok=True)
+        self._key = hashlib.sha256((digest + json.dumps(_versions(), sort_keys=True)).encode())
         self._images: dict[str, np.ndarray] = {}
 
     # ------------------------------------------------------------------ helpers
     def image(self, name: str) -> np.ndarray:
         """A frame as BGR uint8 (cached)."""
         if name not in self._images:
-            self._images[name] = cv2.imread(str(self.capture.root / name), cv2.IMREAD_COLOR)
+            img = cv2.imread(str(self.capture.root / name), cv2.IMREAD_COLOR)
+            device = self.capture.manifest["device"]
+            if img is None or img.shape[:2] != (device["height"], device["width"]):
+                raise ValueError(f"{name}: JPEG could not be decoded at the declared resolution")
+            self._images[name] = img
         return self._images[name]
 
     def gray(self, name: str) -> np.ndarray:
@@ -83,7 +106,14 @@ class Run:
     def stage(self, name: str, fn: Callable[[], object]):
         path = self.work / "stages" / f"{name}.pkl"
         times = self.work / "stages" / "timings.json"
-        if path.exists() and name not in self.refresh:
+        # The digest accumulates dependencies in execution order. QA and export also
+        # create external files, so replay them even if a previous run finished.
+        for filename in DEPENDENCIES[name]:
+            self._key.update((Path(__file__).parent / filename).read_bytes())
+        key = self._key.hexdigest()
+        stamp = path.with_suffix(".sha256")
+        if (name not in ("qa", "export") and path.exists() and stamp.exists() and
+                stamp.read_text() == key and name not in self.refresh):
             with path.open("rb") as f:
                 result = pickle.load(f)
             if times.exists():                       # the time the cached result took when it was computed
@@ -92,11 +122,20 @@ class Run:
                     self.timings[name] = spent
             self.log(f"[{name}] cached")
             return result
-        t0 = time.time()
+        # Invalidate downstream stages on disk *before* recomputing. A crash or a
+        # failed refresh must never resurrect a previous fit against a new camera.
+        for stage in STAGES[STAGES.index(name):]:
+            (path.parent / f"{stage}.sha256").unlink(missing_ok=True)
+        self.log(f"[{name}] starting")
+        t0 = time.monotonic()
         result = fn()
-        self.timings[name] = round(time.time() - t0, 2)
-        with path.open("wb") as f:
-            pickle.dump(result, f)
+        self.timings[name] = round(time.monotonic() - t0, 2)
+        if name not in ("qa", "export"):
+            tmp = path.with_suffix(".tmp")
+            with tmp.open("wb") as f:
+                pickle.dump(result, f, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp, path)
+            stamp.write_text(key)
         recorded = json.loads(times.read_text()) if times.exists() else {}
         times.write_text(json.dumps({**recorded, name: self.timings[name]}))
         self.log(f"[{name}] {self.timings[name]:.1f} s")
@@ -105,7 +144,17 @@ class Run:
         return result
 
 
-STAGES = ["qc", "kit", "sfm", "scale", "landmarks", "fit", "refine", "bake", "qa", "export"]
+STAGES = ["qc", "kit", "sfm", "scale", "landmarks", "fit", "refine", "surface", "bake", "qa", "export"]
+
+
+DEPENDENCIES = {
+    "qc": ("pipeline.py", "manifest.py", "qc.py"),
+    "kit": ("calib.py", "kit.py", "camera.py"),
+    "sfm": ("sfm.py",), "scale": ("scale.py",),
+    "landmarks": ("face.py", "models.py", "raster.py", "topo.py", "data/canonical_face.json"),
+    "fit": ("fit.py", "metrics.py"), "refine": ("refine.py",), "surface": ("surface.py",), "bake": ("bake.py",),
+    "qa": ("qa.py", "coverage.py"), "export": ("export.py",),
+}
 
 
 def run(r: Run) -> dict:
@@ -113,7 +162,8 @@ def run(r: Run) -> dict:
     from . import calib, face, qc, scale, sfm
 
     c = r.capture
-    q = r.stage("qc", lambda: qc.assess({n: r.gray(n) for n in c.frames}))
+    q = r.stage("qc", lambda: qc.assess({n: r.gray(n) for n in c.frames}, capture_names=c.capture))
+    qc.require_usable(q, c.capture)
 
     def _kit():
         dets = calib.detect_all({n: r.gray(n) for n in c.frames}, c.card, c.bar)
@@ -123,6 +173,7 @@ def run(r: Run) -> dict:
     if cal is None:
         r.log("[kit] the scale card was not seen well enough to calibrate; using a generic focal prior")
 
+    r._images.clear()  # COLMAP reads its own files, free the pixel cache first
     sparse = r.stage("sfm", lambda: sfm.reconstruct(c.root, c.capture, c.holdouts, r.work / "sfm",
                                                      cal.camera if cal else None))
     sc = r.stage("scale", lambda: scale.solve(sparse.camera, {n: p for n, p in sparse.poses.items() if n in c.capture},
@@ -141,14 +192,32 @@ def run(r: Run) -> dict:
 
 
 def finish(r: Run, q, dets, cal, sparse, sc, metric, l2, l3) -> dict:
-    from . import bake, export, fit, qa, refine
+    from . import bake, coverage, export, fit, qa, qc, refine, surface
 
     c = r.capture
     tracks = np.array([len(t) for t in metric.tracks])
     fitted = r.stage("fit", lambda: fit.fit(l3, metric.xyz, metric.error, tracks))
     photometric = [n for n in c.capture if q[n].photometric and n in metric.poses]
+    qc.require_usable(q, photometric)
+    # Camera coverage is evaluated in the solved face frame. Never use the phone's
+    # intended pose or the three hold-outs as evidence of training coverage.
+    layout = coverage.assess(metric.poses, fitted.similarity, photometric)
+    r.log(f"[coverage] {layout['distinct_views']} distinct directions, ok={layout['ok']}")
     refined = r.stage("refine", lambda: refine.refine(
         fitted.mesh, metric.camera, metric.poses, {n: r.image(n)[:, :, 1].astype(np.float32) for n in photometric}, log=r.log))
+    # This opt-in experiment may move inferred vertices only. Keep it inside
+    # the surface cache boundary so it cannot contaminate default reruns.
+    def _surface():
+        candidate = refined
+        if r.apex_consensus:
+            from . import consensus
+            candidate = consensus.refine_apex(refined, metric.camera, {n: metric.poses[n] for n in photometric},
+                                               fitted.similarity, r.image)
+        return surface.stabilise(candidate)
+    if r.apex_consensus:
+        r._key.update(b"apex-consensus-v1")
+        r._key.update((Path(__file__).parent / "consensus.py").read_bytes())
+    refined = r.stage("surface", _surface)
     sharp = {n: float(np.clip(q[n].relative_sharpness, 0.5, 1.5)) for n in photometric}
     baked = r.stage("bake", lambda: bake.bake(refined.mesh, metric.camera, metric.poses,
                                               {n: r.image(n) for n in photometric}, sharp, log=r.log))
@@ -159,12 +228,15 @@ def finish(r: Run, q, dets, cal, sparse, sc, metric, l2, l3) -> dict:
         held = qa.holdouts(refined.mesh, observed_bgr, metric.camera, metric.poses,
                            {n: r.image(n) for n in c.holdouts}, {n: l2.points[n] for n in c.holdouts if n in l2.points},
                            c.holdout_views, r.out / "qa", capture_names=photometric, capture_gray=r.gray)
-        report = {"holdouts": held, "scale_check": sc.check,
-                  "clinical_distances_mm": qa.clinical_distances(refined.mesh.positions)}
+        qa.verify_views(held, metric.poses, fitted.similarity, q)
+        report = {"holdouts": held, "scale_check": sc.check, "camera_coverage": layout}
         if r.truth and (r.truth / "truth.json").exists():
             report["bench"] = qa.bench(refined.mesh, r.truth, c.card.corners_mm(), refined.measured)
         registered = sum(1 for n in c.capture if n in metric.poses) / max(len(c.capture), 1)
-        report["grade"] = qa.grade(sc.check, held, float(refined.measured.mean()), registered)
+        report["grade"] = qa.grade(sc.check, held, float(refined.measured.mean()), registered, coverage=layout)
+        report["apex_evidence"] = qa.apex_evidence(refined, fitted.similarity, layout)
+        report.update(qa.measurements(refined.mesh.positions, provenance, refined.confidence, report["grade"],
+                                      apex=report["apex_evidence"]))
         return report
     report = r.stage("qa", _qa)
 
@@ -173,8 +245,13 @@ def finish(r: Run, q, dets, cal, sparse, sc, metric, l2, l3) -> dict:
         return files
     files = r.stage("export", _export)
 
+    for h in report["holdouts"].values():
+        if h.get("evidence"):
+            files[h["evidence"]] = hashlib.sha256((r.out / h["evidence"]).read_bytes()).hexdigest()
     manifest = twin_manifest(r, q, cal, metric, sc, l3, fitted, refined, baked, report, files, provenance)
-    (r.out / "twin.json").write_text(json.dumps(manifest, indent=1))
+    tmp = r.out / "twin.json.tmp"
+    tmp.write_text(json.dumps(manifest, indent=1, allow_nan=False))
+    os.replace(tmp, r.out / "twin.json")
     r.log(f"[twin] grade {report['grade']['grade']}: {r.out / 'twin.glb'}")
     return manifest
 

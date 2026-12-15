@@ -9,6 +9,8 @@ kit's dimensions and the protocol (rings, hold-outs, distances).
 """
 from __future__ import annotations
 
+import hashlib
+import math
 import re
 from datetime import datetime
 
@@ -95,10 +97,21 @@ def _ts_ok(v) -> bool:
 
 
 def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return (isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, float) and math.isfinite(v))
 
 
-def _kit_errors(kit) -> list[str]:
+def _fields(obj: dict, where: str, **lengths: int) -> list[str]:
+    """Constrain optional metadata as in the contract, including synthetic access flags."""
+    errors = []
+    for key, limit in lengths.items():
+        if key in obj and (not isinstance(obj[key], str) or len(obj[key]) > limit):
+            errors.append(f"{where}.{key}: expected text of at most {limit} characters")
+    if "synthetic" in obj and not isinstance(obj["synthetic"], bool):
+        errors.append(f"{where}.synthetic: expected a boolean")
+    return errors
+
+
+def _kit_errors(kit, protocol) -> list[str]:
     if not isinstance(kit, dict):
         return ["kit: an object with scale_card and check_bar"]
     out = _unknown(kit, set(KIT), "kit.")
@@ -111,7 +124,7 @@ def _kit_errors(kit) -> list[str]:
         for k, v in spec.items():
             g = got.get(k)
             if isinstance(v, list):
-                item = ((lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0) if k in INTEGER_LISTS
+                item = ((lambda x: type(x) is int and (x >= 2 if k == "squares" else 0 <= x <= 49)) if k in INTEGER_LISTS
                         else (lambda x: _num(x) and x > 0))
                 ok = isinstance(g, list) and len(g) == len(v) and all(item(x) for x in g)
             elif isinstance(v, str):
@@ -120,6 +133,19 @@ def _kit_errors(kit) -> list[str]:
                 ok = _num(g) and g > 0
             if not ok:
                 out.append(f"kit.{part}.{k}: expected {v!r}" if isinstance(v, str) else f"kit.{part}.{k}: invalid")
+            elif protocol == PROTOCOL["id"] and g != v:
+                out.append(f"kit.{part}.{k}: expected {v!r} for {protocol}")
+    if not out:
+        # A custom target still needs distinct check markers outside the ChArUco board's id space.
+        card, bar = kit["scale_card"], kit["check_bar"]
+        count = math.prod(card["squares"]) // 2
+        if min(bar["ids"]) < count or len(set(bar["ids"])) != 2:
+            out.append("kit.check_bar.ids: two distinct markers outside the scale card")
+        if card["marker_mm"] >= card["square_mm"]:
+            out.append("kit.scale_card: each marker must fit inside a square")
+        if not (bar["marker_mm"] < min(bar["card_mm"][0], bar["centre_distance_mm"])
+                and bar["marker_mm"] + bar["centre_distance_mm"] < bar["card_mm"][1]):
+            out.append("kit.check_bar: the two markers must fit on the strip without overlap")
     return out
 
 
@@ -127,16 +153,16 @@ def _consent_errors(c) -> list[str]:
     if not isinstance(c, dict) or not c:
         return ["consent: the capture carries no consent record"]
     out = _unknown(c, KEYS["consent"], "consent.")
+    out += _fields(c, "consent", recorded_by=120, statement=2000)
     scope = c.get("scope")
     if (not isinstance(scope, list) or "reconstruction" not in scope or not all(s in CONSENT_SCOPES for s in scope)
             or len(set(scope)) != len(scope)):
         out.append(f"consent.scope: a list that includes 'reconstruction', from {', '.join(CONSENT_SCOPES)}, "
                    "each once")
-    if c.get("synthetic") is True:
-        return out
-    if not isinstance(c.get("recorded_by"), str) or not c["recorded_by"].strip():
+    real = c.get("synthetic") is not True
+    if (real or "recorded_by" in c) and (not isinstance(c.get("recorded_by"), str) or not c["recorded_by"].strip()):
         out.append("consent.recorded_by: who recorded the consent (a user id)")
-    if not _ts_ok(c.get("recorded_at")):
+    if (real or "recorded_at" in c) and not _ts_ok(c.get("recorded_at")):
         out.append("consent.recorded_at: when, with a time zone (ISO 8601)")
     return out
 
@@ -155,25 +181,27 @@ def validate(m) -> list[str]:
         errs.append("subject.kind: 'face' (the only subject this protocol reconstructs)")
     else:
         errs += _unknown(subj, KEYS["subject"], "subject.")
+        errs += _fields(subj, "subject", source=300)
     if "protocol" in m and (not isinstance(m["protocol"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", m["protocol"])):
         errs.append("protocol: the protocol's id, such as 'face-rings-v1'")
     errs += _consent_errors(m.get("consent"))
     dev = m.get("device")
     if isinstance(dev, dict):
         errs += _unknown(dev, KEYS["device"], "device.")
+        errs += _fields(dev, "device", model=120, camera=120)
     if not isinstance(dev, dict) or not all(isinstance(dev.get(k), int) and not isinstance(dev.get(k), bool)
                                             for k in ("width", "height")):
         errs.append("device: an object with the frames' width and height in pixels")
     elif not (LIMITS["min_side_px"] <= min(dev["width"], dev["height"]) and
               max(dev["width"], dev["height"]) <= LIMITS["max_side_px"]):
-        errs.append(f"device: frames must be at least {LIMITS['min_side_px']} px on the short side")
-    errs += _kit_errors(m.get("kit"))
+        errs.append(f"device: each side must be between {LIMITS['min_side_px']} and {LIMITS['max_side_px']} px")
+    errs += _kit_errors(m.get("kit"), m.get("protocol"))
     frames = m.get("frames")
     if not isinstance(frames, list) or not frames:
         return errs + ["frames: a non-empty list"]
     if len(frames) > LIMITS["max_frames"]:
         errs.append(f"frames: at most {LIMITS['max_frames']}")
-    names, views = set(), []
+    names, views, digests = set(), [], {}
     n_capture = 0
     for i, fr in enumerate(frames):
         where = f"frames[{i}]"
@@ -184,7 +212,7 @@ def validate(m) -> list[str]:
         if "t_ms" in fr and not (isinstance(fr["t_ms"], int) and not isinstance(fr["t_ms"], bool) and fr["t_ms"] >= 0):
             errs.append(f"{where}.t_ms: milliseconds from the first frame")
         o = fr.get("orientation")
-        if o is not None and not (isinstance(o, dict) and set(o) == {"yaw", "pitch"} and _num(o["yaw"]) and _num(o["pitch"])
+        if "orientation" in fr and not (isinstance(o, dict) and set(o) == {"yaw", "pitch"} and _num(o["yaw"]) and _num(o["pitch"])
                                   and -180 <= o["yaw"] <= 180 and -90 <= o["pitch"] <= 90):
             errs.append(f"{where}.orientation: yaw (−180…180°) and pitch (−90…90°) of the camera round the face")
         name = fr.get("file")
@@ -196,8 +224,13 @@ def validate(m) -> list[str]:
             names.add(name)
         if not isinstance(fr.get("sha256"), str) or not SHA_RE.fullmatch(fr["sha256"]):
             errs.append(f"{where}.sha256: 64 lowercase hex digits")
+        elif fr["sha256"] in digests:
+            errs.append(f"{where}: duplicate photograph of frames[{digests[fr['sha256']]}], "
+                        "each frame including a hold-out must be a separate photograph")
+        else:
+            digests[fr["sha256"]] = i
         b = fr.get("bytes")
-        if b is not None and not (isinstance(b, int) and 0 < b <= LIMITS["max_frame_bytes"]):
+        if "bytes" in fr and not (type(b) is int and 0 < b <= LIMITS["max_frame_bytes"]):
             errs.append(f"{where}.bytes: 1 to {LIMITS['max_frame_bytes']}")
         role = fr.get("role")
         if role == "capture":
@@ -221,40 +254,72 @@ def validate(m) -> list[str]:
 _SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 
 
-def jpeg_info(data: bytes) -> dict:
-    """A JPEG's stored size and whether it carries EXIF, from its marker segments (nothing is decoded).
+_NEXT_MARKER = re.compile(rb"\xff(?![\x00\xd0-\xd7])")
 
-    Returns ``{"width", "height", "exif"}``; raises ValueError when the bytes are not a well-formed JPEG header.
-    EXIF matters twice: it can hold a location and device serials, and an orientation tag makes OpenCV and COLMAP
-    disagree on which way up the pixels are. The capture app re-encodes every photo, which writes neither.
+
+def jpeg_info(data: bytes) -> dict:
+    """Inspect the JPEG container without decoding. Check metadata even between progressive scans.
+
+    A frame header by itself is insufficient: EXIF may follow it. Entropy-coded 0xff bytes are stuffed
+    with zero and restart markers can occur inside each scan, so neither ends the scan. The worker still
+    decodes the pixels independently before fitting.
     """
     if not data.startswith(b"\xff\xd8"):
         raise ValueError("not a JPEG")
-    i, n, exif = 2, len(data), False
-    while i + 4 <= n:
+    i, n, exif, size, scan = 2, len(data), False, None, False
+    while i + 2 <= n:
         if data[i] != 0xFF:
             raise ValueError("a malformed JPEG header")
         marker = data[i + 1]
-        if marker == 0xFF:                    # fill byte
+        if marker == 0xFF:
             i += 1
             continue
-        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
-            i += 2
-            continue
+        if marker == 0xD9:
+            if not scan or i + 2 != n:
+                raise ValueError("missing JPEG scan or trailing bytes after image")
+            return {"height": size[0], "width": size[1], "exif": exif}
+        if marker in (0, 1, 0xD8) or 0xD0 <= marker <= 0xD7:
+            raise ValueError("unexpected JPEG marker")
         length = int.from_bytes(data[i + 2:i + 4], "big")
         if length < 2 or i + 2 + length > n:
             raise ValueError("a truncated JPEG header")
         body = data[i + 4:i + 2 + length]
+        i += 2 + length
         if marker == 0xE1 and body.startswith(b"Exif\x00"):
             exif = True
+        elif marker == 0xFE or 0xE0 <= marker <= 0xEF:
+            # Browser re-encoding may emit JFIF, ICC colour profiles and the Adobe colour transform.
+            if not ((marker == 0xE0 and body.startswith(b"JFIF\x00") and len(body) == 14 and body[-2:] == b"\0\0")
+                    or (marker == 0xE2 and body.startswith(b"ICC_PROFILE\x00"))
+                    or (marker == 0xEE and body.startswith(b"Adobe") and len(body) == 12)):
+                raise ValueError("JPEG contains unexpected metadata (possibly XMP, IPTC or a comment): re-encode it")
         if marker in _SOF:
-            if len(body) < 5:
-                raise ValueError("a truncated JPEG frame header")
-            return {"height": int.from_bytes(body[1:3], "big"), "width": int.from_bytes(body[3:5], "big"), "exif": exif}
-        if marker == 0xDA:                    # scan data before any frame header
-            break
-        i += 2 + length
-    raise ValueError("a JPEG without a frame header")
+            if size is not None or len(body) < 6 or body[5] == 0 or len(body) != 6 + 3 * body[5]:
+                raise ValueError("missing or ambiguous JPEG dimensions")
+            size = int.from_bytes(body[1:3], "big"), int.from_bytes(body[3:5], "big")
+        if marker == 0xDA:
+            if size is None or len(body) < 6 or len(body) != 4 + 2 * body[0]:
+                raise ValueError("a malformed JPEG scan header")
+            end = _NEXT_MARKER.search(data, i)
+            if not end or end.start() == i:
+                raise ValueError("empty or truncated JPEG scan")
+            i, scan = end.start(), True
+    raise ValueError("missing JPEG end marker")
+
+
+def check_frame(data: bytes, entry: dict, device: dict) -> None:
+    """Enforce the same file integrity and camera geometry on API uploads and local runs."""
+    name = entry["file"]
+    if not 0 < len(data) <= LIMITS["max_frame_bytes"] or entry.get("bytes", len(data)) != len(data):
+        raise ValueError(f"{name}: file size outside limits or different from the manifest")
+    if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+        raise ValueError(f"{name}: content does not match the manifest's digest")
+    info = jpeg_info(data)
+    if (info["width"], info["height"]) != (device["width"], device["height"]):
+        raise ValueError(f"{name} is {info['width']}×{info['height']} px, expected {device['width']}×{device['height']}. "
+                         "Every frame must come from the same camera, held the same way")
+    if info["exif"]:
+        raise ValueError(f"{name} carries EXIF metadata (it can hold a location and a rotation): re-encode it")
 
 
 def frames_by_role(m: dict) -> tuple[list[str], list[str], dict[str, str]]:

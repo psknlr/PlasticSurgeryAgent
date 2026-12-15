@@ -3,7 +3,7 @@
 # the bench and the tests were run with, for CPython 3.12 on x86-64 Linux. The API server does not need them: without
 # them it serves captures and finished twins and answers a reconstruction request with 501. Made with:
 #   uv pip compile --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 -c tested.txt in.txt
-# where in.txt names numpy==2.5.5, scipy==1.18.1, opencv-contrib-python==5.1.0.95, pycolmap==4.2.1 and mediapipe==1.4.0
+# where in.txt names numpy==2.5.5, scipy==1.18.1, opencv-contrib-python==5.1.0.95, pycolmap==4.2.1 and mediapipe==0.10.32
 # and tested.txt the versions of the packages under them that the bench ran with. MediaPipe depends on OpenCV's contrib
 # build, so that is the only OpenCV here: a second OpenCV wheel (opencv-python-headless) would overwrite the same cv2.
 # System libraries the wheels load (Debian and Ubuntu names): apt-get install libgl1 libglib2.0-0 libegl1 libgles2.
@@ -484,12 +484,9 @@ matplotlib==3.11.2 \
     # via
     #   -c tested.txt
     #   mediapipe
-mediapipe==1.4.0 \
-    --hash=sha256:375da7a3b4e4d5ffbcdbef53b849bc51e029c0d8a306da961df43a2964710b31 \
-    --hash=sha256:584822d48995141ba4ee0611b710258dfbe06ec8e413ccbe0de52a903d20daef \
-    --hash=sha256:63aad82bec623f9a94f5a685432b2d9af4948eb6c14d282774f447e1babb2162 \
-    --hash=sha256:ade464874424f2ac2b6562f20fa66e28b9107792bfa123073fe29e6bd698a835 \
-    --hash=sha256:cb7847db594a20f00b057105000508492d00af1036824528c9a206e29a8f6b76
+# 1.4.0 aborts in tcmalloc on workers without /sys/devices/system/cpu/possible.
+mediapipe==0.10.32 \
+    --hash=sha256:4b0941fbbbce41862f13cb1850c4878c13dbc62cd5e81e74880051b7a20ce3b6
     # via -r in.txt
 numpy==2.5.5 \
     --hash=sha256:08f1b9abf1707fa89c125aaa17e78389c063fb20ce37a141b47821e996f4a1db \

@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# Deploys PlastiCraft's Worker (plasticraft, https://plasti.impf.ai) with its container, bound to the TaoChronos console
-# for sign-in, then checks the site over HTTPS. Run by .github/workflows/deploy.yml, or by hand from anywhere.
+# Deploys PlastiCraft's signed-in workspace (the Worker "plasticraft") with its container, bound to the TaoChronos
+# console for sign-in, then checks the site over HTTPS. Run by .github/workflows/deploy.yml, or by hand from anywhere.
 #
 # Environment: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (the account TaoChronos's console runs in); SITE_URL
-# (default https://plasti.impf.ai); CONSOLE_SERVICE (default taochronos-console); PLASTICRAFT_ACCOUNTS (optional: with
+# (required, https://<host>: the workspace's own hostname. Not plasti.impf.ai, which serves the public capture page from
+# GitHub Pages); CONSOLE_SERVICE (default taochronos-console); PLASTICRAFT_ACCOUNTS (optional: with
 # PLASTICRAFT_DEMO = "0" in wrangler.toml, which impf.ai account is which PlastiCraft user — set as a Worker secret).
 # wrangler is the one package-lock.json names, installed here with no install script run; building the container's
 # image needs Docker.
 set -euo pipefail
 cd "$(dirname "$0")"
+SITE_URL="${SITE_URL:-}"
+if ! [[ "$SITE_URL" =~ ^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]]; then
+  echo "::error::set SITE_URL to the workspace's address, https://<host> with no path (deploy/cloudflare/README.md)"
+  exit 1
+fi
 npm ci --ignore-scripts --no-audit --no-fund
-SITE_URL="${SITE_URL:-https://plasti.impf.ai}"
 CONSOLE_SERVICE="${CONSOLE_SERVICE:-taochronos-console}"
 api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
 auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
@@ -35,6 +40,10 @@ if ! curl -A "$UA" -fsS -o /dev/null -H "$auth" "$api/workers/scripts/$CONSOLE_S
 fi
 printf '\n[[services]]\nbinding = "CONSOLE"\nservice = "%s"\n' "$CONSOLE_SERVICE" >> wrangler.deploy.toml
 echo "sign-in: through $CONSOLE_SERVICE"
+# the hostname: Cloudflare points it at this Worker and issues its certificate. It puts a custom domain only on a name
+# with no DNS record of the zone's own.
+printf '\n[[routes]]\npattern = "%s"\ncustom_domain = true\n' "$host" >> wrangler.deploy.toml
+echo "hostname: $host"
 
 # ---------------------------------------------------------------- containers: the Workers Paid plan, and a token that may edit them
 if ! curl -A "$UA" -fsS -o /dev/null -H "$auth" "$api/containers/me"; then
@@ -49,7 +58,7 @@ status=${PIPESTATUS[0]}
 set -e
 if [ "$status" != 0 ]; then
   if grep -q "externally managed DNS records" "$work/deploy.log"; then
-    echo "::error::$host has a DNS record of the zone's own, and Cloudflare puts a Worker's custom domain only on a name without one: delete it (Cloudflare → ${host#*.} → DNS → Records → ${host%%.*}), then deploy again. The Worker is uploaded; only the name is missing."
+    echo "::error::$host already has a DNS record, and Cloudflare puts a Worker's custom domain only on a name without one. That record may serve another site (plasti.impf.ai points at the public capture page on GitHub Pages): choose an unused hostname for SITE_URL rather than deleting it. The Worker is uploaded; only the name is missing."
   fi
   exit "$status"
 fi

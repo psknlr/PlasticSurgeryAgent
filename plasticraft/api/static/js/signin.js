@@ -1,6 +1,6 @@
 // PlastiCraft — signing in with an impf.ai account: the accounts of the TaoChronos console (console.impf.ai).
 //
-// plasti.impf.ai's gateway (deploy/cloudflare) passes /auth/… and /account/… on to the console, as chat.impf.ai's
+// The workspace's gateway (deploy/cloudflare) passes /auth/… and /account/… on to the console, as chat.impf.ai's
 // Worker does, so this page asks its own origin, and the session is an HttpOnly cookie of this origin's (__Host-tcs)
 // that no script reads: the page knows only what /auth/me says. The steps are the console's own, taken as the
 // TaoChronos site takes them:

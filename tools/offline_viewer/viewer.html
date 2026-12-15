@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-::JS_HASH::'; img-src data: blob:; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlastiCraft · 三维面部预览</title>
+<style>
+:root{color-scheme:light;--ink:#193337;--dim:#536a6d;--teal:#096a62;--paper:#f4f6f3;--rule:#d9e1dd}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+main{width:min(1400px,94%);margin:auto}
+header,.inline,.tools,.zoom{display:flex;align-items:center}
+header{height:72px;gap:14px}
+.brand{font-size:20px;font-weight:670;letter-spacing:-.55px;gap:10px}
+.brand svg{background:var(--teal);border-radius:10px;stroke:#e8fff8}
+h1{font-size:17px;font-weight:550;margin:0;padding-left:15px;border-left:1px solid #b9c8c5}
+.offline{margin-left:auto;color:var(--teal);font-size:13px;gap:6px}
+svg{stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round;fill:none;flex-shrink:0}
+article{display:grid;grid-template-columns:minmax(0,1fr) 304px;background:#fff;border:1px solid var(--rule);border-radius:20px;overflow:hidden;box-shadow:0 12px 34px #13282c08}
+#scene{isolation:isolate;position:relative;min-height:clamp(565px,calc(100svh - 156px),890px);color:#e5f2f0;background:radial-gradient(ellipse at 50% 44%,#45575b,#25373d 60%,#17282e 100%);overflow:hidden}
+canvas{position:absolute;display:block;width:100%;height:100%;inset:0;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+#scene .tag{position:absolute;display:flex;align-items:center;gap:7px;top:16px;left:18px;pointer-events:none;padding:5px 10px;border:1px solid #ffffff26;background:#132529ab;border-radius:6px;font-size:12px}
+#scene .tag:before{content:"";height:6px;width:6px;background:#71d5c1;border-radius:50%}
+#name{position:absolute;right:18px;top:18px;letter-spacing:.08em;font-size:12px;pointer-events:none}
+#loading{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:10px 15px;border-radius:8px;background:#152a2fdd;text-align:center;width:max-content;max-width:90%}
+.tools{position:absolute;bottom:16px;left:18px;right:18px;gap:12px;justify-content:space-between;pointer-events:none}
+.tools .hint{font-size:12px;letter-spacing:.035em;color:#dfebea;text-shadow:0 1px 3px #091418}
+.zoom{pointer-events:auto;border-radius:10px;background:#122428dd;gap:2px;padding:4px;border:1px solid #fff3}
+button{font:inherit;color:inherit;border:1px solid transparent;border-radius:9px;cursor:pointer;min-height:37px;background:#f2f5f3;transition:background-color .15s ease}
+button:hover{background:#e2eeea}
+button:focus-visible,canvas:focus-visible,input:focus-visible{outline:3px solid #67c7b8;outline-offset:1px}
+button[aria-pressed="true"]{background:var(--teal);color:white}
+.zoom button{background:transparent;display:grid;place-items:center;min-height:32px;width:38px;border-radius:6px}
+.zoom button:hover{background:#ffffff24}
+aside{padding:24px;display:flex;flex-direction:column;gap:19px}
+section+section{border-top:1px solid var(--rule);padding-top:18px}
+h2{font-size:14px;letter-spacing:.04em;font-weight:650;margin:0 0 11px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#views{grid-template-columns:repeat(3,minmax(0,1fr))}
+#views button{font-size:13px}
+#material{margin-top:10px;min-height:42px}
+p{font-size:13px;color:var(--dim);margin:0;line-height:1.65}
+#material span{display:inline-flex;align-items:center;gap:4px}
+#material i{display:inline-block;width:11px;height:11px;border-radius:3px}
+#material i.seen{background:#258b84}#material i.fill{background:#e9a15c}
+#lighting{gap:12px;margin-top:9px;font-size:12px;color:var(--dim)}#lighting input{width:100%;accent-color:var(--teal)}
+#views+p{margin-top:10px;font-size:12px}
+.notice{text-wrap:balance;padding:15px 16px;background:#f9f5e9;border-radius:11px;color:#755524;margin-top:auto;line-height:1.7;font-size:13px}
+.notice strong{display:flex;align-items:center;gap:7px;font-size:14px;margin-bottom:4px;font-weight:650}
+footer{display:flex;align-items:center;gap:8px;min-height:48px;color:var(--dim);font-size:12px;padding:8px 3px}
+[hidden]{display:none!important}
+@media(max-width:820px){
+main{width:min(96%,680px)}
+header{height:58px;gap:9px}.brand{font-size:16px;gap:6px}.brand svg{width:27px;height:27px}h1{font-size:14px;padding-left:9px}.offline{font-size:12px}
+article{display:flex;flex-direction:column;border-radius:14px}
+#scene{min-height:0;height:min(59svh,110vw);min-height:300px}
+aside{padding:13px;gap:13px;display:grid;grid-template-columns:1fr 1fr;align-items:start}
+.notice{order:-1;grid-column:1/-1;width:100%;padding:9px 12px;font-size:12px;margin:0}
+.notice strong{display:none}
+section+section{padding-top:0;border:0}
+h2{font-size:13px;margin-bottom:8px}
+.tools{bottom:9px;left:10px;right:10px}.tools .hint{font-size:11px}
+#scene .tag{top:9px;left:10px;font-size:11px}#name{top:12px;right:12px}
+.zoom button{width:32px}
+canvas{height:95%;top:1%}
+}
+@media(max-width:540px){
+aside{display:flex;align-items:stretch;gap:11px}.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+button,#views button{font-size:13px;padding:3px 4px;min-height:36px}
+#material{min-height:0;margin-top:6px;font-size:12px}
+#views+p{margin-top:6px}
+#views{grid-template-columns:repeat(3,minmax(0,1fr))}
+footer{font-size:11px}.offline .only{display:none}
+}
+@media(max-width:350px){h1{font-size:12px;padding-left:6px}.brand{font-size:14px}.offline svg{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand inline"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><path d="M7 13Q14 4 23 8T22 22Q18 26 13 25M8 19Q9 11 17 11T22 18Q20 22 13 21M12 17Q15 13 19 15T14 18"/></svg>PlastiCraft</div>
+<h1>三维面部预览</h1>
+<div class="offline inline"><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="9" rx="1.5"/><path d="M6.5 9V6a3.5 3.5 0 017 0v3M10 12v2.5"/></svg><span><span class="only">本地</span>离线</span></div>
+</header>
+<article>
+<div id="scene">
+<canvas aria-label="面部三维模型，拖动或使用方向键旋转，按加减键缩放" tabindex="0"></canvas>
+<div class="tag" id="angle">正面</div><span id="name">原色</span>
+<div id="loading" role="status">正在加载本地模型…</div>
+<div class="tools">
+<span class="hint">拖动旋转 · 滚轮或双指缩放</span>
+<div class="zoom">
+<button id="minus" title="缩小" aria-label="缩小"><svg width="19" height="19" viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button>
+<button id="reset" title="复位" aria-label="复位"><svg width="19" height="19" viewBox="0 0 20 20"><path d="M4 7V3m0 4h4M4 7a7 7 0 11-.4 5"/></svg></button>
+<button id="plus" title="放大" aria-label="放大"><svg width="19" height="19" viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg></button>
+</div></div>
+</div>
+<aside>
+<section><h2>表面显示</h2>
+<div id="modes" class="grid" role="group" aria-label="表面显示">
+<button data-mode="base" aria-pressed="true">原色</button>
+<button data-mode="skin" aria-pressed="false">柔光</button>
+<button data-mode="clay" aria-pressed="false">素模</button>
+<button data-mode="mask" aria-pressed="false">纹理来源</button>
+</div>
+<p id="material" aria-live="polite">显示照片融合后的纹理，部分区域已补色。</p>
+<label id="lighting" class="inline" hidden>左<input type="range" min="-85" max="85" value="35" aria-label="主光方向">右</label>
+</section>
+<section><h2>观察视角</h2>
+<div id="views" class="grid" role="group" aria-label="观察视角">
+<button data-view="right45">右斜面</button><button data-view="front" aria-pressed="true">正面</button><button data-view="left45">左斜面</button>
+<button data-view="right">右侧面</button><button data-view="basal">鼻底</button><button data-view="left">左侧面</button>
+<button data-view="eyes">眼周</button><button data-view="nose">鼻部</button><button data-view="lips">口唇</button>
+</div><p>左右以模型自身为准，原图是否镜像未经核对。</p>
+</section>
+<div class="notice"><strong><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v.3"/></svg>无标尺预览</strong>普通照片拟合，面部深度为估计，无法测量或预测手术效果。</div>
+</aside>
+</article>
+<footer><svg width="15" height="15" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2L3 5v5q0 5 7 8 7-3 7-8V5Z"/><path d="M7 10l2 2 4-4"/></svg>本文件包含可识别的面部模型，请妥善保管。查看时无需联网。</footer>
+</main>
+<script id="data" type="application/json">::MODEL::</script>
+<script>::RUNTIME::</script>
+</body></html>

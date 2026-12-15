@@ -76,7 +76,9 @@ def patient_view(run: dict, lang: Optional[str] = None) -> dict:
     out: dict[str, Any] = {"run_id": run["run_id"], "case_ref": run["case_ref"], "state": run["state"],
                            "status_text": _plain_state(run, lang), "created_at": run.get("created_at"),
                            "purpose": run["purpose"], "view": "patient"}
-    if run["state"] == S.RELEASED.value and (run.get("draft") or {}).get("patient"):
+    if run.get("preview_revoked_at"):
+        out["status_text"] = "Preview withdrawn" if lang != "zh" else "预览授权已撤回"
+    elif run["state"] == S.RELEASED.value and (run.get("draft") or {}).get("patient"):
         doc = run["draft"]["patient"]
         out["summary"] = {"paragraphs": doc["paragraphs"], "limits": doc["limits"], "intro": doc.get("intro"),
                           "body_note": doc.get("body_note"),

@@ -20,16 +20,16 @@ R1_MEASURES: dict[str, tuple[str, str, str, str]] = {
                            "smaller", "larger"),
     "alar_intercanthal_ratio": ("Alar/intercanthal ratio", "the width of your nose compared with the distance "
                                 "between your eyes", "smaller", "larger"),
-    "tip_deviation_ratio": ("Tip deviation from the midline (/intercanthal width)", "how far the tip of your nose "
+    "tip_deviation_ratio": ("Signed tip offset from the midline (/intercanthal width)", "how far the tip of your nose "
                             "sits from the middle of your face", "smaller", "larger"),
     "nasolabial_angle": ("Nasolabial angle", "the angle between your nose and upper lip", "smaller", "larger"),
     "nasofrontal_angle": ("Nasofrontal angle", "the angle between your forehead and nose", "smaller", "larger"),
-    "goode_ratio": ("Goode tip-projection ratio", "the projection of the tip of your nose", "smaller", "greater"),
-    "dorsal_hump_ratio": ("Dorsal hump (/dorsal length)", "the bump on the bridge of your nose", "smaller", "larger"),
-    "dorsal_hump_height": ("Dorsal hump height", "the bump on the bridge of your nose", "smaller", "larger"),
+    "goode_ratio": ("Goode tip-projection ratio (2D)", "the tip projection relative to nasal length", "smaller", "greater"),
+    "dorsal_hump_ratio": ("Signed dorsal offset (/dorsal length)", "the offset on the bridge of your nose", "smaller", "larger"),
+    "dorsal_hump_height": ("Signed dorsal offset", "the offset on the bridge of your nose", "smaller", "larger"),
     "nostril_area_asymmetry": ("Nostril area asymmetry", "the difference in size between your nostrils",
                                "smaller", "larger"),
-    "columella_deviation": ("Columella deviation", "the tilt of the strip between your nostrils", "smaller", "larger"),
+    "columella_deviation": ("Signed columella deviation", "the tilt of the strip between your nostrils", "smaller", "larger"),
     "tip_projection_ratio": ("Basal tip-projection ratio", "the projection of the tip of your nose seen from below",
                              "smaller", "greater"),
 }
@@ -191,11 +191,15 @@ def r1_findings(v: BranchView) -> dict:
             word = down if c["delta"] < 0 else up
             text = (f"{label}: {fmt(c['pre'], unit)} before surgery, {fmt(c['post'], unit)} now "
                     f"({fdelta(c['delta'], unit)}; exceeds the {fmt(c['noise_threshold'], unit)} measurement noise).")
-            details["patient_text"] = (f"Measured on your photographs, {phrase} is {word} than before surgery"
-                                       + _about(c["delta"], unit) + ".")
+            # A signed offset can increase while approaching the midline or cross zero.
+            # Keep directional findings for clinical review without a patient-facing interpretation.
+            signed = name in {"tip_deviation_ratio", "columella_deviation", "dorsal_hump_ratio", "dorsal_hump_height"}
+            if not signed:
+                details["patient_text"] = (f"Measured on your photographs, {phrase} is {word} than before surgery"
+                                           + _about(c["delta"], unit) + ".")
             f["claims"].append(new_claim(claim_id=f"C-R1-{name}", route="R1", text=text, kind="change",
                                          label=DataLabel.MEASURED.value, value=c["delta"], unit=unit, sources=sources,
-                                         concepts=["nasal_appearance", name], audience="both", details=details,
+                                         concepts=["nasal_appearance", name], audience="clinician" if signed else "both", details=details,
                                          revision=v.revision))
         else:
             text = (f"{label}: no change beyond measurement noise ({fdelta(c['delta'], unit)} vs "
@@ -204,13 +208,12 @@ def r1_findings(v: BranchView) -> dict:
                                          label=DataLabel.MEASURED.value, value=c["delta"], unit=unit, sources=sources,
                                          concepts=["nasal_appearance", name], audience="clinician", details=details,
                                          revision=v.revision))
-    withheld: dict[str, list[str]] = {}
+    withheld: dict[tuple[str, str], list[str]] = {}
     for m in measures:
         if m.get("withheld"):
-            withheld.setdefault(m["ref"], []).append(R1_MEASURES.get(m["name"], (m["name"],))[0])
-    for ref, names in withheld.items():
+            withheld.setdefault((m["ref"], m["withheld_reason"]), []).append(R1_MEASURES.get(m["name"], (m["name"],))[0])
+    for (ref, reason), names in withheld.items():
         rec = photos.get(ref, {})
-        reason = next((m["withheld_reason"] for m in measures if m["ref"] == ref and m.get("withheld")), "")
         f["limits"].append(_limit("R1", f"{VIEW_NAMES.get(rec.get('view'), ref)} ({rec.get('phase')}-op) withheld: "
                                         f"{', '.join(names)} — {reason}.", ref))
     prom = v.out("prom") or {}
@@ -401,7 +404,7 @@ def r3_findings(v: BranchView) -> dict:
             text=(f"Locked prediction {cal['lock_id']} (scenario {cal['scenario']}) vs post-operative scan: mean "
                   f"surface distance {m['mean_surface_distance']:.2f} mm, 95th-percentile Hausdorff "
                   f"{m['hausdorff_95']:.2f} mm, mean landmark error {m['landmark_error_mean']:.2f} mm — "
-                  + ("within the validation limits." if ok else "OUTSIDE the validation limits.")),
+                  + ("within the synthetic study limits." if ok else "OUTSIDE the synthetic study limits.")),
             value=m, unit="mm", sources=[cal["observed_ref"], cal["lock_id"]],
             concepts=["calibration", "simulation"], audience="clinician",
             details={"lock_verified": cal["lock_verified"], "checks": cal["checks"],
@@ -614,7 +617,7 @@ def r7_findings(v: BranchView) -> dict:
                 f["claims"].append(new_claim(
                     claim_id=f"C-R7-{r['variant_id']}", route="R7", kind="preview",
                     label=DataLabel.GENERATED_PREVIEW.value,
-                    text=(f"Preview {r['variant_id']} (seed {var.get('seed')}): change confined to the confirmed "
+                    text=(f"Preview {r['variant_id']} (seed {var.get('seed')}): parameter changes reviewed for the confirmed "
                           f"{(gen.get('region') or {}).get('name')} region (protected landmarks moved ≤ "
                           f"{r['protected_max_dev_px']} px); visibly labelled '{var.get('label')}'."),
                     sources=[gen["ref"], r["variant_id"]], concepts=["preview"], audience="both",
@@ -623,7 +626,7 @@ def r7_findings(v: BranchView) -> dict:
                              "region": (gen.get("region") or {}).get("name")}, revision=v.revision))
             else:
                 f["limits"].append(_limit("R7", f"Preview {r['variant_id']} suppressed by the independent "
-                                                f"pixel-protection review: {'; '.join(r.get('reasons', []))}.",
+                                                f"landmark and parameter review: {'; '.join(r.get('reasons', []))}.",
                                           gen.get("ref"), kind="suppressed"))
         f["limits"].append(_limit("R7", "Previews are illustrations, never stored as clinical measurements or "
                                         "evidence of benefit.", kind="scope"))

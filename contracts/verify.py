@@ -120,6 +120,9 @@ def semantic_twin_errors(twin: dict) -> list[str]:
     report's two copies of the grade agree."""
     out = []
     got, want = twin["grade"]["grade"], expected_grade(twin["grade"])
+    coverage = twin.get("qa", {}).get("camera_coverage", {})
+    if "camera_coverage" in twin.get("qa", {}) and coverage.get("ok") is not True:
+        want = "C"
     if got != want:
         out.append(f"graded {got}, but the facts earn {want}")
     share = sum(twin["provenance"][k] for k in ("measured", "inferred", "prior"))
@@ -127,6 +130,17 @@ def semantic_twin_errors(twin: dict) -> list[str]:
         out.append(f"provenance shares add up to {share:.4f}, not 1")
     if twin.get("qa", {}).get("grade") != twin["grade"]:
         out.append("qa.grade differs from grade")
+    qa = twin["qa"]
+    if got in ("A", "B"):
+        views = list(qa["holdouts"].values())
+        if (len(views) != 3 or {v.get("view") for v in views} != {"front", "oblique", "side"}
+                or not all(v.get("localised") and not v.get("rejection_reasons") for v in views)):
+            out.append("incomplete independent views")
+    if ("apex_evidence" in qa and qa["apex_evidence"].get("ok") is not True
+            and any("prn" in key for key in qa["clinical_distances_mm"])):
+        out.append("unsupported tip chord released")
+    if set(qa["clinical_distances_mm"]) & set(qa.get("withheld_distances", {})):
+        out.append("blocked landmark chord also released")
     return out
 
 
@@ -275,7 +289,7 @@ def c18():
 
 @check("versions", "the evidence names the producing tool and its semantic version")
 def c19():
-    ok = not errors(CARD_V, CARD) and CARD["version"] == "photo.qc@1.2.0"
+    ok = not errors(CARD_V, CARD) and CARD["version"] == "photo.qc@1.4.0"
     return ok, CARD["version"]
 
 
@@ -399,6 +413,7 @@ def c32():
     def as_b(t):
         over(t)
         t["grade"]["grade"] = "B"
+        t["qa"]["clinical_distances_mm"] = {}
     b = mutate(TWIN, as_b)
     ok_b = accepted(TWIN_V, b, lambda: semantic_twin_errors(b))
     return all_of(twin_rejected(mutate(TWIN, over)), twin_rejected(mutate(TWIN, missing)), ok_b)

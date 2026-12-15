@@ -116,8 +116,9 @@ textarea { width: 100%; resize: vertical; }
 select { padding-right: 24px; }
 
 /* layout ------------------------------------------------------------------------------------- */
-#app { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100vh; }
-#main { display: grid; grid-template-columns: 284px minmax(0, 1fr) auto; min-height: 0; }
+.research-notice { padding: 5px 12px; font: 600 12px/1.45 var(--font); text-align: center; background: #ffedcc; color: #653911; }
+#app { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); height: 100vh; }
+#main { grid-row: 4; display: grid; grid-template-columns: 284px minmax(0, 1fr) auto; min-height: 0; }
 #main.no-side { grid-template-columns: minmax(0, 1fr) auto; }
 .content { overflow: auto; padding: 18px 24px 80px; min-width: 0; }
 .content:focus { outline: none; }
@@ -928,4 +929,29 @@ label.check.strong { font-weight: 600; margin: 10px 0 4px; }
   .capture-kit { grid-template-columns: minmax(0, 1fr); }
   .capture-card { padding: 12px; }
   .capture-guide { width: 92px; }
+}
+
+/* Facial twin controls, evidence and projected distance markers. */
+.twin .stage-toolbar > .segmented { flex-wrap: wrap; width: 100%; }
+.twin .stage-toolbar > .segmented button { justify-content: center; padding-inline: 7px; flex: auto; }
+.twin .studio-views button { justify-content: center; padding-inline: 7px; flex: auto; }
+.twin .twin-params { width: 100%; }
+.twin .twin-params input { accent-color: var(--brand-2); }
+.twin .studio-canvas.measuring { cursor: crosshair; }
+.twin .studio-readout:not(:empty), .twin-direction {
+  position: absolute; bottom: 10px; padding: 4px 8px; border-radius: 6px;
+  font-size: 12px; background: rgb(14 24 35 / 82%); color: #f4f7fb; pointer-events: none;
+}
+.twin .studio-readout { max-width: calc(100% - 20px); }
+.twin-direction { right: 10px; font-variant-numeric: tabular-nums; }
+.twin .studio-stage:has(.studio-readout:not(:empty)) .twin-direction { display: none; }
+.twin-marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; filter: drop-shadow(0 1px 1px #000a); }
+.twin-marks line, .twin-marks circle { fill: #046965; stroke: white; stroke-width: 1.7; }
+.twin .mesh3d-marker { padding: 2px 6px; border-radius: 4px; background: var(--surface); }
+.twin-distances button { padding: 4px 2px; text-align: left; }
+.twin .twin-gradebox td, .twin .twin-distances td { font-variant-numeric: tabular-nums; }
+.twin .studio-panel .twin-sec { min-width: 0; }
+@media (max-width: 560px) {
+  .twin .twin-light input { width: 72px; }
+  .twin .studio-views button, .twin .stage-toolbar > .segmented button { min-height: 32px; }
 }

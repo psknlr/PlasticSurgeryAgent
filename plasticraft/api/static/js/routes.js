@@ -33,8 +33,8 @@ const WOUND_W = 640, WOUND_H = 480; // wound and flap photographs (landscape); c
 export const MEASURE_NAMES = {
   alar_width: "Alar base width", intercanthal_width: "Intercanthal width",
   alar_intercanthal_ratio: "Alar / intercanthal ratio", tip_deviation_ratio: "Tip deviation",
-  nasolabial_angle: "Nasolabial angle", nasofrontal_angle: "Nasofrontal angle", goode_ratio: "Goode ratio",
-  dorsal_hump_ratio: "Dorsal hump (ratio)", dorsal_hump_height: "Dorsal hump height",
+  nasolabial_angle: "Nasolabial angle", nasofrontal_angle: "Nasofrontal angle", goode_ratio: "Goode ratio (2D)",
+  dorsal_hump_ratio: "Signed dorsal offset (ratio)", dorsal_hump_height: "Signed dorsal offset",
   nostril_area_asymmetry: "Nostril area asymmetry", columella_deviation: "Columella deviation",
   tip_projection_ratio: "Tip projection ratio",
 };
@@ -89,6 +89,7 @@ function measureGeometry(name, L, C) {
   const perp = (p, a, b) => {
     if (!p || !a || !b) return [];
     const dx = b[0] - a[0], dy = b[1] - a[1];
+    if (dx === 0 && dy === 0) return [];
     const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy);
     const q = [a[0] + t * dx, a[1] + t * dy];
     return line(p, q, "dash");
@@ -112,12 +113,17 @@ function measureGeometry(name, L, C) {
     case "tip_deviation_ratio": {
       const a = P("en_R"), b = P("en_L"), t = P("prn");
       if (!a || !b || !t) return [];
-      const mx = (a[0] + b[0]) / 2;
-      return [s("line", { class: "mg-line dash", x1: mx, y1: Math.min(a[1], b[1]) - 30, x2: mx, y2: t[1] + 60 }), ...line([mx, t[1]], t)];
+      const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const span = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!span) return [];
+      const along = (d) => [mid[0] - d * (b[1] - a[1]) / span, mid[1] + d * (b[0] - a[0]) / span];
+      const end = along(Math.hypot(t[0] - mid[0], t[1] - mid[1]) + 60);
+      return [...line(along(-30), end, "dash"), ...perp(t, mid, end)];
     }
     case "nasolabial_angle": return angle(P("sn"), P("c"), P("ls"));
     case "nasofrontal_angle": return angle(P("n"), P("g"), P("rh"));
-    case "goode_ratio": return [...line(P("ac"), P("prn")), ...line(P("n"), P("prn"))];
+    case "goode_ratio": return [...line(P("n"), P("ac"), "dash"), ...perp(P("prn"), P("n"), P("ac")),
+      ...line(P("n"), P("prn"))];
     case "dorsal_hump_ratio":
     case "dorsal_hump_height": return [...line(P("n"), P("prn"), "dash"), ...perp(P("rh"), P("n"), P("prn"))];
     case "nostril_area_asymmetry": return [...poly(C && C.nostril_R), ...poly(C && C.nostril_L)];
@@ -148,7 +154,7 @@ export function renderR1(ctx) {
   if (!sets.length) return empty("The rhinoplasty specialist has not produced landmarks yet.", "camera");
   const stage = photoStage(ctx, { sets, measures, alignments: align.alignments || [] });
 
-  const blockedLateral = (align.alignments || []).find((a) => a.view === "lateral" && a.status === "blocked");
+  const blocked = (align.alignments || []).filter((a) => a.status === "blocked" || a.quality === "poor");
   const viewOrder = { frontal: 0, lateral: 1, basal: 2 };
   const rows = [...changes].sort((a, b) => viewOrder[a.view] - viewOrder[b.view]).map((c) => ({
     label: MEASURE_NAMES[c.name] || humanize(c.name),
@@ -167,7 +173,7 @@ export function renderR1(ctx) {
   }));
   const changeBlock = rows.length ? chartBlock({
     title: "Measured change, scaled by its noise",
-    sub: "Points outside the band exceed the combined landmark and calibration noise; only those are reported as changes.",
+    sub: "The band covers simulated landmark-placement noise. Calibration and pose errors are unquantified.",
     chart: noiseChart(rows, { onPick: (r) => stage.focus(r.view, r.name) }),
     tableCols: [
       { label: "Measure", get: (r) => r.label }, { label: "View", get: (r) => VIEW_NAMES[r.view] },
@@ -194,8 +200,8 @@ export function renderR1(ctx) {
       card("Photo quality and calibration", { icon: "ruler", sub: "Checked before any measurement" }, qcTable)),
     h("div", { class: "col-side" },
       card("Change since surgery", { icon: "chart" }, changeBlock,
-        blockedLateral ? h("div", { class: "callout tone-warning" }, icon("lock", 14),
-          h("span", "Profile measures are withheld until the side photograph's orientation is confirmed (see the open question).")) : null),
+        blocked.map((a) => h("div", { class: "callout tone-warning" }, icon("lock", 14),
+          h("span", humanize(a.view) + " comparison withheld · " + (a.reason || "poor alignment"))))),
       prom ? card("Patient-reported outcome", { icon: "user", sub: "Reported separately from photographs" }, prom) : null,
       card("Check the nasal base in 3D", { icon: "cube", sub: "Reference scan, not this patient" },
         h("p", { class: "muted small" }, "A frontal portrait can hide a poorly reconstructed rim. The studio's inferior view shows both rims and the columella; its light test separates lit shading from shading baked into the colour map."),
@@ -206,9 +212,10 @@ export function renderR1(ctx) {
 
 function orientationText(o) {
   if (!o) return "—";
+  if (o.mirrored === "yes") return "mirrored";
   if (o.mirrored === "unknown" || o.confirmed === false) return "unconfirmed";
-  if (!o.side) return "—";
-  return `${o.side} side${o.mirrored === "yes" ? ", mirrored" : ""}`;
+  if (!o.side) return "unmirrored";
+  return `${o.side} side`;
 }
 
 // A label pill drawn inside a photograph (user units follow the current crop).
@@ -223,19 +230,21 @@ function photoStage(ctx, { sets, measures, alignments }) {
   const st = { view: "frontal", mode: "compare", edit: false, edits: {}, highlight: null, wipe: 0.5, crop: true };
   const canEdit = ctx.isClinician && !["RELEASED", "REJECTED", "CANCELLED", "ESCALATE"].includes(ctx.run.state);
   const el = h("div", { class: "photo-stage" });
-  const views = ["frontal", "lateral", "basal"].filter((v) => sets.some((x) => x.view === v));
+  const views = ["frontal", "lateral", "basal"].filter((v) => sets.some((x) => x.view === v && ["pre", "post"].includes(x.phase)));
   const setFor = (phase) => sets.find((x) => x.view === st.view && x.phase === phase);
-  const alignFor = () => alignments.find((a) => a.view === st.view) || {};
 
   function render() {
+    if (!views.length) return mount(el, empty("Photographs need a documented view and visit phase.", "camera"));
+    if (!views.includes(st.view)) st.view = views[0];
     const pre = setFor("pre"), post = setFor("post");
-    const a = alignFor();
+    const a = alignments.find((x) => x.view === st.view && x.pre_ref === pre?.ref && x.post_ref === post?.ref) || {};
+    const aligned = pre && post && a.status === "aligned" && a.quality === "good";
     const modes = [
-      { value: "pre", label: "Before" }, { value: "post", label: "Now" },
-      { value: "compare", label: "Compare", disabled: !pre || !post },
-      { value: "overlay", label: "Landmark shift", disabled: a.status !== "aligned", title: a.status !== "aligned" ? "needs a rigid alignment" : "" },
+      { value: "pre", label: "Before", disabled: !pre }, { value: "post", label: "Now", disabled: !post },
+      { value: "compare", label: "Compare", disabled: !aligned, title: aligned ? "" : "Requires a verified alignment" },
+      { value: "overlay", label: "Landmark shift", disabled: !aligned, title: aligned ? "" : "Requires a verified alignment" },
     ];
-    if ((st.mode === "overlay" && a.status !== "aligned") || (st.mode === "compare" && (!pre || !post))) st.mode = post ? "post" : "pre";
+    if (modes.some((m) => m.value === st.mode && m.disabled)) st.mode = post ? "post" : "pre";
     const toolbar = h("div", { class: "stage-toolbar" },
       segmented(views.map((v) => ({ value: v, label: VIEW_NAMES[v] })), st.view, (v) => { st.view = v; st.highlight = null; render(); }, { label: "view" }),
       segmented(modes, st.mode, (v) => { st.mode = v; if (v === "compare" || v === "overlay") st.edit = false; render(); }, { label: "mode" }),
@@ -331,7 +340,7 @@ function photoStage(ctx, { sets, measures, alignments }) {
     }
     // measure geometry
     const geo = s("g", { class: "measure-geo", "stroke-width": 2 * k });
-    const viewMeasures = measures.filter((m) => m.ref === set.ref);
+    const viewMeasures = measures.filter((m) => m.ref === set.ref && !m.withheld);
     for (const m of viewMeasures) {
       const parts = measureGeometry(m.name, L, set.contours);
       const g = s("g", { class: `mg ${st.highlight === m.name ? "hl" : st.highlight ? "dim" : ""}` }, parts);
@@ -382,8 +391,7 @@ function photoStage(ctx, { sets, measures, alignments }) {
     const set = st.mode === "pre" ? pre : post || pre;
     const bits = [];
     if (st.mode === "compare") {
-      bits.push(a.status === "aligned" ? `Rigid alignment on stable landmarks (${(a.stable_landmarks || []).join(", ")}); residual ${fmtNum(a.rmsd_px, 1)} px · drag the divider`
-        : a.status === "blocked" ? "Not aligned: side and mirroring are unconfirmed for the new photograph" : `Not aligned (${humanize(a.status || "unavailable")}); ratios only`);
+      bits.push(`Similarity alignment on ${(a.stable_landmarks || []).join(", ")} · residual ${fmtNum(a.rmsd_px, 1)} px · drag the divider`);
     } else if (st.mode === "overlay") {
       bits.push("Hollow: before · filled: now (mapped into the before frame) · lines: landmark shift");
     } else if (set) {
@@ -424,7 +432,7 @@ function promBars(prom, { scaleMax = 100, worse = "higher" } = {}) {
         tip: [{ k: "instrument", v: sc.instrument }, { k: "score", v: fmtNum(v, 1) }, { k: "direction", v: sc.direction }, { k: "date", v: fmtDate(sc.event_at) }] });
     }
   }
-  for (const m of prom.missing || []) rows.push({ label: `${m.instrument} · ${m.phase || "follow-up"}`, withheld: true, text: "not on file", value: 0 });
+  for (const m of prom.missing || []) rows.push({ label: `${m.instrument} · ${m.phase || "follow-up"}`, withheld: true, text: m.ref ? "invalid / incomplete" : "not on file", value: 0 });
   const dir = (prom.scores || [])[0] ? prom.scores[0].direction : worse === "higher" ? "higher is worse" : "higher is better";
   const top = Math.max(scaleMax, ...rows.map((r) => r.value || 0));
   return h("div", {},
@@ -850,11 +858,19 @@ export function renderR5(ctx) {
 // =============================================================================================
 export function renderR6(ctx) {
   const out = (ctx.results.outputs || {}).R6 || {};
-  const blocks = [];
+  const blocks = [h("p", { class: "callout tone-warning" }, "The demonstration passages below are synthetic. The PubMed references are separate reading material, not support for case-specific recommendations.")];
   if (out.tutor) blocks.push(tutorCard(ctx, out.tutor));
   if (out.search) blocks.push(evidenceBoard(out.search, out.exceptions));
   if (out.kg && (out.kg.edges || []).length) blocks.push(card("Knowledge graph", { icon: "graph", sub: `Relations around “${humanize(out.kg.concept)}” from reviewed passages` }, kgGraph(out.kg)));
-  if (!blocks.length) return empty("No evidence results yet.", "book");
+  const references = [
+    ["28145823", "Rhinoplasty guideline · history, expectations and outcomes"],
+    ["28880988", "SCHNOS · functional and cosmetic domains"],
+    ["20613605", "Free flap monitoring · clinical protocol"]
+  ];
+  blocks.push(card("Source reading", { icon: "book", sub: "Independent PubMed records · verify applicability" },
+    h("ul", references.map(([pmid, label]) => h("li", h("a", {
+      href: "https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/", rel: "noopener noreferrer", target: "_blank"
+    }, label + " · PMID " + pmid))))));
   return h("div", { class: "stack" }, blocks);
 }
 
@@ -898,7 +914,7 @@ function evidenceBoard(search, exceptions) {
   return card("Evidence", { icon: "book", sub: `“${search.final_query}”` },
     pipeline,
     (search.rewrites || []).length ? h("p", { class: "small muted" }, `Rewrites: ${search.rewrites.map((r) => `“${r.query || r}”`).join(" → ")}`) : null,
-    (search.missing || []).length ? h("div", { class: "callout tone-warning" }, icon("question", 14), h("span", `Missing evidence: ${search.missing.map((m) => m.text || m).join("; ")}`)) : null,
+    (search.missing || []).length ? h("div", { class: "callout tone-warning" }, icon("question", 14), h("span", `Missing evidence: ${search.missing.map((m) => m.message || m.text || m).join("; ")}`)) : null,
     (search.untrusted || []).length ? h("div", { class: "callout tone-warning" }, icon("shield", 14), h("span", `${search.untrusted.length} passage(s) contained instructions and were treated as untrusted text.`)) : null,
     h("div", { class: "ev-board" }, cols.map(([t, arr, k]) => h("div", { class: "ev-col" },
       h("h4", { class: "sec" }, h("i", { class: `sw s${STANCE[k].slot}` }), `${t} · ${arr.length}`),
@@ -1140,7 +1156,7 @@ export function renderR7(ctx) {
         h("figure", { class: "preview-orig" }, orig, h("figcaption", {}, h("b", "Original"), ` · confirmed region: ${region.name || "—"} (by ${region.confirmed_by || "—"})`)),
         cards),
       h("div", { class: "callout tone-sim" }, icon("image", 14), h("span", gen.patient_text)),
-      h("p", { class: "chart-note" }, "Suppressed variants are never shown to the patient. Withdrawing consent deletes every stored preview.")),
+      h("p", { class: "chart-note" }, "Suppressed variants are never shown to the patient. Withdrawal revokes preview access. Signed audit history is retained.")),
     r7Studio());
 }
 

@@ -71,7 +71,17 @@ def _col_dev(L) -> float:
     perp = (base[1], -base[0])
     cosang = (perp[0] * col[0] + perp[1] * col[1]) / (math.hypot(*perp) * math.hypot(*col))
     ang = math.degrees(math.acos(max(-1.0, min(1.0, cosang))))
-    return min(ang, 180 - ang)
+    sign = perp[0] * col[1] - perp[1] * col[0]
+    return math.copysign(min(ang, 180 - ang), -sign if cosang < 0 else sign)
+
+
+def _goode_projection(L) -> float:
+    """Construct the perpendicular foot by a dot product, independent of the signed-area path."""
+    n, ac, tip = L["n"], L["ac"], L["prn"]
+    axis = (ac[0] - n[0], ac[1] - n[1])
+    t = sum((p - o) * u for p, o, u in zip(tip, n, axis)) / sum(u * u for u in axis)
+    foot = (n[0] + t * axis[0], n[1] + t * axis[1])
+    return dist(tip, foot) / dist(n, tip)
 
 
 # Independent formulas: (unit kind, function(landmarks, contours, px_per_mm) -> value)
@@ -82,13 +92,13 @@ R1_FORMULAS = {
     "tip_deviation_ratio": ("ratio", lambda L, C, s: _midline(L) / dist(L["en_R"], L["en_L"])),
     "nasolabial_angle": ("angle", lambda L, C, s: angle_at_cosines(L["sn"], L["c"], L["ls"])),
     "nasofrontal_angle": ("angle", lambda L, C, s: angle_at_cosines(L["n"], L["g"], L["rh"])),
-    "goode_ratio": ("ratio", lambda L, C, s: dist(L["ac"], L["prn"]) / dist(L["n"], L["prn"])),
+    "goode_ratio": ("ratio", lambda L, C, s: _goode_projection(L)),
     "dorsal_hump_ratio": ("ratio", lambda L, C, s: _signed_height(L["rh"], L["n"], L["prn"]) / dist(L["n"], L["prn"])),
     "dorsal_hump_height": ("length", lambda L, C, s: _signed_height(L["rh"], L["n"], L["prn"]) / s),
     "nostril_area_asymmetry": ("ratio", lambda L, C, s: abs(polygon_area_triangles(C["nostril_R"])
                                                             - polygon_area_triangles(C["nostril_L"]))
                                / (polygon_area_triangles(C["nostril_R"]) + polygon_area_triangles(C["nostril_L"]))),
-    "columella_deviation": ("angle_abs", lambda L, C, s: _col_dev(L)),
+    "columella_deviation": ("signed_angle", lambda L, C, s: _col_dev(L)),
     "tip_projection_ratio": ("ratio", lambda L, C, s: abs(_signed_height(L["prn"], L["al_R"], L["al_L"]))
                              / dist(L["al_R"], L["al_L"])),
 }
@@ -150,6 +160,9 @@ class IndependentReviewer:
                            "status": "open"})
         for c in claims:
             v = self._check_claim(c, P, recomputed, flags, disagreements, issues)
+            if (c.get("clinician") or {}).get("action") == "remove":
+                v["stance"] = Stance.INSUFFICIENT.value
+                v["reasons"].append("Excluded from both reports by the signing clinician.")
             verdicts[c["claim_id"]] = v
             for card in v.pop("_cards"):
                 cards.append(card)
@@ -207,6 +220,11 @@ class IndependentReviewer:
         d = c.get("details") or {}
         if c["kind"] == "change" and d.get("detectable") is False:
             reasons_contra.append("reported as a change although within measurement noise")
+        if c["route"] == "R1" and c["kind"] in ("change", "no_change"):
+            pairs = P["outputs"].get("R1", {}).get("qc", {}).get("pairs", [])
+            if not any(pair["pre"] == d.get("pre_ref") and pair["post"] == d.get("post_ref")
+                       and pair.get("consistent") is True for pair in pairs):
+                reasons_contra.append("photographic pair did not pass comparability checks")
         # knowledge-graph and outcome rules
         concepts = set(c.get("concepts") or []) | concepts_in(c["text"])
         self._kg_rules(c, concepts, source_types, reasons_contra, flags, cards, P)
@@ -215,6 +233,10 @@ class IndependentReviewer:
                 if concept in concepts or (concept == "recommendation" and RECOMMENDATION_RE.search(c["text"])) \
                         or (concept == "clinical_grade" and GRADE_RE.search(c["text"])):
                     reasons_contra.append(why)
+        if c.get("origin") == "draft_model" and d.get("llm"):
+            reasons_insuff.append("A generated interpretation requires independent adjudication.")
+            issues.append({"issue_id": f"ISSUE-LLM-{c['claim_id']}", "type": "unverified_interpretation",
+                           "route": c["route"], "claim_id": c["claim_id"], "text": c["text"], "status": "open"})
         # independent recomputation
         rec = self._recompute(c, P)
         if rec is not None:
@@ -369,18 +391,17 @@ class IndependentReviewer:
                 raise ValueError(f"no scale for {ref}")
             vals[side] = fn(L, C, scale)
         pre_c, post_c = d["pre"], d["post"]
-        if kind == "angle_abs":
-            pre_c, post_c = abs(pre_c), abs(post_c)
         agrees = abs(vals["pre"] - pre_c) <= _tol(pre_c) and abs(vals["post"] - post_c) <= _tol(post_c)
         delta = vals["post"] - vals["pre"]
         noise = 2 * math.sqrt((d.get("pre_sd") or 0) ** 2 + (d.get("post_sd") or 0) ** 2)
-        if kind != "angle_abs":
-            agrees = agrees and abs(delta - d["delta"]) <= _tol(d["delta"]) + 1e-3
-            if d.get("pre_sd") is not None and d.get("post_sd") is not None:
-                agrees = agrees and (abs(delta) > noise) == bool(d.get("detectable"))
-        method = {"angle": "law of cosines on raw landmarks", "angle_abs": "vector angle (unsigned)",
+        agrees = agrees and abs(delta - d["delta"]) <= _tol(d["delta"]) + 1e-3
+        if d.get("pre_sd") is not None and d.get("post_sd") is not None:
+            agrees = agrees and (abs(delta) > noise) == bool(d.get("detectable"))
+        method = {"angle": "law of cosines on raw landmarks", "signed_angle": "signed vector angle",
                   "length": "Euclidean distance / calibrated px per mm",
                   "ratio": "ratio of raw landmark distances"}[kind]
+        if d["measure"] == "goode_ratio":
+            method = "dot-product foot on n–ac, tip-to-foot / n–prn"
         return {"claim_id": c["claim_id"], "method": method, "claimed": {"pre": d["pre"], "post": d["post"]},
                 "recomputed": {"pre": round(vals["pre"], 4), "post": round(vals["post"], 4),
                                "delta": round(delta, 4), "noise_threshold": round(noise, 4)},

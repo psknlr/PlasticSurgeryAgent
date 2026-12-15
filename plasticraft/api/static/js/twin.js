@@ -1,17 +1,19 @@
 // The 3D twin viewer: a face reconstructed from a phone capture (plasticraft/twin), shown with the evidence that says
 // how far to trust it.
 //
-// - Displays: photoreal (the delit albedo under studio light, with pre-integrated skin scattering), as photographed
-//   (the blended photographs, unlit), shape (clay, to judge the surface alone), per-vertex confidence, provenance
+// - Displays: photoreal (the delit albedo under studio light, with screen-space or pre-integrated skin scattering),
+//   photo blend (unlit), shape (clay, to judge the surface alone), per-vertex confidence, provenance
 //   (measured by multi-view photometry or inferred from the fitted template) and the face regions, labelled on the face.
-// - Views: front, both obliques and profiles, the basal view and a nasal close-up; a movable key light.
-// - Measure: two points on the surface, straight-line distance in millimetres. Refused on a grade C twin.
+// - Views: standard views and local close-ups, movable key light, diffuse scattering and a shape comparison.
+// - Measure: straight-line distance on a verified A mesh with local evidence at both ends.
 // - Evidence: the grade and the facts that decided it, the hold-out photographs (photo | twin | colour difference |
 //   parallax depth), the scale check, clinical distances, provenance, and the bench's ground truth when synthetic.
-import { THREE, createStage, roomEnvironment, studioLights, skinPatch, rampColors, stageBackground, webglAvailable,
-  LUT_MAX_CURVATURE } from "./gl3d.js";
+import { THREE, createStage, roomEnvironment, studioLights, skinPatch, rampColors, webglAvailable,
+  LUT_MAX_CURVATURE, canScatterOnScreen, screenScattering } from "./gl3d.js";
 import * as HM from "./head_math.js";
-import { api, h, icon, fmtNum, segmented, table, card, empty, errorText, toast, humanize, fmtTime } from "./core.js";
+import { api, h, s, icon, fmtNum, segmented, table, card, empty, errorText, toast, humanize, fmtTime } from "./core.js";
+import { parseTwinGlb, verifyAsset, measurementBlock, supported, landmarkRows } from "./twin_evidence.js";
+export { parseTwinGlb };
 
 import { SEQ, colorBar, tip, hideTip } from "./charts.js";
 
@@ -22,15 +24,15 @@ const CAT = {
   dark: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"],
 };
 const cat = () => CAT[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
-export const GRADE_TEXT = { A: "Measurement grade", B: "Planning grade", C: "Viewing only" };
+export const GRADE_TEXT = { A: "Research grade A", B: "Visual review", C: "Viewing only" };
 const GRADE_NOTE = {
-  A: "Every limit for measurement is met: distances on this twin may be used, with the uncertainty below.",
-  B: "Good enough to plan and to show, not to measure: at least one measurement limit is not met.",
+  A: "Research distances require local evidence at both endpoints. This grade does not establish clinical accuracy.",
+  B: "For visual review only. At least one measurement limit was missed.",
   C: "For viewing only. Do not take measurements from this twin.",
 };
 const FACTS = {
   check_error_mm: { label: "Check strip error", unit: " mm", d: 3, why: "A second printed length, never used to set the scale" },
-  holdout_depth_mm: { label: "Hold-out depth error (median)", unit: " mm", d: 3, why: "Parallax against photographs the reconstruction never used" },
+  holdout_depth_mm: { label: "Hold-out depth error", unit: " mm", d: 3, why: "Parallax against photographs the reconstruction never used" },
   holdout_region_p90_mm: { label: "Worst region depth error (p90)", unit: " mm", d: 2, why: "Nose, eyes, lips and chin, each at its worst hold-out view" },
   holdout_ssim: { label: "Hold-out image similarity (SSIM)", unit: "", d: 3, why: "The twin rendered into the hold-out cameras, against the photographs" },
   holdout_landmark_mm: { label: "Hold-out landmark distance", unit: " mm", d: 2, why: "Detector noise dominates: a guard against a gross misfit only" },
@@ -40,64 +42,31 @@ const FACTS = {
 const SCATTER_WEIGHT = 0.38;
 
 export const VIEWS = {
-  front: { label: "Front", az: 0, el: 4, dist: 1 },
-  left: { label: "Left oblique", az: 45, el: 4, dist: 1, title: "The subject's left side, 45°" },
-  right: { label: "Right oblique", az: -45, el: 4, dist: 1, title: "The subject's right side, 45°" },
-  lprofile: { label: "Left profile", az: 90, el: 2, dist: 1 },
-  rprofile: { label: "Right profile", az: -90, el: 2, dist: 1 },
-  basal: { label: "Basal", az: 0, el: -58, dist: 0.95, title: "Inferior view of the nasal base: both rims and the columella" },
-  nose: { label: "Nasal close-up", az: 38, el: -6, dist: 0.45, nose: true },
+  front: { label: "Front", az: 0, el: 0, dist: 1 },
+  left: { label: "Left 45°", az: 45, el: 0, dist: 1, title: "The subject's left side, 45°" },
+  right: { label: "Right 45°", az: -45, el: 0, dist: 1, title: "The subject's right side, 45°" },
+  lprofile: { label: "Left profile", az: 90, el: 0, dist: 1 },
+  rprofile: { label: "Right profile", az: -90, el: 0, dist: 1 },
+  basal: { label: "Basal", az: 0, el: -58, dist: 0.82, focus: [1, 2], title: "Inferior view of the nasal base" },
+  nose: { label: "Nose", az: 30, el: -6, dist: 0.40, focus: [1, 168, 2] },
+  eyes: { label: "Eyes", az: 0, el: 0, dist: 0.53, focus: [33, 263] },
+  lips: { label: "Lips", az: 0, el: 0, dist: 0.36, focus: [61, 291] },
 };
 
 const DISPLAYS = [
   { value: "photo", label: "Photoreal", title: "The albedo under studio light, with skin scattering" },
-  { value: "observed", label: "As photographed", title: "The blended photographs, unlit: what the cameras saw" },
+  { value: "observed", label: "Photo blend", title: "Fused capture colours without studio light" },
   { value: "shape", label: "Shape", title: "The surface alone, in clay" },
+  { value: "compare", label: "Compare", title: "Drag to compare studio light with the same geometry in clay" },
   { value: "confidence", label: "Confidence", title: "How well the photographs agreed on each point (0–1)" },
   { value: "provenance", label: "Provenance", title: "Measured from the photographs, or inferred from the template" },
   { value: "regions", label: "Regions" },
+  { value: "coverage", label: "Colour source", title: "Photographed or filled texture at each vertex" },
 ];
-
-// ------------------------------------------------------------------------------------------------ glTF binary
-/** The twin's GLB (plasticraft/twin/export.py): one primitive, its custom per-vertex attributes and embedded images. */
-export function parseTwinGlb(buf) {
-  const dv = new DataView(buf);
-  if (dv.byteLength < 20 || dv.getUint32(0, true) !== 0x46546c67) throw new Error("not a glTF binary");
-  let off = 12, json = null, bin = null;
-  while (off + 8 <= dv.byteLength) {
-    const len = dv.getUint32(off, true), type = dv.getUint32(off + 4, true), start = off + 8;
-    if (type === 0x4e4f534a) json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, start, len)));
-    else if (type === 0x004e4942) bin = buf.slice(start, start + len); // a copy starts at 0: typed views align
-    off = start + len;
-  }
-  if (!json || !bin) throw new Error("glTF binary without JSON or BIN chunk");
-  if ((json.extensionsRequired || []).length) throw new Error(`glTF needs ${json.extensionsRequired.join(", ")}`);
-  const COMPS = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
-  const TYPES = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
-  const read = (i) => {
-    if (i === undefined) return null;
-    const a = json.accessors[i], bv = json.bufferViews[a.bufferView], C = TYPES[a.componentType], n = COMPS[a.type];
-    if (!C || !n || (bv.byteStride && bv.byteStride !== n * C.BYTES_PER_ELEMENT)) throw new Error("unsupported glTF accessor layout");
-    return new C(bin, (bv.byteOffset || 0) + (a.byteOffset || 0), a.count * n).slice();
-  };
-  const prim = json.meshes[0].primitives[0], at = prim.attributes;
-  const mat = (json.materials || [])[prim.material ?? 0] || {}, pbr = mat.pbrMetallicRoughness || {};
-  const image = (ref) => {
-    if (!ref) return null;
-    const im = json.images[json.textures[ref.index].source], bv = json.bufferViews[im.bufferView];
-    return new Blob([new Uint8Array(bin, bv.byteOffset || 0, bv.byteLength)], { type: im.mimeType });
-  };
-  return {
-    positions: read(at.POSITION), normals: read(at.NORMAL), uvs: read(at.TEXCOORD_0), indices: read(prim.indices),
-    confidence: read(at._CONFIDENCE), provenance: read(at._PROVENANCE), region: read(at._REGION),
-    albedo: image(pbr.baseColorTexture), orm: image(pbr.metallicRoughnessTexture),
-    ior: mat.extensions?.KHR_materials_ior?.ior ?? 1.5, extras: json.extras || {},
-  };
-}
 
 async function texture(blob, srgb) {
   if (!blob) return null;
-  const bmp = await createImageBitmap(blob);
+  const bmp = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: srgb ? "default" : "none" });
   const t = new THREE.Texture(bmp);
   t.flipY = false; // glTF's UV origin is the image's top-left
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -114,15 +83,19 @@ async function fetchBuffer(path) {
 
 // ------------------------------------------------------------------------------------------------ the 3D view
 class TwinView {
-  constructor(g, tex, canvas, { onPatchError } = {}) {
+  constructor(g, tex, canvas, { onPatchError, direction, marks, readout }) {
     this.g = g;
     this.canvas = canvas;
-    const stage = this.stage = createStage(canvas, { toneMapping: THREE.AgXToneMapping, exposure: 1.05 });
+    this.direction = direction;
+    this.marks = marks;
+    this.readout = readout;
+    this.measureText = "";
+    const stage = this.stage = createStage(canvas, { toneMapping: THREE.AgXToneMapping, exposure: 0.93 });
     const r = stage.renderer;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(stageBackground());
+    this.scene.background = new THREE.Color(0x28323d);
     this.scene.environment = roomEnvironment(r);
-    this.scene.environmentIntensity = 0.55;
+    this.scene.environmentIntensity = 0.42;
 
     const n = g.positions.length / 3;
     const adj = HM.adjacency(g.indices, n);
@@ -141,56 +114,61 @@ class TwinView {
     const box = geo.boundingBox;
     this.centre = box.getCenter(new THREE.Vector3());
     this.span = box.getSize(new THREE.Vector3()).length() / Math.SQRT2;   // about the face's width
-    // MediaPipe landmark 1 is the nasal tip: vertex 1 at every level of the twin's topology
-    this.tip = new THREE.Vector3(g.positions[3], g.positions[4], g.positions[5]);
     this.mesh = new THREE.Mesh(geo, null);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.scene.add(this.mesh);
     this.lights = studioLights(this.scene, this.centre, 0.75 * this.span);
-    this.lightAz = 30;
+    this.lights.key.shadow.radius = 18;
+    this.setLight(35);
 
     const photo = new THREE.MeshPhysicalMaterial({ map: tex.albedo, roughnessMap: tex.orm, roughness: 1, metalness: 0,
-      aoMap: tex.orm, aoMapIntensity: 1, specularIntensity: 1, ior: g.ior, envMapIntensity: 1, side: THREE.DoubleSide });
+      aoMap: tex.orm, aoMapIntensity: 1, specularIntensity: 1, specularIntensityMap: tex.orm, ior: g.ior, envMapIntensity: 1 });
+    // SSS operates on diffuse light only. Keep texture and mesh unchanged and highlights sharp.
+    // Fallback to a single-pass LUT where the device cannot render to half-float targets.
+    this.scatter = canScatterOnScreen(r) ? screenScattering(r, { mmPerUnit: 1000, strength: SCATTER_WEIGHT }) : null;
+    this.scattering = Boolean(this.scatter);
+    const fallback = (e) => { this.scattering = false; this.stage.request(); onPatchError?.(e); };
     this.materials = {
-      photo: skinPatch(photo, { scatter: SCATTER_WEIGHT, onPatchError }),
-      observed: new THREE.MeshBasicMaterial({ map: tex.observed || tex.albedo, side: THREE.DoubleSide }),
-      shape: new THREE.MeshStandardMaterial({ color: 0xd6cfc8, roughness: 0.62, metalness: 0, side: THREE.DoubleSide }),
-      overlay: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0, side: THREE.DoubleSide }),
+      photo: skinPatch(photo, { split: Boolean(this.scatter), scatter: this.scatter ? 0 : SCATTER_WEIGHT, onPatchError: fallback }),
+      observed: new THREE.MeshBasicMaterial({ map: tex.observed, toneMapped: false }),
+      shape: new THREE.MeshStandardMaterial({ color: 0xd6cfc8, roughness: 0.62, metalness: 0 }),
+      overlay: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     };
     this.display = "photo";
     this.mesh.material = this.materials.photo;
 
-    // measurement markers, drawn over the surface
-    const dot = new THREE.SphereGeometry(0.0009, 16, 12);
-    const mk = () => {
-      const m = new THREE.Mesh(dot, new THREE.MeshBasicMaterial({ color: 0x111111, depthTest: false }));
-      m.renderOrder = 10; m.visible = false; this.scene.add(m); return m;
-    };
-    this.markers = [mk(), mk()];
-    this.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-      new THREE.LineBasicMaterial({ color: 0x111111, depthTest: false }));
-    this.line.renderOrder = 10; this.line.visible = false;
-    this.scene.add(this.line);
+    this.points = [];
+    this.split = 0.5;
 
     this.camera = new THREE.PerspectiveCamera(19, 1, 0.01, 20);
     this.controls = new THREE.OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.enablePan = false;
+    // The reconstruction is an open facial surface. Never present the interior as its reverse side.
+    this.controls.minAzimuthAngle = -Math.PI / 2;
+    this.controls.maxAzimuthAngle = Math.PI / 2;
+    this.controls.minPolarAngle = Math.PI / 6;
+    this.controls.maxPolarAngle = Math.PI * 0.9;
     this.controls.minDistance = 0.6 * this.span;
     this.controls.maxDistance = 8 * this.span;
     this.controls.addEventListener("change", () => stage.request());
+    this.controls.addEventListener("start", () => { this.tween = null; });
     this.labels = [];
-    this.setView("left", { instant: true });
+    this.setView("front", { instant: true });
 
     stage.onResize = (w, hh) => { this.camera.aspect = w / hh; this.camera.updateProjectionMatrix(); };
     stage.draw = () => this.draw();
     stage.animate = () => this.tick();
+    const resize = new ResizeObserver(() => stage.request());
+    resize.observe(canvas);
     stage.disposers.push(() => {
+      resize.disconnect();
       this.controls.dispose();
+      this.scatter?.dispose();
       for (const m of Object.values(this.materials)) m.dispose();
-      for (const t of Object.values(tex)) t?.dispose?.();
-      geo.dispose(); dot.dispose();
+      for (const t of Object.values(tex)) { t?.dispose?.(); t?.image?.close?.(); }
+      geo.dispose();
       this.scene.environment?.dispose();
     });
     stage.request();
@@ -200,7 +178,8 @@ class TwinView {
     const g = this.g, colors = this.geometry.getAttribute("color");
     this.display = mode;
     if (mode === "confidence" && g.confidence) colors.array.set(rampColors(g.confidence, 0, 1, SEQ));
-    if (mode === "provenance" && g.provenance) colors.array.set(rampColors(g.provenance, 0, 1, cat().slice(0, 2)));
+    if (mode === "provenance" && g.provenance) colors.array.set(rampColors(g.provenance, 0, 2, cat().slice(0, 3)));
+    if (mode === "coverage" && g.observed) colors.array.set(rampColors(g.observed, 0, 1, cat().slice(0, 2).reverse()));
     if (mode === "regions" && g.region) {
       const c = cat(), out = new Float32Array(g.region.length * 3), col = new THREE.Color();
       for (let i = 0; i < g.region.length; i++) {
@@ -210,53 +189,91 @@ class TwinView {
       colors.array.set(out);
     }
     colors.needsUpdate = true;
-    this.mesh.material = ["confidence", "provenance", "regions"].includes(mode) ? this.materials.overlay : this.materials[mode];
+    this.mesh.material = mode === "compare" ? this.materials.photo : (this.materials[mode] || this.materials.overlay);
     this.stage.request();
   }
 
+  vertex(i) { return new THREE.Vector3().fromArray(this.g.positions, i * 3); }
+
   setView(name, { instant = false } = {}) {
     const v = VIEWS[name] || VIEWS.front;
-    const target = (v.nose ? this.tip.clone().lerp(this.centre, 0.25) : this.centre.clone());
-    const d = 3.6 * this.span * v.dist;
-    const az = THREE.MathUtils.degToRad(v.az), el = THREE.MathUtils.degToRad(v.el);
-    const to = target.clone().add(new THREE.Vector3(d * Math.cos(el) * Math.sin(az), d * Math.sin(el), d * Math.cos(el) * Math.cos(az)));
-    if (instant) {
-      this.camera.position.copy(to); this.controls.target.copy(target); this.controls.update(); this.tween = null;
-    } else {
-      this.tween = { t0: performance.now(), from: this.camera.position.clone(), fromT: this.controls.target.clone(), to, toT: target };
-    }
+    const target = v.focus ? v.focus.reduce((sum, i) => sum.add(this.vertex(i)), new THREE.Vector3()).divideScalar(v.focus.length)
+                           : this.centre.clone();
+    const dest = new THREE.Spherical(3.6 * this.span * v.dist, THREE.MathUtils.degToRad(90 - v.el), THREE.MathUtils.degToRad(v.az));
+    // Move on an orbit. A straight chord between profiles passes through the face.
+    this.tween = { t0: performance.now(), from: new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target)),
+      fromT: this.controls.target.clone(), dest, target };
+    if (instant || matchMedia("(prefers-reduced-motion: reduce)").matches) this.move(1);
     this.stage.request();
+  }
+
+  move(t) {
+    const { from, fromT, dest, target } = this.tween;
+    const lerp = (k) => THREE.MathUtils.lerp(from[k], dest[k], t);
+    this.controls.target.lerpVectors(fromT, target, t);
+    this.camera.position.setFromSphericalCoords(lerp("radius"), lerp("phi"), lerp("theta")).add(this.controls.target);
+    this.camera.lookAt(this.controls.target);
+    if (t === 1) this.tween = null;
   }
 
   setLight(az) { this.lightAz = az; this.lights.place(az, 28); this.stage.request(); }
 
   tick() {
-    let moving = this.controls.update();
-    if (this.tween) {
-      const k = Math.min(1, (performance.now() - this.tween.t0) / 450), e = k * k * (3 - 2 * k);
-      this.camera.position.lerpVectors(this.tween.from, this.tween.to, e);
-      this.controls.target.lerpVectors(this.tween.fromT, this.tween.toT, e);
-      this.camera.lookAt(this.controls.target);
-      if (k >= 1) this.tween = null;
-      moving = true;
-    }
-    return moving;
+    if (!this.tween) return this.controls.update();
+    const k = Math.min(1, (performance.now() - this.tween.t0) / 350);
+    this.move(k * k * (3 - 2 * k));
+    return true;
   }
 
   draw() {
-    this.scene.background.set(stageBackground());
-    this.stage.renderer.render(this.scene, this.camera);
-    const w = this.canvas.clientWidth, hh = this.canvas.clientHeight, p = new THREE.Vector3();
+    const r = this.stage.renderer, w = this.canvas.clientWidth, hh = this.canvas.clientHeight;
+    const photo = this.materials.photo;
+    if (this.mesh.material === photo && this.scattering) this.scatter.render(this.scene, this.camera, photo);
+    else r.render(this.scene, this.camera);
+    // Render the full photo first so that diffuser taps never sample an unrendered half.
+    if (this.display === "compare") {
+      const x = Math.round(this.split * w);
+      r.setScissor(x, 0, w - x, hh);
+      r.setScissorTest(true);
+      this.mesh.material = this.materials.shape;
+      r.render(this.scene, this.camera);
+      r.setScissorTest(false);
+      this.mesh.material = photo;
+    }
+    const spherical = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target));
+    const az = Math.round(THREE.MathUtils.radToDeg(spherical.theta)), el = Math.round(90 - THREE.MathUtils.radToDeg(spherical.phi));
+    const side = az ? (az > 0 ? "Subject L " : "Subject R ") + Math.abs(az) + "°" : "Front";
+    this.direction.textContent = side + (el ? " · " + (el < 0 ? "below " : "above ") + Math.abs(el) + "°" : "");
+    const p = new THREE.Vector3();
     for (const l of this.labels) {
       p.copy(l.at).project(this.camera);
       const facing = l.normal.dot(this.camera.position.clone().sub(l.at)) > 0;
       l.el.style.left = `${((p.x + 1) / 2) * w}px`;
       l.el.style.top = `${((1 - p.y) / 2) * hh}px`;
-      l.el.classList.toggle("hidden", !facing);
+      l.el.classList.toggle("hidden", !facing || (l.side && az * l.side < -25));
     }
+    // Render markers after scattering. Occluded endpoints must not float on the nearer cheek.
+    const dots = this.points.map((at) => {
+      const p = at.clone().project(this.camera);
+      if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) return null;
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(p, this.camera);
+      const hit = ray.intersectObject(this.mesh, false)[0];
+      if (hit && hit.point.distanceTo(at) > 0.0001) return null;
+      return { x: (p.x + 1) * w / 2, y: (1 - p.y) * hh / 2 };
+    });
+    const [a, b] = dots;
+    // A valid 3D chord can still have an endpoint behind the visible surface.
+    const hidden = dots.filter((d) => !d).length;
+    const hint = !hidden || this.tween ? "" :
+      (hidden === 2 ? " · Both points hidden. Rotate or zoom out." : " · One point hidden. Rotate or zoom out.");
+    const message = this.measureText + hint;
+    if (this.readout.textContent !== message) this.readout.textContent = message;
+    this.marks.replaceChildren();
+    if (a && b) this.marks.append(s("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
+    for (const d of dots) if (d) this.marks.append(s("circle", { cx: d.x, cy: d.y, r: 4 }));
   }
 
-  /** The surface point under the pointer: position (metres), nearest vertex. */
   pick(evt) {
     const rect = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((evt.clientX - rect.left) / rect.width) * 2 - 1, -((evt.clientY - rect.top) / rect.height) * 2 + 1);
@@ -265,25 +282,23 @@ class TwinView {
     const hit = ray.intersectObject(this.mesh, false)[0];
     if (!hit) return null;
     const f = hit.face, bc = hit.barycoord;
-    return { point: hit.point.clone(), id: bc.x >= bc.y && bc.x >= bc.z ? f.a : bc.y >= bc.z ? f.b : f.c };
+    return { point: hit.point.clone(), ids: [f.a, f.b, f.c], id: bc.x >= bc.y && bc.x >= bc.z ? f.a : bc.y >= bc.z ? f.b : f.c };
   }
 
-  showMeasure(points) {
-    this.markers.forEach((m, i) => { m.visible = Boolean(points[i]); if (points[i]) m.position.copy(points[i]); });
-    this.line.visible = points.length === 2;
-    if (points.length === 2) this.line.geometry.setFromPoints(points);
+  showMeasure(points, text) {
+    this.points = points;
+    this.measureText = text;
     this.stage.request();
   }
 }
 
-/** Region labels on the face: each on the region's own vertex nearest its centre (for the paired regions, the
- * subject's left side, which faces the opening view), so a label never lands between two eyes or two cheeks. */
+/** Paired labels are positioned and named in the subject's coordinates, not the viewer's coordinates. */
 function regionLabels(v, layer) {
   const g = v.g, n = g.region.length, P = g.positions, nrm = v.geometry.getAttribute("normal");
   const PAIRED = new Set(["eyes", "cheeks"]);
-  return REGIONS.map((name, r) => {
+  return REGIONS.flatMap((name, r) => (PAIRED.has(name) ? [-1, 1] : [0]).map((side) => {
     if (name === "other") return null;
-    const inRegion = (i) => g.region[i] === r && (!PAIRED.has(name) || P[3 * i] > 0);
+    const inRegion = (i) => g.region[i] === r && (!side || P[3 * i] * side > 0);
     let cx = 0, cy = 0, cz = 0, k = 0;
     for (let i = 0; i < n; i++) if (inRegion(i)) { cx += P[3 * i]; cy += P[3 * i + 1]; cz += P[3 * i + 2]; k++; }
     if (!k) return null;
@@ -296,10 +311,11 @@ function regionLabels(v, layer) {
     }
     const normal = new THREE.Vector3(nrm.getX(best), nrm.getY(best), nrm.getZ(best));
     const at = new THREE.Vector3(P[3 * best], P[3 * best + 1], P[3 * best + 2]).addScaledVector(normal, 0.001);
-    const el = h("div", { class: "mesh3d-marker" }, h("i", { style: { background: cat()[r] } }), h("span", humanize(name)));
+    const text = side ? (side > 0 ? "L " : "R ") + name.slice(0, -1) : humanize(name);
+    const el = h("div", { class: "mesh3d-marker" }, h("i", { style: { background: cat()[r] } }), h("span", text));
     layer.append(el);
-    return { at, normal, el };
-  }).filter(Boolean);
+    return { at, normal, el, side };
+  })).filter(Boolean);
 }
 
 // ------------------------------------------------------------------------------------------------ evidence
@@ -331,6 +347,13 @@ function gradePanel(report, grades) {
   return h("div", { class: "twin-gradebox" },
     h("div", { class: "row gap" }, gradeBadge(gr, { big: true })),
     h("p", { class: "small" }, GRADE_NOTE[gr.grade] || ""),
+    report.qa?.camera_coverage ? h("div", { class: "chart-note" },
+      h("b", report.qa.camera_coverage.ok ? "Solved camera coverage passed" : "Additional views needed"),
+      h("p", `${report.qa.camera_coverage.distinct_views} distinct directions across the three training rings. Verification photos excluded.`),
+      ...(report.qa.camera_coverage.retakes || []).slice(0, 6).map((t) => h("p",
+        `${t.ring}: ${t.yaw_deg > 0 ? "subject left" : "subject right"} ${Math.abs(t.yaw_deg)}°, elevation ${t.pitch_deg}°`))) : null,
+    report.qa?.apex_evidence?.ok === false ? h("p", { class: "chart-note" },
+      "Nasal tip evidence is insufficient. Tip chords and free picking in the nose are withheld. Check the low profiles and local confidence.") : null,
     h("ul", { class: "twin-reasons small muted" }, (gr.reasons || []).map((r) => h("li", r))),
     table([
       { label: "Evidence", get: (k) => h("div", {}, FACTS[k]?.label || humanize(k), h("div", { class: "small muted" }, FACTS[k]?.why || "")) },
@@ -348,7 +371,10 @@ function holdoutPanel(twinId, report, files, open) {
     const ev = r.evidence && files[r.evidence] ? files[r.evidence] : null;
     return h("div", { class: "twin-holdout" },
       h("div", { class: "row gap wrap" }, h("b", humanize(r.view || "hold-out")),
+        Number.isFinite(r.yaw_deg) && Number.isFinite(r.pitch_deg)
+          ? h("span", { class: "small muted" }, `Yaw ${fmtNum(r.yaw_deg, 1)}° · pitch ${fmtNum(r.pitch_deg, 1)}°`) : null,
         r.localised ? null : h("span", { class: "badge warn" }, "not localised")),
+      r.rejection_reasons?.length ? h("p", { class: "small warn" }, r.rejection_reasons.join(" · ")) : null,
       ev ? h("button", { type: "button", class: "twin-evidence", title: "Open the evidence image", onclick: () => open(ev, `${humanize(r.view)} hold-out`) },
         h("img", { alt: `${r.view} hold-out: photograph, twin, colour difference, parallax depth`, "data-src": ev })) : null,
       h("div", { class: "kv small" },
@@ -356,7 +382,7 @@ function holdoutPanel(twinId, report, files, open) {
         h("span", "Colour error"), h("b", `${fmtNum(r.mean_abs_colour, 1)} / 255`),
         px ? [h("span", "Depth error"), h("b", `${fmtNum(px.error_median_mm, 3)} mm median · ${fmtNum(px.error_p90_mm, 2)} p90`),
           h("span", "Noise floor"), h("b", `${fmtNum(px.noise_floor_mm, 3)} mm`),
-          h("span", "Checked"), h("b", `${fmtNum(100 * px.coverage, 0)} % of the face, ${px.sources.length} source frame(s)`)] : [h("span", "Depth"), h("b", "not measured")],
+          h("span", "Checked"), h("b", `${fmtNum(100 * px.coverage, 0)} % of the face, ${px.sources?.length ?? 0} source frame(s)`)] : [h("span", "Depth"), h("b", "not measured")],
         r.landmark_median_mm !== undefined ? [h("span", "Landmarks"), h("b", `${fmtNum(r.landmark_median_mm, 2)} mm median`)] : null));
   }), h("p", { class: "chart-note" }, "Each evidence image: the hold-out photograph · the twin rendered into its camera · colour difference · ",
     "parallax depth error (blue: the twin lies behind the photographed surface, red: in front; ±1 mm full scale; dark: not measured)."));
@@ -385,14 +411,14 @@ function scalePanel(report) {
     h("span", "Scale spread"), h("b", `${fmtNum(s.scale_sd_mm_per_100mm, 4)} mm per 100 mm (bootstrap over frames)`));
 }
 
-function distancesPanel(report) {
-  const d = report.qa?.clinical_distances_mm || {}, bench = report.qa?.bench?.clinical_distances_mm;
-  const rows = Object.entries(d).map(([k, v]) => ({ k, v, e: bench?.[k]?.error }));
-  return table([
-    { label: "Distance", get: (r) => r.k.replace(/_/g, " ") },
-    { label: "Twin", get: (r) => `${fmtNum(r.v, 2)} mm`, num: true, class: "nowrap" },
-    ...(bench ? [{ label: "vs truth", get: (r) => `${r.e >= 0 ? "+" : ""}${fmtNum(r.e, 2)}`, num: true, class: "nowrap" }] : []),
-  ], rows, { dense: true });
+function distancesPanel(rows, show) {
+  return h("div", { class: "twin-distances" }, table([
+    { label: "Landmark pair", get: (r) => r.value == null ? h("span", { class: "muted" }, r.name) :
+      h("button", { type: "button", class: "small ghost", title: "Locate the measurement on the model", onclick: () => show(r) }, icon("eye", 13), r.name) },
+    { label: "Vertices", get: (r) => `${r.a}–${r.b}` },
+    { label: "3D chord", get: (r) => r.value == null ? "Withheld" : `${fmtNum(r.value, 1)} mm`, num: true, class: "nowrap" },
+  ], rows, { dense: true }),
+  h("p", { class: "chart-note" }, "Template vertices approximate landmarks. A straight chord differs from an anatomical projection or surface path. Missing or unsupported pairs are withheld."));
 }
 
 function benchPanel(b) {
@@ -401,11 +427,11 @@ function benchPanel(b) {
   return h("div", {},
     h("div", { class: "kv small" },
       h("span", "Surface error"), h("b", `${fmtNum(a.median, 3)} mm median · ${fmtNum(a.p95, 2)} mm p95`),
-      h("span", "Within 1 mm"), h("b", `${fmtNum(100 * (b.f_score?.["1.0mm"] ?? 0), 1)} % of the surface`),
+      h("span", "Within 1 mm"), h("b", `${fmtNum(100 * (b.precision?.["1.0mm"] ?? b.f_score?.["1.0mm"] ?? 0), 1)} % of face vertices`),
       h("span", "Measured points"), h("b", `${fmtNum(b.measured_vertices_mm?.median, 3)} mm median · ${fmtNum(b.measured_vertices_mm?.p95, 2)} p95`),
       h("span", "Chamfer"), h("b", `${fmtNum(b.chamfer_mm, 3)} mm`),
       h("span", "Scale error"), h("b", `${fmtNum(b.implied_scale_error_percent, 3)} %`)),
-    h("p", { class: "chart-note" }, "Against the bench's exact ground truth, in the scale card's frame with no alignment fitted. A synthetic, rigid subject: an upper bound on what a real capture reaches."));
+    h("p", { class: "chart-note" }, "Compared with a rigid synthetic head in the scale card frame. These errors describe this test case alone."));
 }
 
 function capturePanel(report) {
@@ -431,8 +457,10 @@ export function twinViewer(twinId, { record = null } = {}) {
   }
   const canvas = h("canvas", { class: "studio-canvas", role: "img", "aria-label": "3D face twin" });
   const layer = h("div", { class: "split-layer" });
+  const direction = h("div", { class: "twin-direction" });
+  const marks = s("svg", { class: "twin-marks", "aria-hidden": "true" });
   const readout = h("div", { class: "studio-readout", "aria-live": "polite" });
-  const wrap = h("div", { class: "studio-stage" }, canvas, layer, readout, h("div", { class: "loading" }, "Loading the twin…"));
+  const wrap = h("div", { class: "studio-stage" }, canvas, layer, marks, direction, readout, h("div", { class: "loading" }, "Loading the twin…"));
   const viewBar = h("div", { class: "studio-views" });
   const tools = h("div", { class: "stage-toolbar" });
   const legend = h("div", { class: "twin-legend" });
@@ -447,13 +475,26 @@ export function twinViewer(twinId, { record = null } = {}) {
       return;
     }
     const [report, glb] = await Promise.all([api.get(rec.report), fetchBuffer(rec.files["twin.glb"])]);
+    if (!rec.capture_id || rec.capture_id !== report.capture_id || rec.grade?.grade !== report.grade?.grade) {
+      throw new Error("The reconstruction report does not match this capture.");
+    }
+    const verified = await verifyAsset(glb, report.files?.["twin.glb"]);
     const g = parseTwinGlb(glb);
+    const blocked = measurementBlock(report, g, protocol?.grades, verified);
+    const threshold = report.qa?.measurement_policy?.min_confidence ?? 0.5;
+    const observedPath = "textures/observed.jpg";
     const [albedo, orm, observed] = await Promise.all([texture(g.albedo, true), texture(g.orm, false),
-      rec.files["textures/observed.jpg"] ? fetchBuffer(rec.files["textures/observed.jpg"]).then((b) => texture(new Blob([b], { type: "image/jpeg" }), true)) : null]);
+      rec.files[observedPath] ? fetchBuffer(rec.files[observedPath]).then(async (b) =>
+        await verifyAsset(b, report.files?.[observedPath]) ? texture(new Blob([b], { type: "image/jpeg" }), true) : null) : null]);
+    if (!root.isConnected) { for (const t of [albedo, orm, observed]) t?.image?.close?.(); return; }
     wrap.querySelector(".loading")?.remove();
-    let patchError = null;
-    const v = new TwinView(g, { albedo, orm, observed }, canvas, { onPatchError: (e) => { patchError = e; console.warn("skin shading", e); } });
-    const grade = report.grade?.grade;
+    const v = new TwinView(g, { albedo, orm, observed }, canvas, { direction, marks, readout,
+      onPatchError: () => {
+        diffusion.checked = false;
+        diffusion.parentElement?.remove();
+        panel.prepend(h("div", { class: "callout tone-warning" }, icon("alert", 13),
+          h("span", "Skin scattering is unavailable. Using standard studio light.")));
+      } });
     const state = { display: "photo", measure: false, points: [] };
     const labels = g.region ? regionLabels(v, layer) : [];
 
@@ -461,6 +502,7 @@ export function twinViewer(twinId, { record = null } = {}) {
     const evidence = Object.fromEntries(Object.entries(files).filter(([k]) => k.startsWith("qa/")));
     const dlg = h("dialog", { class: "dialog twin-lightbox" });
     document.body.append(dlg);
+    v.stage.disposers.push(() => { dlg.remove(); hideTip(); });
     const open = async (url, title) => {
       const src = await api.blob(url);
       dlg.replaceChildren(h("form", { method: "dialog" }, h("div", { class: "row gap" }, h("h2", title), h("button", { class: "ghost small", value: "close" }, "Close")),
@@ -468,85 +510,159 @@ export function twinViewer(twinId, { record = null } = {}) {
       dlg.showModal();
     };
 
+    const slider = h("div", { class: "split-handle", role: "slider", tabindex: 0, "aria-label": "Photoreal share",
+      "aria-valuemin": 5, "aria-valuemax": 95, "aria-valuenow": 50 }, h("i"));
+    const compare = h("div", { class: "split-layer" }, h("span", { class: "split-label l" }, "Photoreal"),
+      h("span", { class: "split-label r" }, "Shape"), slider);
+    wrap.append(compare);
+    const splitAt = (value) => {
+      v.split = Math.min(0.95, Math.max(0.05, value));
+      slider.style.left = v.split * 100 + "%";
+      slider.setAttribute("aria-valuenow", Math.round(100 * v.split));
+      v.stage.request();
+    };
+    slider.addEventListener("pointerdown", (e) => slider.setPointerCapture(e.pointerId));
+    slider.addEventListener("pointermove", (e) => {
+      if (!slider.hasPointerCapture(e.pointerId)) return;
+      const rect = canvas.getBoundingClientRect();
+      splitAt((e.clientX - rect.left) / rect.width);
+    });
+    slider.addEventListener("keydown", (e) => {
+      if (["ArrowLeft", "ArrowRight"].includes(e.key)) { e.preventDefault(); splitAt(v.split + (e.key === "ArrowLeft" ? -0.05 : 0.05)); }
+    });
+
+    const key = (i, label) => h("span", { class: "twin-key" }, h("i", { style: { background: cat()[i] } }), label);
+    const note = (text) => h("p", { class: "chart-note" }, text);
     const setLegend = () => {
       const m = state.display;
-      if (m === "confidence") legend.replaceChildren(colorBar({ min: 0, max: 1, colors: SEQ, label: "Photometric confidence (0: inferred only · 1: the photographs agree sharply)" }));
+      compare.hidden = m !== "compare";
+      light.disabled = !["photo", "shape", "compare"].includes(m);
+      diffusion.disabled = !["photo", "compare"].includes(m);
+      if (m === "confidence") legend.replaceChildren(colorBar({ min: 0, max: 1, colors: SEQ, label: "Photometric agreement from 0 (low) to 1 (high)" }));
       else if (m === "provenance") legend.replaceChildren(h("div", { class: "row gap wrap small" },
-        h("span", { class: "twin-key" }, h("i", { style: { background: cat()[0] } }), `Measured · ${fmtNum(100 * (report.provenance?.measured || 0), 1)} %`),
-        h("span", { class: "twin-key" }, h("i", { style: { background: cat()[1] } }), `Inferred from the template · ${fmtNum(100 * (report.provenance?.inferred || 0), 1)} %`)));
-      else if (m === "regions") legend.replaceChildren(h("div", { class: "row gap wrap small" }, REGIONS.map((r, i) => h("span", { class: "twin-key" }, h("i", { style: { background: cat()[i] } }), humanize(r)))));
-      else if (m === "observed") legend.replaceChildren(h("p", { class: "chart-note" }, "The photographs blended onto the surface, with the capture's light in them: what the cameras saw."));
-      else if (m === "shape") legend.replaceChildren(h("p", { class: "chart-note" }, "The measured surface alone, without colour: judge folds, the nasal rims and the lip line here."));
-      else legend.replaceChildren(h("p", { class: "chart-note" }, "Albedo with the capture's broad light divided out, under studio light. Roughness, specular and scattering are skin priors, not measured."));
+        ...["measured", "inferred", "prior"].map((type, i) => key(i, type + " · " + fmtNum(100 * (report.provenance?.[type] || 0), 1) + " %"))));
+      else if (m === "coverage") legend.replaceChildren(h("div", { class: "row gap wrap small" },
+        key(0, "Photographed colour"), key(1, "Filled colour"), h("span", "Vertex samples · independent of shape evidence")));
+      else if (m === "regions") legend.replaceChildren(h("div", { class: "row gap wrap small" },
+        ...REGIONS.map((r, i) => key(i, humanize(r))), h("span", "L and R follow the subject.")));
+      else if (m === "observed") legend.replaceChildren(note("Blended capture colours, including filled gaps. No studio lighting or filmic tone mapping."));
+      else if (m === "shape") legend.replaceChildren(note("The reconstructed surface in clay includes inferred areas. Check Provenance before judging a contour."));
+      else if (m === "compare") legend.replaceChildren(note("Drag the divider or use the arrow keys. Both sides use the same mesh, camera and light."));
+      else legend.replaceChildren(note("Drag to rotate and scroll or pinch to zoom. Skin reflectance and light scattering are simulated."));
       for (const l of labels) l.el.style.display = m === "regions" ? "" : "none";
       v.labels = m === "regions" ? labels : [];
     };
-    const measureBtn = h("button", { type: "button", class: "small ghost", "aria-pressed": "false",
-      title: grade === "C" ? "Grade C: not for measurement" : "Click two points on the face",
-      onclick: () => {
-        if (grade === "C") { toast("This twin is graded C: for viewing only, not for measurement.", "warning"); return; }
-        state.measure = !state.measure; state.points = [];
-        measureBtn.classList.toggle("primary", state.measure); measureBtn.setAttribute("aria-pressed", String(state.measure));
-        readout.textContent = state.measure ? "Click the first point" : "";
-        v.showMeasure([]);
-      } }, icon("ruler", 13), "Measure");
-    const light = h("input", { type: "range", min: -90, max: 90, value: 30, "aria-label": "Key light direction",
+    const setMeasure = (active, points = [], text = "") => {
+      state.measure = active;
+      state.points = points;
+      measureBtn.classList.toggle("primary", active);
+      measureBtn.classList.toggle("ghost", !active);
+      measureBtn.setAttribute("aria-pressed", String(active));
+      canvas.classList.toggle("measuring", active);
+      v.showMeasure(points, text || (active ? "Select a measured point" : ""));
+    };
+    const measureBtn = h("button", { type: "button", class: "small ghost", "aria-pressed": "false", disabled: Boolean(blocked),
+      title: blocked || "Click two locally supported points on the face",
+      onclick: () => { if (!blocked) setMeasure(!state.measure); } }, icon(blocked ? "lock" : "ruler", 13), "Measure");
+    const light = h("input", { type: "range", min: -90, max: 90, value: v.lightAz, "aria-label": "Key light direction",
       oninput: (e) => v.setLight(+e.target.value) });
-    tools.replaceChildren(segmented(DISPLAYS, state.display, (m) => { state.display = m; v.setDisplay(m); setLegend(); }, { label: "Display" }),
-      h("label", { class: "row gap small muted twin-light" }, icon("sun", 12), "Light", light), measureBtn);
-    viewBar.replaceChildren(h("span", { class: "muted small" }, icon("camera", 12), "View"), ...Object.entries(VIEWS).map(([k, d]) => h("button", {
-      type: "button", class: k === "left" ? "on" : "", "aria-pressed": String(k === "left"), title: d.title || `${d.label} view`,
-      onclick: (e) => {
-        for (const b of viewBar.querySelectorAll("button")) { b.classList.remove("on"); b.setAttribute("aria-pressed", "false"); }
+    const diffusion = h("input", { type: "checkbox", checked: v.scattering, onchange: (e) => {
+      v.scattering = e.target.checked;
+      v.stage.request();
+    } });
+    const visible = { observed, confidence: g.confidence, provenance: g.provenance, regions: g.region, coverage: g.observed };
+    const modes = DISPLAYS.filter(({ value }) => !(value in visible) || visible[value]);
+    tools.replaceChildren(segmented(modes, state.display, (m) => { state.display = m; v.setDisplay(m); setLegend(); }, { label: "Display" }),
+      h("div", { class: "row gap wrap twin-params" },
+        h("label", { class: "row gap small muted twin-light" }, icon("sun", 12), "Light", light),
+        ...(v.scatter ? [h("label", { class: "check small" }, diffusion, "Skin diffusion")] : []),
+        h("span", { class: "spacer" }), measureBtn));
+    const deselect = () => {
+      for (const b of viewBar.querySelectorAll("button")) { b.classList.remove("on"); b.setAttribute("aria-pressed", "false"); }
+    };
+    viewBar.replaceChildren(...Object.entries(VIEWS).map(([k, d]) => h("button", {
+      type: "button", class: k === "front" ? "on" : "", "aria-pressed": String(k === "front"), title: d.title || d.label + " view",
+      dataset: { view: k }, onclick: (e) => {
+        deselect();
         e.currentTarget.classList.add("on"); e.currentTarget.setAttribute("aria-pressed", "true");
         v.setView(k);
       } }, d.label)));
     setLegend();
 
-    // measuring: a click that did not turn the head
+    const showPair = (row) => {
+      if (blocked || row.value == null) return;
+      // The nasal tip can obscure both alar landmarks in a frontal projection.
+      const view = row.key.startsWith("nasal_width ") ? "basal" : "front";
+      viewBar.querySelector(`[data-view="${view}"]`).click();
+      setMeasure(true, [v.vertex(row.a), v.vertex(row.b)], row.name + " · " + fmtNum(row.value, 1) + " mm · 3D chord");
+      wrap.scrollIntoView({ block: "nearest" });
+    };
+
+    // A drag, cancelled tap or multi-touch zoom must never place endpoints.
     let down = null;
-    canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+    canvas.addEventListener("pointerdown", (e) => { down = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null; });
+    canvas.addEventListener("pointercancel", () => { down = null; });
     canvas.addEventListener("pointerup", (e) => {
-      if (!state.measure || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4 || performance.now() - down.t > 400) return;
+      const start = down;
+      down = null;
+      if (blocked || !state.measure || start?.id !== e.pointerId || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
       const hit = v.pick(e);
       if (!hit) return;
-      state.points = state.points.length >= 2 ? [hit.point] : [...state.points, hit.point];
-      v.showMeasure(state.points);
-      readout.textContent = state.points.length === 2
-        ? `${fmtNum(state.points[0].distanceTo(state.points[1]) * 1000, 2)} mm, straight line${grade === "B" ? " · planning grade: not for measurement" : ""}`
-        : "Click the second point";
+      const current = state.points.length === 2 ? [] : state.points;
+      if (report.qa?.apex_evidence?.ok !== true && (report.subject?.synthetic !== true || report.qa?.apex_evidence) &&
+          (!g.region || hit.ids.some((i) => g.region[i] === 0))) {
+        setMeasure(true, current, "Nose picking withheld. Nasal tip evidence is insufficient.");
+        return;
+      }
+      if (!supported(g, hit.ids, threshold)) {
+        setMeasure(true, current, "Insufficient local evidence. Check Provenance and select another point.");
+        return;
+      }
+      const points = [...current, hit.point];
+      setMeasure(true, points, points.length === 2 ? fmtNum(points[0].distanceTo(points[1]) * 1000, 1) + " mm · 3D chord" : "Select the second point");
     });
     canvas.addEventListener("pointermove", (e) => {
-      if (!["confidence", "provenance", "regions"].includes(state.display)) return hideTip();
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down = null; deselect(); }
+      if (e.buttons || !["confidence", "provenance", "regions", "coverage"].includes(state.display)) return hideTip();
       const hit = v.pick(e);
       if (!hit) return hideTip();
       const i = hit.id, rows = [];
       if (g.confidence) rows.push({ k: "confidence", v: fmtNum(g.confidence[i], 2) });
-      if (g.provenance) rows.push({ k: "provenance", v: g.provenance[i] < 0.5 ? "measured" : "inferred" });
+      if (g.provenance) rows.push({ k: "provenance", v: ["measured", "inferred", "prior"][g.provenance[i]] });
       if (g.region) rows.push({ k: "region", v: humanize(REGIONS[g.region[i]] || "") });
-      tip(e, rows, "Surface point");
+      if (g.observed) rows.push({ k: "colour", v: g.observed[i] === 1 ? "photographed" : "filled" });
+      rows.push({ k: "triangle", v: !blocked && supported(g, hit.ids, threshold) ? "eligible" : "view only" });
+      tip(e, rows, "Nearest vertex " + i);
     });
     canvas.addEventListener("pointerleave", () => hideTip());
 
     const sec = (title, ...body) => h("section", { class: "twin-sec" }, h("h4", { class: "sec" }, title), ...body);
-    const downloads = h("div", { class: "row gap wrap" }, [["twin.glb", "GLB (full)"], ["twin_lod1.glb", "GLB · LOD 1"], ["twin_lod2.glb", "GLB · LOD 2"], ["twin.ply", "PLY (mm)"]]
+    const downloads = h("div", { class: "row gap wrap" }, [["twin.glb", "GLB (full)"], ["twin_lod1.glb", "GLB · LOD 1"], ["twin_lod2.glb", "GLB · LOD 2"], ["twin.ply", "PLY (mm)"], ["textures/coverage.png", "Colour mask"]]
       .filter(([f]) => files[f]).map(([f, label]) => h("button", { type: "button", class: "small ghost", onclick: async () => {
         try {
-          const url = await api.blob(files[f]);
-          if (!url) throw new Error("download refused");
-          const a = h("a", { href: url, download: `${twinId}-${f}` }); document.body.append(a); a.click(); a.remove();
+          const bytes = await fetchBuffer(files[f]);
+          if (!await verifyAsset(bytes, report.files?.[f])) throw new Error("Cannot verify this file against the report.");
+          const url = URL.createObjectURL(new Blob([bytes]));
+          const a = h("a", { href: url, download: `${twinId}-${f.split("/").pop()}` });
+          document.body.append(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
         } catch (err) { toast(errorText(err), "critical"); }
       } }, icon("download", 12), label)));
+    const surface = report.refine?.passes?.find(x => x.stage === "surface");
+    const conflict = surface && (surface.contact_pairs || surface.suspect_triangles);
     panel.replaceChildren(
-      patchError ? h("div", { class: "callout tone-warning" }, icon("alert", 13), h("span", "Skin scattering is unavailable in this browser; the twin renders without it.")) : "",
-      rec.synthetic ? h("div", { class: "callout tone-info" }, icon("info", 13), h("span", "Synthetic capture: the bench's phone photographs of a public reference head scan. Not patient data.")) : "",
+      blocked ? h("div", { class: "callout tone-warning" }, icon("lock", 13), h("span", blocked)) : "",
+      conflict ? h("div", { class: "callout tone-warning" }, icon("alert", 13),
+        h("span", `${surface.contact_pairs} non-adjacent triangle contacts and ${surface.suspect_triangles} local normal conflicts. Affected points are excluded from measurement.`)) : "",
+      rec.synthetic ? h("div", { class: "callout tone-info" }, icon("info", 13), h("span",
+        report.qa?.bench ? "Synthetic benchmark using a public reference head." : "Declared synthetic. Source has not been independently verified.")) : "",
       sec("Grade", gradePanel(report, report.grade?.limits || protocol?.grades)),
+      blocked ? "" : sec("Landmark distances", distancesPanel(landmarkRows(report, g, blocked), showPair)),
       sec("Hold-out photographs", holdoutPanel(twinId, report, evidence, open), regionTable(report)),
       sec("Scale", scalePanel(report)),
-      sec("Clinical distances", distancesPanel(report), h("p", { class: "chart-note" }, "Straight lines between the twin's landmark vertices (MediaPipe's indices), in millimetres.")),
       report.qa?.bench ? sec("Against ground truth (bench)", benchPanel(report.qa.bench)) : "",
       sec("Capture and reconstruction", capturePanel(report)),
-      sec("Files", downloads, h("p", { class: "chart-note" }, `glTF 2.0 in metres (face frame: +y up, +z out of the face, +x to the subject's left); PLY in millimetres with per-vertex confidence and provenance. Captured ${fmtTime(rec.created_at, { date: true })}.`)));
+      sec("Files", downloads, h("p", { class: "chart-note" }, `glTF uses metres and PLY uses millimetres. The face frame points up (+y), outward (+z) and to the subject's left (+x). ${blocked ? "All files are for viewing only." : "Reduced meshes are for viewing only."} Captured ${fmtTime(rec.created_at, { date: true })}.`)));
     for (const img of panel.querySelectorAll("img[data-src]")) api.blob(img.dataset.src).then((u) => { if (u) img.src = u; });
   })().catch((e) => {
     wrap.replaceChildren(empty(`The twin could not be shown: ${errorText(e)}`, "alert"));
@@ -559,7 +675,7 @@ export function twinViewer(twinId, { record = null } = {}) {
 const STAGE_TEXT = {
   qc: "Checking every photograph", kit: "Finding the scale card and the check strip", sfm: "Solving the camera positions",
   scale: "Setting the metric scale", landmarks: "Finding the face's landmarks", fit: "Fitting the face surface",
-  refine: "Measuring the surface from the photographs", bake: "Building the skin textures",
+  refine: "Measuring the surface from the photographs", surface: "Checking local surface geometry", bake: "Building the skin textures",
   qa: "Checking the twin against the hold-outs", export: "Writing the twin",
 };
 
@@ -584,8 +700,8 @@ export function twinPage(twinId, { canAct = false, canDelete = false } = {}) {
       h("div", { class: "run-title" }, h("h1", rec.capture_id || twinId), rec.grade ? gradeBadge(rec.grade, { big: true }) : h("span", { class: "badge" }, humanize(rec.state)),
         canDelete && !["queued", "running"].includes(rec.state) ? remove : null),
       h("p", { class: "run-question muted" }, rec.synthetic
-        ? "A synthetic capture: the bench's phone photographs of a public reference head scan, reconstructed by this server. Not patient data."
-        : `Captured ${fmtTime(rec.created_at, { date: true })} by ${rec.created_by}; reconstructed on this site's server.`));
+        ? "Marked as synthetic for the research workspace."
+        : `Captured ${fmtTime(rec.created_at, { date: true })} by ${rec.created_by}.${rec.expires_at ? " Temporary files expire " + fmtTime(new Date(rec.expires_at * 1000).toISOString(), { date: true }) + "." : ""}`));
     if (rec.state === "done") { main.replaceChildren(card(null, twinViewer(twinId, { record: rec }))); return; }
     const k = Object.keys(STAGE_TEXT), at = rec.stage ? k.indexOf(rec.stage) : -1;
     const body = [];

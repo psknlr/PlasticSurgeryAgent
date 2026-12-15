@@ -103,16 +103,9 @@ class EscalationService:
                 "resolution": None,
             }
             if primary is None:
-                esc["visible_alerts"].append({"at": self.clock.now_str(),
-                                              "text": "No on-call clinician available: escalate by phone per protocol."})
-            else:
-                self._deliver(esc, primary.user_id, "pager", role="primary")
-                if esc["deliveries"][-1]["status"] == "failed" and backup is not None:
-                    esc["visible_alerts"].append({"at": self.clock.now_str(),
-                                                  "text": f"Delivery to {primary.user_id} by pager failed; "
-                                                          f"backup {backup.user_id} notified by phone."})
-                    self._deliver(esc, backup.user_id, "phone", role="backup")
-                    esc["state"] = "backup_notified"
+                self._failed(esc)
+            elif not self._deliver(esc, primary.user_id, "pager", role="primary"):
+                self._backup(esc)
             self.store.put_escalation(esc)
             self.store.audit(action="escalation.raised", actor="system:policy", tenant_id=tenant_id, run_id=run_id,
                              case_ref=case_ref, detail={"escalation_id": esc["escalation_id"], "severity": severity,
@@ -120,9 +113,32 @@ class EscalationService:
             self._publish(esc, "escalation.raised")
             return esc
 
-    def _deliver(self, esc: dict, recipient: str, channel: str, role: str) -> None:
+    def for_case(self, tenant: str, case: str) -> Optional[dict]:
+        active = [e for e in self.store.list_escalations(tenant, open_only=True) if e["case_ref"] == case]
+        return max(active, key=lambda e: e["severity"] == "emergency", default=None)
+
+    def _failed(self, esc: dict) -> None:
+        esc["state"] = "delivery_failed"
+        esc["visible_alerts"].append({"at": self.clock.now_str(),
+                                      "text": "Delivery unconfirmed. Contact the on-call service directly."})
+        esc["ack_deadline"] = (self.clock.now() + timedelta(minutes=1)).isoformat(timespec="seconds")
+
+    def _backup(self, esc: dict) -> None:
+        if esc["backup"] and self._deliver(esc, esc["backup"], "phone", role="backup"):
+            esc["state"] = "backup_notified"
+            esc["ack_deadline"] = (self.clock.now() + timedelta(minutes=5)).isoformat(timespec="seconds")
+        else:
+            self._failed(esc)
+
+    def _deliver(self, esc: dict, recipient: str, channel: str, role: str) -> bool:
         msg = {"escalation_id": esc["escalation_id"], **esc["essentials"], "ack_deadline": esc["ack_deadline"]}
-        row = self.notifier.send(channel=channel, recipient=recipient, message=msg, at=self.clock.now_str())
+        try:
+            row = self.notifier.send(channel=channel, recipient=recipient, message=msg, at=self.clock.now_str())
+        except OSError:
+            row = None
+        if not isinstance(row, dict) or row.get("status") != "delivered":
+            row = {"channel": channel, "recipient": recipient, "at": self.clock.now_str(),
+                   "status": "failed", "message_digest": digest(msg)}
         row["role"] = role
         esc["deliveries"].append(row)
         esc["history"].append({"at": self.clock.now_str(), "event": f"delivery {row['status']}",
@@ -131,6 +147,8 @@ class EscalationService:
             esc["visible_alerts"].append({"at": self.clock.now_str(),
                                           "text": f"Alert delivery failed ({channel} → {recipient})."})
 
+        return row["status"] == "delivered"
+
     # -- deadlines ----------------------------------------------------------------------------------
     def tick(self) -> list[dict]:
         """Notify the backup for open escalations past their acknowledgement deadline."""
@@ -138,19 +156,18 @@ class EscalationService:
         now = self.clock.now()
         with self._lock:
             for esc in self.store.list_escalations(open_only=True):
-                if esc["state"] != "open" or esc.get("acknowledged_at"):
+                if esc["state"] not in ("open", "delivery_failed", "backup_notified") or esc.get("acknowledged_at"):
                     continue
                 if now <= parse_ts(esc["ack_deadline"]):
                     continue
-                esc["state"] = "overdue"
                 esc["history"].append({"at": self.clock.now_str(), "event": "acknowledgement overdue",
                                        "by": "system:policy"})
-                if esc.get("backup"):
-                    self._deliver(esc, esc["backup"], "phone", role="backup")
-                    esc["state"] = "backup_notified"
-                    esc["ack_deadline"] = (now + timedelta(minutes=5)).isoformat(timespec="seconds")
-                esc["visible_alerts"].append({"at": self.clock.now_str(),
-                                              "text": "Unacknowledged alert: backup clinician notified."})
+                if esc["state"] == "backup_notified" or len(esc["deliveries"]) >= 5 or not esc["backup"]:
+                    esc["state"] = "manual_required"
+                    esc["visible_alerts"].append({"at": self.clock.now_str(),
+                                                  "text": "Unacknowledged. Contact the on-call service directly."})
+                else:
+                    self._backup(esc)
                 self.store.put_escalation(esc)
                 self.store.audit(action="escalation.overdue", actor="system:policy", tenant_id=esc["tenant_id"],
                                  case_ref=esc["case_ref"], detail={"escalation_id": esc["escalation_id"]})

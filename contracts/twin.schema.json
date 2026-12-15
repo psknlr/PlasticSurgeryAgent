@@ -150,6 +150,28 @@
         "grade"
       ],
       "properties": {
+        "apex_evidence": {
+          "type": "object",
+          "required": ["ok", "reasons", "retakes", "supported_fraction", "extreme_supported", "template_tip_supported"],
+          "properties": {
+            "ok": {"type": "boolean"}, "reasons": {"type": "array"}, "retakes": {"type": "array"},
+            "supported_fraction": {"$ref": "#/$defs/fraction"},
+            "extreme_supported": {"type": "boolean"}, "template_tip_supported": {"type": "boolean"}
+          }
+        },
+        "camera_coverage": {
+          "description": "Training views surviving quality checks, bundle adjustment and angular deduplication. Older reports may lack this evidence.",
+          "type": "object",
+          "required": ["ok", "reasons", "retakes", "usable_views", "distinct_views", "rings"],
+          "properties": {
+            "ok": {"type": "boolean"},
+            "reasons": {"type": "array", "items": {"type": "string"}},
+            "retakes": {"type": "array", "items": {"type": "object", "required": ["ring", "yaw_deg", "pitch_deg", "reason"]}},
+            "usable_views": {"type": "integer", "minimum": 0},
+            "distinct_views": {"type": "integer", "minimum": 0},
+            "rings": {"type": "object", "required": ["low", "level", "high"]}
+          }
+        },
         "holdouts": {
           "type": "object",
           "additionalProperties": {
@@ -183,7 +205,18 @@
             }
           }
         },
+        "measurement_policy": {
+          "type": "object",
+          "required": ["grade", "min_confidence", "geometry"],
+          "properties": {
+            "grade": {"const": "A"},
+            "min_confidence": {"type": "number", "minimum": 0.5, "maximum": 1},
+            "geometry": {"type": "string"}
+          }
+        },
+        "withheld_distances": {"type": "object", "additionalProperties": {"type": "string"}},
         "clinical_distances_mm": {
+          "description": "Research chords between supported template proxies. No numerical results for grades B and C.",
           "type": "object",
           "additionalProperties": {
             "type": "number",
@@ -250,7 +283,7 @@
       }
     },
     "calibration": {
-      "type": "object"
+      "type": ["object", "null"]
     },
     "sfm": {
       "type": "object"
@@ -271,6 +304,12 @@
       "type": "object"
     }
   },
+  "allOf": [
+    {
+      "if": {"properties": {"grade": {"properties": {"grade": {"enum": ["B", "C"]}}}}},
+      "then": {"properties": {"qa": {"properties": {"clinical_distances_mm": {"maxProperties": 0}}}}}
+    }
+  ],
   "$defs": {
     "fraction": {
       "type": "number",
@@ -337,7 +376,7 @@
       }
     },
     "grade": {
-      "description": "A: measurement (distances on the twin may be used, with the uncertainty reported). B: planning. C: viewing only. The limits the twin was graded against travel with it.",
+      "description": "A permits research distances at verified endpoints. B and C are visual review only. The limits the twin was graded against travel with it.",
       "type": "object",
       "required": [
         "grade",
@@ -369,7 +408,7 @@
           ]
         },
         "limits": {
-          "description": "The limits of plasticraft.twin/1, fixed by this contract so that a grade means the same on every server. A is for measurement, B for planning.",
+          "description": "The limits of plasticraft.twin/1, fixed by this contract so that a grade means the same on every server. Only A allows a local measurement check.",
           "const": {
             "A": {
               "check_error_mm": 0.5,

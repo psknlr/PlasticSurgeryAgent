@@ -55,7 +55,7 @@ def _cam_from_world(image):
 
 
 def reconstruct(image_dir: Path, capture: list[str], holdouts: list[str], work: Path,
-                prior: Camera | None = None, threads: int = -1, max_features: int = 8192, reuse: bool = False) -> Sparse:
+                prior: Camera | None = None, threads: int = 2, max_features: int = 8192, reuse: bool = False) -> Sparse:
     """``reuse`` keeps an existing feature database in ``work`` (same frames, same prior), for re-runs."""
     work.mkdir(parents=True, exist_ok=True)
     db_path = work / "database.db"
@@ -110,6 +110,8 @@ def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str]
     poses, keypoints, by_id = {}, {}, {}
     for image_id in rec.reg_image_ids():
         im = rec.images[image_id]
+        if im.name not in capture:
+            raise RuntimeError("a frame outside the fitting set entered camera estimation")
         poses[im.name] = _pose(_cam_from_world(im))
         keypoints[im.name] = np.array([p.xy for p in im.points2D], dtype=np.float64)
         by_id[image_id] = im
@@ -181,6 +183,9 @@ def _localise(db_path: Path, rec, camera: Camera, holdouts: list[str], index: di
                 continue
             pose = _pose(r["cam_from_world"])
             inl = np.asarray(r["inlier_mask"], dtype=bool)
+            if inl.sum() < 12:
+                out[name] = {"pose": None, "reason": f"{int(inl.sum())} inliers"}
+                continue
             proj, _ = camera.project(pose.R, pose.t, pts3[inl])
             rms = float(np.sqrt(np.mean(np.sum((proj - pts2[inl]) ** 2, axis=1))))
             out[name] = {"pose": pose, "correspondences": int(len(q)), "inliers": int(inl.sum()), "rms_px": round(rms, 3)}

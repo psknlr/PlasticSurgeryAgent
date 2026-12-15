@@ -47,12 +47,14 @@ def detect(images_rgb: dict[str, np.ndarray]) -> Landmarks2D:
 
     options = vision.FaceLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=str(models.path("face_landmarker.task"))),
-        running_mode=vision.RunningMode.IMAGE, num_faces=1,
+        running_mode=vision.RunningMode.IMAGE, num_faces=2,
         min_face_detection_confidence=0.3, min_face_presence_confidence=0.3)
     out = {}
     with vision.FaceLandmarker.create_from_options(options) as lm:
         for name, rgb in images_rgb.items():
             r = lm.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb)))
+            if len(r.face_landmarks) > 1:
+                raise ValueError(f"{name}: multiple faces detected. Retake with only the subject visible.")
             if not r.face_landmarks:
                 continue
             h, w = rgb.shape[:2]

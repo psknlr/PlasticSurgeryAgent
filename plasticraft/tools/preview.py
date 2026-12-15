@@ -5,7 +5,7 @@ generated, with the protected features and parameter limits that go with it.
 ``preview.generate`` needs that confirmation; it produces seeded variants that change only
 parameters inside the region and carry a visible synthetic label. The emulated generator has a
 realistic failure mode: with some seeds it leaks a small change outside the mask.
-``preview.review`` is the independent check that catches it (protected pixels must not move)
+``preview.review`` is the independent check that catches it (protected landmarks must not move)
 before anything is displayed.
 """
 
@@ -147,9 +147,11 @@ def preview_review(ctx: ToolContext, inputs: dict) -> dict:
         protected = [k for k, p in lm0.items() if not _inside(p, mask) or k in fixed]
         moved = {k: round(dist(lm0[k], lm1[k]), 3) for k in protected if dist(lm0[k], lm1[k]) > PROTECTED_TOLERANCE_PX}
         if moved:
-            reasons.append("pixels outside the confirmed region changed: " + ", ".join(sorted(moved)))
+            reasons.append("protected landmarks moved: " + ", ".join(sorted(moved)))
         allowed = REGION_PARAMS.get(inputs.get("region", "nose"), set())
-        extra = sorted(set(v.get("delta", {})) - allowed)
+        actual = {key for key in set(v["params"]) | set(base)
+                  if v["params"].get(key, faces.FRONTAL_DEFAULTS.get(key)) != base.get(key, faces.FRONTAL_DEFAULTS.get(key))}
+        extra = sorted((set(v.get("delta", {})) | actual) - allowed)
         if extra:
             reasons.append("parameters outside the region were modified: " + ", ".join(extra))
         if v.get("label") != VISIBLE_LABEL:
@@ -158,7 +160,7 @@ def preview_review(ctx: ToolContext, inputs: dict) -> dict:
                         "protected_max_dev_px": max(moved.values()) if moved else 0.0,
                         "protected_landmarks_checked": len(protected)})
     return {"ref": ref, "reviews": reviews, "approved_count": sum(r["approved"] for r in reviews),
-            "reviewer": "independent pixel-protection check"}
+            "reviewer": "landmark and parameter check; serving additionally clips to the confirmed polygon"}
 
 
 def _preview_self_test() -> None:
@@ -213,7 +215,7 @@ def specs() -> list[ToolSpec]:
                  permitted_uses=["aesthetic_preview"], artifact_kinds=["photo"], output_label="generated_preview",
                  self_test=_preview_self_test, gpu_seconds=9.0,
                  stop_conditions=["region unconfirmed -> NEED_INPUT", "risk flag -> cancel and suppress"]),
-        ToolSpec(name="preview.review", version="0.7.1", routes=["R7"],
+        ToolSpec(name="preview.review", version="0.8.0", routes=["R7"],
                  description="Independent check: protected pixels unchanged, label present, no measurement claims.",
                  func=preview_review,
                  input_schema=obj({"artifact_ref": REF, "region": {"enum": list(REGION_PARAMS)},

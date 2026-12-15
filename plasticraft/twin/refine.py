@@ -18,18 +18,10 @@ tip 1.5 mm inside the true surface with full confidence. Each pass fits every ve
 (``z = a u² + 2b uv + c v²`` in its tangent frame) to the neighbours within the patch's reach and samples the
 patch on that quadric.
 
-Provenance follows from the last pass: *measured* where the photographs fixed the vertex (a high peak on textured
-skin, seen by enough witnesses), *inferred* where smoothing carried it from measured neighbours. Within a pass a
-peak on the edge of the search range moves nothing, since the true peak may lie beyond it. The confidence reported
-is read at the scale the surface is decided at, a neighbourhood rather than a vertex (each vertex sits on a quadric
-fitted over six rings): the edge test is decided by majority over the vertex's two-ring, the evidence is averaged
-over the two-ring, and a vertex is *measured* where that mean exceeds one half. Judged alone, vertices speckled the
-map: in the narrow last pass (±0.25 mm, about half a pixel of parallax) a fifth to a quarter of them peak on the
-edge, mostly at random, and the bench found those as accurate as their neighbours. On the four bench captures,
-against judging each vertex alone (a cut at 0.2), the neighbourhood rule ranks vertices by their true error better
-(Spearman 0.40–0.48 against 0.34–0.40), keeps a little more of the surface measured (71–81 % against 70–80 %) with a
-tighter tail (99th percentile 0.46–0.60 mm against 0.85–0.99 mm), and leaves 12–16 inferred islands of ten vertices
-or fewer instead of 440–840.
+Provenance requires direct support. A point needs its own valid reference, texture and independent witnesses
+at the winning offset. A clipped final peak may retain support from the previous bracketed pass only if it
+agrees with its neighbourhood. Smoothing may carry a vertex without local evidence but cannot mark it measured.
+Confidence is a photometric score, not a calibrated probability of anatomical correctness.
 """
 from __future__ import annotations
 
@@ -42,12 +34,16 @@ import scipy.sparse.linalg as spla
 
 from . import raster, topo
 from .camera import Camera, Pose
+from .fit import limit_deformation
 
 PATCH = 7
 RINGS = 6           # neighbourhood for the patch quadric: about 6 mm on the level-3 surface
 WITNESSES = 6
 MAX_ANGLE_REF = 60.0
 MAX_ANGLE = 65.0
+# Engineering guard for nearly identical viewpoints. Compare rays from the vertex, not
+# optical axes: a camera rotating about its own centre gives no triangulation baseline.
+MIN_RAY_ANGLE = 3.0
 SCHEDULE = (  # (image scale, search radius mm, step mm, smoothing)
     (0.25, 4.0, 0.5, 30.0),
     (0.25, 2.0, 0.25, 10.0),
@@ -92,14 +88,31 @@ def _select_views(cam: Camera, poses: list[Pose], V: np.ndarray, F: np.ndarray, 
     for k, p in enumerate(poses):
         vis = raster.visible(cam, p, V, F, tolerance=1.5, scale=min(scale, 0.25), normals=N, max_angle=MAX_ANGLE)
         to_cam = p.centre[None] - V
-        to_cam /= np.linalg.norm(to_cam, axis=1, keepdims=True)
+        to_cam /= np.maximum(np.linalg.norm(to_cam, axis=1, keepdims=True), 1e-12)
         c = (N * to_cam).sum(1)
         cosang[k] = np.where(vis, c, -1.0)
-    order = np.argsort(-cosang, axis=0)                 # frames by frontality, per vertex
+    order = np.argsort(-cosang, axis=0, kind="stable")  # frames by frontality, per vertex
     best = np.take_along_axis(cosang, order, axis=0)
     ref = np.where(best[0] >= np.cos(np.radians(MAX_ANGLE_REF)), order[0], -1)
-    wit = np.where(best[1:WITNESSES + 1] > np.cos(np.radians(MAX_ANGLE)), order[1:WITNESSES + 1], -1)
-    return ref, wit.T  # N, N × WITNESSES
+    centres = np.array([p.centre for p in poses])
+    wit = np.full((len(V), WITNESSES), -1, dtype=int)
+    count = np.zeros(len(V), dtype=int)
+    rays = np.zeros((len(V), WITNESSES + 1, 3))
+    rays[:, 0] = centres[order[0]] - V
+    rays[:, 0] /= np.maximum(np.linalg.norm(rays[:, 0], axis=1, keepdims=True), 1e-12)
+    for frame, weight in zip(order[1:], best[1:]):
+        ids = np.flatnonzero((ref >= 0) & (weight > 0) & (count < WITNESSES))
+        if len(ids) == 0:
+            break
+        ray = centres[frame[ids]] - V[ids]
+        ray /= np.maximum(np.linalg.norm(ray, axis=1, keepdims=True), 1e-12)
+        dots = np.einsum("ijk,ik->ij", rays[ids], ray)
+        keep = np.max(dots, axis=1) < np.cos(np.radians(MIN_RAY_ANGLE))
+        ids = ids[keep]
+        wit[ids, count[ids]] = frame[ids]
+        count[ids] += 1
+        rays[ids, count[ids]] = ray[keep]
+    return ref, wit
 
 
 def _rings(F: np.ndarray, n: int, rings: int) -> tuple[np.ndarray, np.ndarray]:
@@ -143,14 +156,20 @@ def _patch_ncc(samples: np.ndarray, valid: np.ndarray):
     x = samples - samples.mean(axis=2, keepdims=True)
     norm = np.sqrt((x * x).sum(axis=2)) + 1e-6
     ncc = (x[:, 1:] * x[:, :1]).sum(axis=2) / (norm[:, 1:] * norm[:, :1])
-    ncc = np.where(valid[:, 1:], ncc, np.nan)
-    return ncc, norm[:, 0] / np.sqrt(samples.shape[2])
+    # An invalid reference can still have high contrast after zero-padding at
+    # the image border. Exclude the whole comparison, including its texture.
+    ncc = np.where(valid[:, :1] & valid[:, 1:], ncc, np.nan)
+    return ncc, np.where(valid[:, 0], norm[:, 0] / np.sqrt(samples.shape[2]), 0.0)
 
 
 def refine(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str, np.ndarray],
            schedule=SCHEDULE, log=lambda s: None) -> Refined:
     """``images`` are single-channel float32 (green channel), keyed like ``poses``."""
     names = [n for n in images if n in poses]
+    if len(names) < 3:
+        raise ValueError("photometric refinement needs at least three usable registered photographs")
+    if not schedule:
+        raise ValueError("photometric refinement needs at least one search pass")
     plist = [poses[n] for n in names]
     pyr = _pyramid({n: images[n] for n in names}, [s for s, *_ in schedule])
     F = mesh.triangles
@@ -165,13 +184,17 @@ def refine(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[st
     conf = np.zeros(len(V))
     peak = np.zeros(len(V))
     nwit = np.zeros(len(V), int)
+    direct = np.zeros(len(V), bool)
     for scale, radius, step, smooth in schedule:
         c = cam.scaled(scale)
         imgs = [pyr[scale][n] for n in names]
         N = topo.vertex_normals(V, F)
         ref, wit = _select_views(cam, plist, V, F, N, scale)
         slots = np.column_stack([ref, wit])                       # N × (1 + W)
-        ok_v = ref >= 0
+        ok_v = (ref >= 0) & ((wit >= 0).sum(axis=1) >= 2)
+        if not ok_v.any():
+            raise ValueError("no surface has three usable, distinct viewpoints; retake from additional angles")
+        slots[~ok_v] = -1
         # patch spacing: 1.5 reference pixels at this scale, at the vertex's depth in the reference frame
         depth = np.full(len(V), np.nan)
         for k, p in enumerate(plist):
@@ -187,7 +210,8 @@ def refine(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[st
         bend = qa[:, None] * hu * hu + 2 * qb[:, None] * hu * hv + qc[:, None] * hv * hv     # N × P²
         cands = np.arange(-radius, radius + 1e-9, step)
         score = np.full((len(cands), len(V)), np.nan)
-        texture = np.zeros(len(V))
+        textures = np.zeros_like(score)
+        witnesses = np.zeros(score.shape, dtype=np.uint8)
         for ci, dlt in enumerate(cands):
             centre = V + dlt * N
             pts = (centre[:, None, :] + hu[:, :, None] * t1[:, None, :] + hv[:, :, None] * t2[:, None, :]
@@ -204,8 +228,7 @@ def refine(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[st
                 S[vi, si] = np.nan_to_num(vals)
                 valid[vi, si] = good
             ncc, tex = _patch_ncc(S, valid)
-            if ci == len(cands) // 2:
-                texture = tex
+            textures[ci] = tex
             # robust mean: drop the worst third of the witnesses
             srt = np.sort(np.where(np.isnan(ncc), -np.inf, ncc), axis=1)[:, ::-1]
             nvalid = np.isfinite(ncc).sum(axis=1)
@@ -213,14 +236,19 @@ def refine(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[st
             cols = np.arange(srt.shape[1])[None, :]
             m = (cols < keep[:, None]) & np.isfinite(srt)
             score[ci] = np.where(nvalid >= 2, (np.where(m, srt, 0)).sum(1) / np.maximum(m.sum(1), 1), np.nan)
-            nwit = nvalid
+            witnesses[ci] = nvalid
         sc = np.where(np.isnan(score), -2.0, score)
         j = np.argmax(sc, axis=0)
         best = sc[j, np.arange(len(V))]
+        # Support must refer to the selected surface, not the initial patch
+        # or the last positive search offset (which may have left the image).
+        nwit = witnesses[j, np.arange(len(V))]
+        texture = textures[j, np.arange(len(V))]
         jm, jp = np.clip(j - 1, 0, len(cands) - 1), np.clip(j + 1, 0, len(cands) - 1)
         y0, y1, y2 = sc[jm, np.arange(len(V))], best, sc[jp, np.arange(len(V))]
         den = y0 - 2 * y1 + y2
-        sub = np.where((j > 0) & (j < len(cands) - 1) & (den < -1e-9), 0.5 * (y0 - y2) / np.where(den == 0, -1, den), 0.0)
+        bracketed = (j > 0) & (j < len(cands) - 1) & (y0 > -2) & (y2 > -2) & (den < -1e-9)
+        sub = np.where(bracketed, 0.5 * (y0 - y2) / np.where(den == 0, -1, den), 0.0)
         delta = cands[j] + np.clip(sub, -0.5, 0.5) * step
         # confidence: a high peak on textured skin, seen by enough witnesses, inside the search range; over a
         # wide search (the coarse passes) the peak must also stand out from the rest of the curve
@@ -230,20 +258,32 @@ def refine(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[st
         distinct = np.clip((best - mean_sc) / 0.3, 0, 1) if radius > 1.0 else 1.0
         tex_w = np.clip((texture - 0.4) / 1.6, 0, 1)
         edge = (j == 0) | (j == len(cands) - 1)
-        conf = np.clip((best - 0.4) / 0.4, 0, 1) * distinct * tex_w * np.clip(nwit / 3.0, 0, 1)
-        conf = np.where(ok_v & ~edge & (cnt > 2), conf, 0.0)
+        evidence = np.clip((best - 0.4) / 0.4, 0, 1) * distinct * tex_w * np.clip(nwit / 3.0, 0, 1)
+        supported = ok_v & (cnt > 2) & (nwit >= 2) & (bracketed | (edge & direct))
+        conf = np.where(supported & bracketed, evidence, 0.0)
+        direct = conf > 0.2
         peak = best
         # confidence-weighted smoothing of the offsets, then the move
         C = sp.diags(conf + 1e-4)
         d = spla.spsolve((C + smooth * LtL).tocsc(), conf * np.where(np.isfinite(delta), delta, 0.0))
-        V = V + d[:, None] * N
+        candidate, limited = limit_deformation(V, F, V + d[:, None] * N)
+        d = np.linalg.norm(candidate - V, axis=1)
+        V = candidate
+        direct &= ~limited
+        supported &= ~limited
         info = {"scale": scale, "radius_mm": radius, "step_mm": step, "confident": round(float((conf > 0.2).mean()), 4),
+                "limited_vertices": int(limited.sum()),
                 "median_move_mm": round(float(np.median(np.abs(d))), 4), "p95_move_mm": round(float(np.percentile(np.abs(d), 95)), 4)}
         passes.append(info)
         log(f"[refine] {info}")
     # what is reported: the last pass's evidence, read over each vertex's two-ring (module docstring)
-    evidence = np.clip((best - 0.4) / 0.4, 0, 1) * distinct * tex_w * np.clip(nwit / 3.0, 0, 1)
-    conf, measured = neighbourhood_confidence(F, evidence, edge, ok_v & (cnt > 2))
+    a, b, c = V[F].transpose(1, 0, 2)
+    normal = np.cross(b - a, c - a)
+    # Also quarantine sharp local reversals accumulated across several small updates.
+    suspect = (normal * topo.vertex_normals(V, F)[F].mean(1)).sum(1) <= 0
+    supported[F[suspect].ravel()] = False
+    passes[-1]["suspect_triangles"] = int(suspect.sum())
+    conf, measured = neighbourhood_confidence(F, evidence, edge, supported)
     return Refined(mesh.with_positions(V), conf, measured, peak, nwit, passes)
 
 
@@ -253,7 +293,7 @@ def neighbourhood_confidence(triangles: np.ndarray, evidence: np.ndarray, edge: 
 
     ``evidence`` (0–1), ``edge`` (the peak lay on the edge of the search) and ``valid`` (enough witnesses) come from
     the last pass. The edge test is decided by majority over the vertex's two-ring, the evidence of the vertices that
-    pass is averaged over the two-ring, and a vertex is measured where that mean exceeds one half."""
+    pass is averaged over the two-ring. The centre also needs direct, non-negligible evidence."""
     n = len(evidence)
     E, _ = topo.edges(triangles)
     A = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(n, n)).tocsr()
@@ -263,6 +303,7 @@ def neighbourhood_confidence(triangles: np.ndarray, evidence: np.ndarray, edge: 
     A2.data[:] = 1.0
     size = np.asarray(A2.sum(axis=1)).ravel()
     edge_rate = (A2 @ np.asarray(edge, dtype=float)) / size
-    kept = np.where(np.asarray(valid, bool) & (edge_rate < 0.5), evidence, 0.0)
-    conf = (A2 @ kept) / size
+    own = np.asarray(valid, bool) & np.isfinite(evidence) & (edge_rate < 0.5)
+    kept = np.where(own, np.clip(evidence, 0, 1), 0.0)
+    conf = np.where(kept > 0.2, (A2 @ kept) / size, 0.0)
     return conf, conf > 0.5

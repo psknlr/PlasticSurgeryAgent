@@ -10,7 +10,7 @@ mkdir -p _site
 cp -R ../../plasticraft/api/static _site/static
 find _site -name '__pycache__' -prune -exec rm -rf {} +
 cp _headers _site/_headers
-# the deployed config without its custom domain, bound to the stand-in console
-sed '/^\[\[routes\]\]/,/^custom_domain/d' wrangler.toml > wrangler.dev.toml
+# the deployed config (it names no hostname: deploy.sh adds SITE_URL's), bound to the stand-in console
+cp wrangler.toml wrangler.dev.toml
 printf '\n[[services]]\nbinding = "CONSOLE"\nservice = "plasticraft-console-dev"\n' >> wrangler.dev.toml
 WRANGLER_SEND_METRICS=false exec npx --no -- wrangler dev -c wrangler.dev.toml -c dev/wrangler.toml --port 8787 "$@"

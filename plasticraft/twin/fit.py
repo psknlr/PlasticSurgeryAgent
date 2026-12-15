@@ -32,25 +32,84 @@ SIGMA_POINT = 0.35     # mm: a well-triangulated SIFT point on skin
 SMOOTH = 10.0          # weight of |L D|² (uniform Laplacian, millimetre units; chosen on bench seed 1)
 
 
+def limit_deformation(V: np.ndarray, F: np.ndarray, proposal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Limit local foldovers and collapse without damping a common translation.
+
+    Each triangle must retain at least 5% of its signed projected area in
+    the preceding tangent plane. Smooth *displacements* only at offending
+    vertices, falling back to a shorter step if local relaxation stalls.
+    This guards a single update, not global self-intersections.
+    """
+    def normals(x):
+        a, b, c = x[F].transpose(1, 0, 2)
+        return np.cross(b - a, c - a)
+
+    if not np.isfinite(proposal).all():
+        raise ValueError("non-finite face deformation")
+    original = normals(V)
+    minimum = 0.05 * np.sum(original * original, axis=1)
+    if np.any(minimum <= 0):
+        raise ValueError("degenerate triangle on the incoming face surface")
+    step = proposal - V
+    graph = None
+    for attempt in range(72):
+        candidate = V + step
+        bad = np.sum(normals(candidate) * original, axis=1) < minimum
+        if not bad.any():
+            return candidate, np.linalg.norm(candidate - proposal, axis=1) > 1e-6
+        if attempt >= 56:
+            step *= 0.5
+            continue
+        faces = F[bad]
+        if attempt >= 8:
+            # A persistent inversion at the rim should not suppress motion of
+            # the entire face. Shorten the local step and feather its boundary.
+            if graph is None:
+                graph = topo.laplacian(V, F, kind="uniform")
+                degree = np.maximum(graph.diagonal(), 1)
+            blend = np.zeros(len(V))
+            blend[faces.ravel()] = 1.
+            for _ in range(8):
+                blend = np.maximum(blend, 0.85 * (blend - (graph @ blend) / degree))
+            step *= 1 - 0.6 * blend[:, None]
+            continue
+        mean = step[faces].mean(axis=1)
+        sums = np.zeros_like(step)
+        for ids in faces.T:
+            np.add.at(sums, ids, mean)
+        count = np.bincount(faces.ravel(), minlength=len(V))
+        mask = count > 0
+        step[mask] = 0.25 * step[mask] + 0.75 * sums[mask] / count[mask, None]
+    raise ValueError("could not obtain an orientation-preserving face update")
+
+
 @dataclass
 class Fit:
     mesh: topo.Mesh
     similarity: tuple
     landmark_rms_mm: float
     points_used: int
-    point_rms_mm: float
+    point_rms_mm: float | None
+    limited_vertices: int = 0
 
     def to_dict(self) -> dict:
         return {"vertices": self.mesh.n, "level": self.mesh.level, "inner_landmark_rms_mm": round(self.landmark_rms_mm, 3),
-                "sparse_points": self.points_used, "sparse_point_rms_mm": round(self.point_rms_mm, 3)}
+                "sparse_points": self.points_used, "limited_vertices": self.limited_vertices,
+                "sparse_point_rms_mm": round(self.point_rms_mm, 3) if self.points_used and self.point_rms_mm is not None else None}
+
+
+def _landmark_mask(l3: Landmarks3D) -> np.ndarray:
+    return np.isfinite(l3.xyz).all(1) & np.isfinite(l3.rms_px) & (l3.views >= 2)
 
 
 def _similarity(tpl: topo.Mesh, l3: Landmarks3D) -> tuple:
-    ok = np.isfinite(l3.xyz[:, 0])
+    ok = _landmark_mask(l3)
     ids = np.nonzero(ok)[0]
     w = (l3.views[ids] / (1.0 + (l3.rms_px[ids] / 3.0) ** 2))
     keep = np.ones(len(ids), bool)
     for _ in range(3):
+        if keep.sum() < 3 or np.linalg.matrix_rank(l3.xyz[ids[keep]] - l3.xyz[ids[keep]].mean(0)) < 2:
+            raise ValueError("not enough non-collinear triangulated face landmarks for a similarity fit")
         s, R, t = umeyama(tpl.positions[ids[keep]], l3.xyz[ids[keep]], weights=w[keep])
         r = np.linalg.norm(s * tpl.positions[ids] @ R.T + t - l3.xyz[ids], axis=1)
         keep = r < max(2.5 * np.median(r), 2.0)
@@ -81,8 +140,11 @@ def fit(l3: Landmarks3D, points: np.ndarray, point_error_px: np.ndarray, track_l
     LtL = (L.T @ L).tocsr()
     smooth = sp.block_diag([LtL, LtL, LtL], format="csr") * SMOOTH
 
-    ok = np.isfinite(l3.xyz[:, 0])
+    ok = _landmark_mask(l3)
     lid = np.nonzero(ok)[0]
+    inner = reliability(tpl)[lid] >= 1.0
+    if inner.sum() < 3:
+        raise ValueError("too few triangulated landmarks on the inner face")
     lw = (l3.views[lid] / np.maximum(l3.views[lid].max(), 1)) / (1.0 + (l3.rms_px[lid] / 4.0) ** 2)
     lw = lw * reliability(tpl)[lid] / SIGMA_LANDMARK ** 2
 
@@ -93,7 +155,8 @@ def fit(l3: Landmarks3D, points: np.ndarray, point_error_px: np.ndarray, track_l
     tri_on_boundary = boundary[F].any(axis=1)
 
     D = np.zeros((N, 3))
-    used, prms = 0, float("nan")
+    limited = np.zeros(N, dtype=bool)
+    used, prms = 0, None
     for it in range(iterations):
         V = V0 + D
         rows_i, rows_j, vals, rhs, wts = [], [], [], [], []
@@ -118,7 +181,7 @@ def fit(l3: Landmarks3D, points: np.ndarray, point_error_px: np.ndarray, track_l
             gate = [8.0, 5.0, 3.0, 2.0, 2.0][min(it, 4)]
             sel = (d < gate) & ~tri_on_boundary[ti]
             Ps, qs, ts = P[sel], q[sel], ti[sel]
-            used = int(sel.sum())
+            used, prms = int(sel.sum()), None
             if used:
                 a, b, cc = V[F[ts, 0]], V[F[ts, 1]], V[F[ts, 2]]
                 n = np.cross(b - a, cc - a)
@@ -151,10 +214,12 @@ def fit(l3: Landmarks3D, points: np.ndarray, point_error_px: np.ndarray, track_l
         b = np.concatenate(rhs)
         M = (A.T @ W @ A + smooth + sp.eye(3 * N) * 1e-6).tocsc()
         x = spla.spsolve(M, A.T @ (W @ b))
-        D = np.column_stack([x[:N], x[N:2 * N], x[2 * N:]])
+        candidate = V0 + np.column_stack([x[:N], x[N:2 * N], x[2 * N:]])
+        constrained, changed = limit_deformation(V, F, candidate)
+        limited |= changed
+        D = constrained - V0
     mesh = tpl.with_positions(V0 + D)
     while mesh.level < out_level:
         mesh = topo.subdivide(mesh)
-    inner = reliability(tpl)[lid] >= 1.0
     lres = np.linalg.norm(mesh.positions[lid] - l3.xyz[lid], axis=1)[inner]
-    return Fit(mesh, (s, R, t), float(np.sqrt(np.mean(lres ** 2))), used, prms)
+    return Fit(mesh, (s, R, t), float(np.sqrt(np.mean(lres ** 2))), used, prms, int(limited.sum()))

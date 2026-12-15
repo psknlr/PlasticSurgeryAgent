@@ -14,3 +14,6 @@ deploy/cloudflare/_site/
 deploy/cloudflare/wrangler.deploy.toml
 deploy/cloudflare/.wrangler/
 deploy/cloudflare/wrangler.dev.toml
+
+# Private guided capture workstations, including outputs below a local checkout
+guided-*/

@@ -20,6 +20,7 @@ The grade (A, B or C) follows fixed thresholds, listed with the reasons that dec
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import cv2
@@ -308,7 +309,8 @@ def holdouts(mesh: topo.Mesh, texture_bgr: np.ndarray, cam: Camera, poses: dict[
             scale = min(1.0, 3200 / panel.shape[1])
             panel = cv2.resize(panel, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
             fn = f"holdout_{views.get(name) or Path(name).stem}.jpg"
-            cv2.imwrite(str(out_dir / fn), panel, [cv2.IMWRITE_JPEG_QUALITY, 88])
+            if not cv2.imwrite(str(out_dir / fn), panel, [cv2.IMWRITE_JPEG_QUALITY, 88]):
+                raise OSError("could not write hold-out evidence")
             r["evidence"] = f"qa/{fn}"
         report[name] = r
     return report
@@ -329,7 +331,7 @@ def bench(mesh: topo.Mesh, truth_dir: Path, card_corners_mm: np.ndarray, measure
     V = mesh.positions
     d, closest, _ = gt.query(V)
     out = {"frame": "scale-card frame; no alignment fitted",
-           "accuracy_mm": _stats(d), "f_score": {f"{x}mm": round(float((d < x).mean()), 4) for x in (0.5, 1.0, 2.0)},
+           "accuracy_mm": _stats(d),
            "regions_mm": {r: _stats(d[mesh.region == i]) for i, r in enumerate(topo.REGIONS) if (mesh.region == i).any()}}
     if measured is not None and measured.any():
         out["measured_vertices_mm"] = _stats(d[measured])
@@ -340,14 +342,25 @@ def bench(mesh: topo.Mesh, truth_dir: Path, card_corners_mm: np.ndarray, measure
     bnd = np.zeros(len(V), bool)
     bnd[topo.boundary_vertices(mesh.triangles)] = True
     inside = (dg < 5.0) & ~bnd[mesh.triangles[tri]].any(axis=1)
-    out["completeness_mm"] = _stats(dg[inside])
-    out["chamfer_mm"] = round(float(0.5 * (d.mean() + dg[inside].mean())), 4)
+    out["reference_support"] = {"definition": "reference vertices under 5 mm from a non-boundary face triangle",
+                                "included": int(inside.sum()), "total_head_vertices": int(len(dg))}
+    out["completeness_mm"] = _stats(dg[inside]) if inside.any() else None
+    out["chamfer_mm"] = round(float(0.5 * (d.mean() + dg[inside].mean())), 4) if inside.any() else None
+    out["precision"], out["recall_in_footprint"], out["f_score"] = {}, {}, {}
+    for tol in (0.5, 1.0, 2.0):
+        key = f"{tol}mm"
+        precision = float((d < tol).mean())
+        recall = float((dg[inside] < tol).mean()) if inside.any() else None
+        out["precision"][key] = round(precision, 4)
+        out["recall_in_footprint"][key] = None if recall is None else round(recall, 4)
+        out["f_score"][key] = None if recall is None else round(
+            2 * precision * recall / max(precision + recall, 1e-12), 4)
     s, _, _ = umeyama(V, closest)
     out["implied_scale_error_percent"] = round(100 * (1 / s - 1), 4)
     # distances on the twin against the same points on the true surface
     cd_twin = clinical_distances(V)
     cd_gt = clinical_distances(closest)
-    out["clinical_distances_mm"] = {k: {"twin": cd_twin[k], "truth_surface": cd_gt[k],
+    out["surface_chord_residuals_mm"] = {k: {"twin": cd_twin[k], "nearest_surface": cd_gt[k],
                                         "error": round(cd_twin[k] - cd_gt[k], 3)} for k in CLINICAL}
     # the nose tip: the most prominent point along the true head's forward axis, on each surface
     fwd = R_g @ np.array([0, 0, 1.0])
@@ -385,7 +398,9 @@ def repeatability(twins: list[dict], iterations: int = 4) -> dict:
         border[np.unique(F[border[F].any(axis=1)])] = True
     use = ~border & np.all([np.asarray(t["provenance"]) == 0 for t in twins], axis=0)
     if use.sum() < 100:
-        use = ~border
+        raise ValueError("too few common measured vertices for repeatability")
+    if not all(np.isfinite(t["V"]).all() for t in twins):
+        raise ValueError("non-finite repeat geometry")
     Vs = [np.asarray(t["V"], dtype=np.float64) for t in twins]
     mean = Vs[0]
     for _ in range(iterations):
@@ -397,26 +412,35 @@ def repeatability(twins: list[dict], iterations: int = 4) -> dict:
     Vs = aligned
     spread = np.sqrt(np.mean([((V - mean) ** 2).sum(axis=1) for V in Vs], axis=0))
     pair = []
+    measured_faces = F[use[F].all(axis=1)]
+    if not len(measured_faces):
+        raise ValueError("no common measured triangles")
+    surfaces = [MeshDistance(V, measured_faces) for V in Vs]
+    # Query only vertices on that common surface: a measured vertex whose every triangle has an inferred corner
+    # would be scored against some distant measured patch, a gap in the mask rather than disagreement.
+    on_surface = np.zeros(len(use), bool)
+    on_surface[np.unique(measured_faces)] = True
     for i in range(len(Vs)):
         for j in range(i + 1, len(Vs)):
-            dij, _, _ = MeshDistance(Vs[j], F).query(Vs[i][~border])
-            dji, _, _ = MeshDistance(Vs[i], F).query(Vs[j][~border])
+            dij, _, _ = surfaces[j].query(Vs[i][on_surface])
+            dji, _, _ = surfaces[i].query(Vs[j][on_surface])
             pair.append({"twins": [twins[i]["name"], twins[j]["name"]], **_stats(np.concatenate([dij, dji]))})
     surface = np.concatenate([[p["median"]] for p in pair])
     region = np.asarray(twins[0]["region"])
-    cds = [clinical_distances(V) for V in Vs]
+    cds = [measurements(V, np.asarray(t["provenance"]), np.asarray(t.get("confidence", np.zeros(len(V)))),
+                        t.get("grade", {}), apex=t.get("apex_evidence"))["clinical_distances_mm"] for V, t in zip(Vs, twins)]
     scales = np.array([umeyama(V[use], mean[use], scale=True)[0] for V in Vs])
     return {
         "twins": [t["name"] for t in twins],
         "frame": "rigid alignment to the twins' mean shape on vertices measured in every twin; no scaling",
         "aligned_vertices": int(use.sum()),
         "surface_mm": {"pairs": pair, "median_of_pair_medians": round(float(np.median(surface)), 4)},
-        "vertex_mm": _stats(spread[~border]),
-        "regions_vertex_mm": {r: _stats(spread[~border & (region == i)]) for i, r in enumerate(topo.REGIONS)
-                              if (~border & (region == i)).any()},
+        "vertex_mm": _stats(spread[use]),
+        "regions_vertex_mm": {r: _stats(spread[use & (region == i)]) for i, r in enumerate(topo.REGIONS)
+                              if (use & (region == i)).any()},
         "clinical_distances_mm": {k: {"values": [c[k] for c in cds], "mean": round(float(np.mean([c[k] for c in cds])), 3),
                                       "sd": round(float(np.std([c[k] for c in cds], ddof=1)), 3),
-                                      "range": round(float(np.ptp([c[k] for c in cds])), 3)} for k in CLINICAL},
+                                      "range": round(float(np.ptp([c[k] for c in cds])), 3)} for k in CLINICAL if all(k in c for c in cds)},
         "scale_spread_percent": round(float(100 * np.std(scales, ddof=1) / scales.mean()), 4),
     }
 
@@ -427,41 +451,150 @@ def _stats(d: np.ndarray) -> dict:
             "max": round(float(d.max()), 4), "n": int(len(d))}
 
 
-def grade(check: dict, holdout: dict, measured_fraction: float, registered_fraction: float) -> dict:
-    """Grade A (measurement), B (planning) or C (viewing only), with the facts and the limits that decided it.
-    Missing evidence fails a limit: a twin is never graded on what was not checked."""
-    lm = [h["landmark_median_mm"] for h in holdout.values() if "landmark_median_mm" in h]
-    ss = [h["ssim"] for h in holdout.values() if h.get("ssim") is not None]
-    dp = [h["parallax"]["error_median_mm"] for h in holdout.values() if h.get("parallax")]
-    # the worst graded region, each at its worst hold-out view; every graded region must have been checked
-    worst, where = None, None
-    per_region = {r: [h["parallax"]["regions"][r]["error_p90_mm"] for h in holdout.values()
-                      if h.get("parallax") and r in h["parallax"].get("regions", {})] for r in GRADED_REGIONS}
-    if dp and all(per_region.values()):
-        where = max(per_region, key=lambda r: max(per_region[r]))
-        worst = float(max(per_region[where]))
-    facts = {"check_error_mm": abs(check["error_mm"]) if check.get("measured_mm") is not None else None,
-             "holdout_depth_mm": float(np.median(dp)) if dp else None,
-             "holdout_region_p90_mm": worst,
-             "holdout_ssim": float(np.median(ss)) if ss else None,
-             "holdout_landmark_mm": float(np.median(lm)) if lm else None,
-             "measured_fraction": measured_fraction, "registered_fraction": registered_fraction}
-    # rounded before they are judged, so that a reader re-checking the report's facts against its limits agrees
-    facts = {k: (round(float(v), 4) if v is not None else None) for k, v in facts.items()}
-    # the limits travel with the report: it stays readable if the policy changes after it was graded
-    limits = {g: dict(GRADES[g]) for g in ("A", "B")}
-    reasons = []
+
+# Protocol tolerances, not clinical cut-offs. The camera is expressed in the
+# fitted face frame, not in phone coordinates or the tilted scale-card frame.
+YAW_BANDS = {"front": (0, 20), "oblique": (25, 59), "side": (60, 100)}
+LANDMARK_VIEWS = ("front", "oblique")   # hold-outs whose landmark error is graded (see grade)
+MIN_CONFIDENCE = 0.5
+
+
+def verify_views(held: dict, poses: dict, similarity: tuple, qc: dict) -> None:
+    _, rotation, origin = similarity
+    for name, h in held.items():
+        reasons = list(qc[name].flags)
+        if name not in poses:
+            reasons.append("camera not localised")
+        else:
+            x, y, z = (poses[name].centre - origin) @ rotation
+            yaw = float(np.degrees(np.arctan2(x, z)))
+            pitch = float(np.degrees(np.arctan2(y, np.hypot(x, z))))
+            h.update(yaw_deg=round(yaw, 2), pitch_deg=round(pitch, 2))
+            lo, hi = YAW_BANDS[h["view"]]
+            if not lo <= abs(yaw) <= hi or not abs(pitch) <= 30:
+                reasons.append("camera outside the declared view")
+        h["rejection_reasons"] = reasons
+
+
+def apex_evidence(refined, similarity, layout: dict) -> dict:
+    """Conservative local veto. The template's vertex 1 need not be the anterior extreme.
+
+    The 3 mm neighbourhood and 70 degree profile targets are engineering guards,
+    not an uncertainty interval or validated diagnostic cut-offs.
+    """
+    mesh = refined.mesh
+    nose = np.flatnonzero(mesh.region == topo.REGIONS.index("nose"))
+    vertex = int(nose[(mesh.positions[nose] @ similarity[1][:, 2]).argmax()])
+    distance = np.linalg.norm(mesh.positions[nose] - mesh.positions[vertex], axis=1)
+    patch = nose[distance <= 3.]
+    direct = refined.measured & np.isfinite(refined.confidence) & (refined.confidence >= MIN_CONFIDENCE)
+    share = float(direct[patch].mean())
+    reasons, retakes = [], []
+    for sign, side in [(-1, "right"), (1, "left")]:
+        if not any(sign * y >= 70 for y, _ in layout["rings"]["low"]["views_deg"]):
+            reasons.append(f"missing low {side} profile")
+            retakes.append({"ring": "low", "yaw_deg": sign * 78, "pitch_deg": -16})
+    if not direct[vertex]:
+        reasons.append("anterior extreme is inferred or has low confidence")
+    if not direct[1]:
+        reasons.append("template tip is inferred or has low confidence")
+    if share < 0.5:
+        reasons.append("insufficient direct support in the 3 mm tip neighbourhood")
+    return {"ok": not reasons, "reasons": reasons, "retakes": retakes, "extreme_vertex": vertex,
+            "radius_mm": 3.0, "local_vertices": len(patch), "supported_fraction": round(share, 6),
+            "extreme_supported": bool(direct[vertex]), "template_tip_supported": bool(direct[1])}
+
+
+def measurements(V, provenance, confidence, grade, *, apex=None) -> dict:
+    """Only report template landmark chords with two independently supported endpoints."""
+    distances, blocked = {}, {}
+    for name, (a, b) in CLINICAL.items():
+        ids = [a, b]
+        if grade.get("grade") != "A":
+            reason = "grade A required"
+        elif 1 in (a, b) and apex is not None and apex.get("ok") is not True:
+            reason = "insufficient nasal apex evidence"
+        elif not np.all(provenance[ids] == 0):
+            reason = "inferred endpoint"
+        elif not np.all((confidence[ids] >= MIN_CONFIDENCE) & (confidence[ids] <= 1)):
+            reason = "insufficient endpoint confidence"
+        else:
+            dist = float(np.linalg.norm(V[a] - V[b]))
+            if np.isfinite(dist) and dist > 0:
+                distances[name] = round(dist, 3)
+                continue
+            reason = "invalid geometry"
+        blocked[name] = reason
+    return {"clinical_distances_mm": distances, "withheld_distances": blocked,
+            "measurement_policy": {"grade": "A", "min_confidence": MIN_CONFIDENCE,
+                                   "geometry": "3D straight chords between template proxies. The sn–prn chord is "
+                                               "not a perpendicular projection. Research use only."}}
+
+
+def grade(check: dict, holdout: dict, measured_fraction: float, registered_fraction: float, *,
+          coverage: dict | None = None) -> dict:
+    """Use the worst eligible view. A missing or rejected required observation fails closed."""
+    def valid(x, lo=0, hi=math.inf):
+        return isinstance(x, (int, float, np.number)) and not isinstance(x, bool) and math.isfinite(x) and lo <= x <= hi
+
+    def worst(values, *, similarity=False):
+        if not values or not all(valid(v, -1, 1) if similarity else valid(v) for v in values):
+            return None
+        return min(values) if similarity else max(values)
+
+    required = set(manifest.HOLDOUT_VIEWS)
+    by_view = {h.get("view"): h for h in holdout.values()}
+    missing = []
+    for view in sorted(required):
+        h = by_view.get(view, {})
+        if h.get("localised") is not True or h.get("rejection_reasons"):
+            missing.append(view)
+    complete = len(holdout) == len(required) and set(by_view) == required and not missing
+    hs = list(holdout.values()) if complete else []
+    # The landmark check guards the template's landmark vertices against a gross misfit. It is required on the
+    # front and oblique hold-outs. At a profile the detector guesses (on the bench, where it answered at all: a 5 mm
+    # median and a 14 mm 90th percentile on a twin whose profile depth error was 0.06 mm), so the side's landmark
+    # error is reported but not graded; its parallax depth and SSIM grade the profile.
+    lm = [h.get("landmark_median_mm") for h in hs if h["view"] in LANDMARK_VIEWS]
+    scores = [h.get("ssim") for h in hs]
+    depths = [h.get("parallax") or {} for h in hs]
+    depth = [d.get("error_median_mm") if valid(d.get("pixels"), 500) else None for d in depths]
+    regions = {}
+    for name in GRADED_REGIONS:
+        values = [d["regions"][name] for d in depths if name in (d.get("regions") or {})]
+        regions[name] = worst([v.get("error_p90_mm") if valid(v.get("pixels"), MIN_REGION_PIXELS)
+                               else None for v in values])
+    where = max(regions, key=regions.get) if all(v is not None for v in regions.values()) else None
+    error = check.get("error_mm")
+    actual, expected = check.get("measured_mm"), check.get("expected_mm")
+    strip_ok = (valid(error, -math.inf) and valid(actual) and valid(expected) and expected > 0 and actual > 0
+                and abs((actual - expected) - error) <= 0.00011)
+    facts = {"check_error_mm": abs(error) if strip_ok else None,
+             "holdout_depth_mm": worst(depth), "holdout_region_p90_mm": regions.get(where),
+             "holdout_ssim": worst(scores, similarity=True), "holdout_landmark_mm": worst(lm),
+             "measured_fraction": measured_fraction if valid(measured_fraction, 0, 1) else None,
+             "registered_fraction": registered_fraction if valid(registered_fraction, 0, 1) else None}
+    # Retain full precision at thresholds so a failed limit cannot round into a pass.
+    facts = {k: float(v) if v is not None else None for k, v in facts.items()}
+    result = {"grade": "C", "facts": facts, "worst_region": where,
+              "limits": {g: dict(GRADES[g]) for g in ("A", "B")}, "at_least": sorted(AT_LEAST), "reasons": []}
+    if coverage is not None and coverage.get("ok") is not True:
+        result["reasons"].append("grade C: insufficient solved training camera coverage")
+        return result
+    if not complete:
+        result["reasons"].append("invalid or missing hold-outs: " + (", ".join(missing) or "view labels"))
     for g in ("A", "B"):
         fails = []
-        for k, lim in GRADES[g].items():
-            v = facts[k]
-            if v is None:
-                fails.append(f"{k}: not available")
-            elif (v < lim) if k in AT_LEAST else (v > lim):
-                fails.append(f"{k} {v:.3f} (limit {lim})")
+        for key, limit in GRADES[g].items():
+            value = facts[key]
+            if value is None:
+                fails.append(f"{key}: not available")
+            elif (value < limit) if key in AT_LEAST else (value > limit):
+                fails.append(f"{key} {value:.6g} (limit {limit})")
         if not fails:
-            return {"grade": g, "facts": facts, "worst_region": where, "limits": limits, "at_least": sorted(AT_LEAST),
-                    "reasons": reasons or [f"all grade {g} limits met"]}
-        reasons = [f"not {g}: " + "; ".join(fails)]
-    return {"grade": "C", "facts": facts, "worst_region": where, "limits": limits, "at_least": sorted(AT_LEAST),
-            "reasons": reasons + ["grade C: for viewing and planning only, not for measurement"]}
+            result["grade"] = g
+            result["reasons"].append(f"all grade {g} limits met")
+            return result
+        result["reasons"].append(f"below {g}: " + ", ".join(fails))
+    result["reasons"].append("grade C: viewing only")
+    return result

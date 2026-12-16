@@ -222,6 +222,8 @@ The worker writes the final report by atomic replacement and disallows non-finit
 Reconstructing a capture again gives the same twin to the last bit, at any thread count. On the bench a second
 run of one capture, runs of two others with one and with two threads in place of four, and a second run of a
 12-megapixel capture each reproduced the SHA-256 of all eleven output files and every stage's stored result.
+The first of those captures, uploaded over the API and reconstructed by the server's worker, came back as the same
+eleven files.
 That holds on one machine with one set of packages; another processor or library build can round differently.
 
 Three things make it so.

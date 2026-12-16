@@ -107,6 +107,32 @@ class EvidenceTests(unittest.TestCase):
         point = camera.triangulate_robust(cam, [pose, shifted], np.array([[512., 512.], [362., 512.]]))[0]
         np.testing.assert_allclose(point, [0., 0., 500.], atol=1e-8)
 
+    def test_triangulation_ignores_outlying_views_and_views_behind(self):
+        rng = np.random.default_rng(4)
+        cam = camera.Camera(1512, 2016, 2600., 760., 1004., -.035)
+        target = np.array([12., -30., 40.])
+        poses, pixels = [], []
+        for yaw in np.linspace(-1.2, 1.2, 14):
+            c, s = np.cos(yaw), np.sin(yaw)
+            rotation = np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]])
+            poses.append(camera.Pose(rotation, np.array([0., 0., 560.])))
+            pixels.append(cam.project(rotation, poses[-1].t, target[None])[0][0] + rng.normal(0, .3, 2))
+        pixels = np.array(pixels)
+        pixels[[2, 9]] += [[70., -40.], [-55., 90.]]
+        point, inliers, rms = camera.triangulate_robust(cam, poses, pixels, threshold_px=2.)
+        self.assertEqual(sorted(np.flatnonzero(~inliers)), [2, 9])
+        self.assertLess(np.linalg.norm(point - target), .15)
+        self.assertLess(rms, 1.)
+        # The same answer, one view at a time, from the plain least-squares refit of the inliers.
+        refit, error = camera.triangulate(cam, [p for p, k in zip(poses, inliers) if k], pixels[inliers])
+        np.testing.assert_allclose(point, refit, atol=1e-9)
+        self.assertAlmostEqual(rms, error, places=9)
+        # A camera the point lies behind contributes no residual and cannot be an inlier.
+        behind = camera.Pose(np.diag([-1., 1., -1.]), np.array([0., 0., -100.]))
+        point2, inliers2, _ = camera.triangulate_robust(cam, poses + [behind], np.vstack([pixels, [[760., 1004.]]]))
+        self.assertFalse(inliers2[-1])
+        np.testing.assert_allclose(point2, point, atol=1e-9)
+
     def test_long_triangle_outside_nearest_centroid_list(self):
         triangles = [[[0, 0, 0], [100, 0, 0], [0, 100, 0]]]
         triangles += [[[0, 0, h], [2, 0, h], [0, 2, h]] for h in np.linspace(1, 3, 30)]

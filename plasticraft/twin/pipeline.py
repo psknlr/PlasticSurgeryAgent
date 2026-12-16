@@ -150,7 +150,7 @@ STAGES = ["qc", "kit", "sfm", "scale", "landmarks", "fit", "refine", "surface", 
 DEPENDENCIES = {
     "qc": ("pipeline.py", "manifest.py", "qc.py"),
     "kit": ("calib.py", "kit.py", "camera.py"),
-    "sfm": ("sfm.py",), "scale": ("scale.py",),
+    "sfm": ("sfm.py", "matching.py", "threads.py"), "scale": ("scale.py",),
     "landmarks": ("face.py", "models.py", "raster.py", "topo.py", "data/canonical_face.json"),
     "fit": ("fit.py", "metrics.py"), "refine": ("refine.py",), "surface": ("surface.py",), "bake": ("bake.py",),
     "qa": ("qa.py", "coverage.py"), "export": ("export.py",),
@@ -174,8 +174,10 @@ def run(r: Run) -> dict:
         r.log("[kit] the scale card was not seen well enough to calibrate; using a generic focal prior")
 
     r._images.clear()  # COLMAP reads its own files, free the pixel cache first
+    device = c.manifest["device"]
     sparse = r.stage("sfm", lambda: sfm.reconstruct(c.root, c.capture, c.holdouts, r.work / "sfm",
-                                                     cal.camera if cal else None))
+                                                     cal.camera if cal else None,
+                                                     size=(device["width"], device["height"])))
     sc = r.stage("scale", lambda: scale.solve(sparse.camera, {n: p for n, p in sparse.poses.items() if n in c.capture},
                                               {n: dets[n] for n in c.capture}, c.card, c.bar))
     if sc is None:

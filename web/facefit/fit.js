@@ -1,6 +1,6 @@
 // Browser-local normalized preview. Only the static topology is requested.
 // Landmark tuples, input images and face models never leave this context here.
-import {fitViews,subdivide,normals} from "./fit_geometry.js";
+import {fitViews,interpolating,subdivide,normals} from "./fit_geometry.js";
 import {bake} from "./fit_texture.js";
 
 const padded = n=>Math.ceil(n/4)*4;
@@ -69,6 +69,7 @@ export async function buildFace(frames,onProgress=()=>{}) {
   const texture=await bake(cage,1024,onProgress);
   onProgress("正在细分表面并导出 GLB…");
   await new Promise(resolve=>setTimeout(resolve,0));
-  const dense=subdivide(subdivide(subdivide(cage)));
+  // The texture was sampled on the fitted cage; the dense surface is drawn through the same points.
+  const dense=subdivide(subdivide(subdivide(interpolating(cage))));
   return {glb:encodeFace(dense,texture,stats),stats};
 }

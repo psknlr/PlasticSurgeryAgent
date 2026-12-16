@@ -4,6 +4,18 @@ One shared SIMPLE_RADIAL camera (a phone keeps one lens and zoom through a captu
 card's focal length. SIFT features, exhaustive matching (a guided capture has a few dozen frames) and
 incremental mapping over the capture frames only. The hold-out frames are then *localised* against the finished
 model, absolute pose from their matches to its points, so they are placed in the scene without ever shaping it.
+
+The result is reproducible: one capture gives the same cameras every time, at any thread count. Feature
+extraction is deterministic. Matching runs in separate processes, one matcher thread each (``matching``, which
+says why threads will not do), and pair verification draws its samples from a fixed seed. The mapper runs on one
+thread.
+
+Every frame is doubled before SIFT (COLMAP's default first octave), after one longer than ``LONGEST_SIDE_PX``
+is reduced to that. The doubling finds the fine skin texture a pixel still holds. On the bench, frames used as
+they were gave a third of the keypoints and about half the verified matches, and the twins' median error rose by
+17 to 45 %. It is paid for in memory, about ``EXTRACTION_BYTES_PER_PIXEL`` for each pixel of the frame in every
+extraction thread: 0.9 GB for a bench frame, 3.4 GB for a 12-megapixel photograph. Extraction therefore takes the
+threads that fit in half the memory (``threads.fitting``), which costs time and leaves the result alone.
 """
 from __future__ import annotations
 
@@ -14,7 +26,13 @@ from pathlib import Path
 import numpy as np
 import pycolmap
 
+from . import matching
+from . import threads as thread_count
 from .camera import Camera, Pose
+
+LONGEST_SIDE_PX = 4096                            # a longer frame is reduced to this before SIFT
+EXTRACTION_BYTES_PER_PIXEL = 300                  # peak memory of one extraction thread, per frame pixel (measured)
+PRINCIPAL_POINT_REACH = 0.03                      # of the longer side: how far from the centre it may be found
 
 
 @dataclass
@@ -49,45 +67,81 @@ def _pose(rigid) -> Pose:
     return Pose(np.asarray(rigid.rotation.matrix(), dtype=np.float64), np.asarray(rigid.translation, dtype=np.float64))
 
 
+def _open(db_path: Path):
+    return pycolmap.Database.open(str(db_path)) if callable(getattr(pycolmap.Database, "open", None)) else \
+        pycolmap.Database(str(db_path))
+
+
 def _cam_from_world(image):
     c = image.cam_from_world
     return c() if callable(c) else c
 
 
+def extraction_bytes(width: int, height: int) -> float:
+    """The memory one extraction thread needs at its peak for a frame of this size, in bytes."""
+    reduction = min(1.0, LONGEST_SIDE_PX / max(width, height))
+    return EXTRACTION_BYTES_PER_PIXEL * width * height * reduction ** 2
+
+
 def reconstruct(image_dir: Path, capture: list[str], holdouts: list[str], work: Path,
-                prior: Camera | None = None, threads: int = 2, max_features: int = 8192, reuse: bool = False) -> Sparse:
-    """``reuse`` keeps an existing feature database in ``work`` (same frames, same prior), for re-runs."""
+                prior: Camera | None = None, threads: int | None = None, max_features: int = 8192,
+                reuse: bool = False, size: tuple[int, int] | None = None) -> Sparse:
+    """``size`` is the frames' width and height in pixels (the prior's, when there is one); it decides how many
+    extraction threads fit in memory. ``threads`` defaults to the cores available. ``reuse`` keeps an existing
+    feature database in ``work`` (same frames, same prior), for re-runs."""
     work.mkdir(parents=True, exist_ok=True)
     db_path = work / "database.db"
     names = list(capture) + list(holdouts)
+    threads = threads or thread_count.available()
+    if size is None and prior is not None:
+        size = (prior.width, prior.height)
     if not (reuse and db_path.exists()):
         if db_path.exists():
             db_path.unlink()
-        _features(db_path, image_dir, names, prior, threads, max_features)
-    return _map(db_path, image_dir, capture, holdouts, work, threads)
+        _features(db_path, image_dir, names, prior, threads, max_features, size)
+    return _map(db_path, image_dir, capture, holdouts, work)
 
 
-def _features(db_path: Path, image_dir: Path, names: list[str], prior: Camera | None, threads: int, max_features: int):
-
+def _features(db_path: Path, image_dir: Path, names: list[str], prior: Camera | None, threads: int,
+              max_features: int, size: tuple[int, int] | None):
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = "SIMPLE_RADIAL"
     if prior is not None:
         reader.camera_params = f"{prior.f},{prior.cx},{prior.cy},{prior.k1}"
+
+    def extract(options):
+        pycolmap.extract_features(db_path, image_dir, image_names=names, camera_mode=pycolmap.CameraMode.SINGLE,
+                                  reader_options=reader, extraction_options=options, device=pycolmap.Device.cpu)
+
+    # COLMAP numbers the frames in the order its extraction threads finish, and matching and mapping follow those
+    # numbers. A first pass on one thread, on thumbnails, enters the frames in the order given; the real pass then
+    # fills in the features of frames that already have their numbers.
+    register = pycolmap.FeatureExtractionOptions()
+    register.num_threads = 1
+    register.max_image_size = 64
+    register.sift.max_num_features = 1
+    extract(register)
+    db = _open(db_path)
+    try:
+        db.clear_keypoints()
+        db.clear_descriptors()
+    finally:
+        db.close()
     extraction = pycolmap.FeatureExtractionOptions()
-    extraction.num_threads = threads
-    extraction.max_image_size = 4096
+    extraction.num_threads = threads if size is None else thread_count.fitting(threads, extraction_bytes(*size))
+    extraction.max_image_size = LONGEST_SIDE_PX
     extraction.sift.max_num_features = max_features
-    pycolmap.extract_features(db_path, image_dir, image_names=names, camera_mode=pycolmap.CameraMode.SINGLE,
-                              reader_options=reader, extraction_options=extraction, device=pycolmap.Device.cpu)
-    matching = pycolmap.FeatureMatchingOptions()
-    matching.num_threads = threads
-    pycolmap.match_exhaustive(db_path, matching_options=matching, device=pycolmap.Device.cpu)
+    extraction.sift.first_octave = -1             # the frame doubled: COLMAP's default, stated because twins rest on it
+    extract(extraction)
+    matching.match(db_path, names, threads)
 
 
-def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str], work: Path, threads: int) -> Sparse:
+def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str], work: Path) -> Sparse:
     options = pycolmap.IncrementalPipelineOptions()
     options.image_names = list(capture)
-    options.num_threads = threads
+    # One thread: bundle adjustment then sums in a fixed order, and the same matches give the same cameras to the
+    # last bit. Threads would not buy time here (a few dozen frames map in about ten seconds either way).
+    options.num_threads = 1
     options.ba_refine_principal_point = False
     options.ba_refine_focal_length = True
     options.ba_refine_extra_params = True
@@ -100,7 +154,8 @@ def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str]
     models = pycolmap.incremental_mapping(db_path, image_dir, out, options)
     if not models:
         raise RuntimeError("structure from motion registered no model")
-    rec = max(models.values(), key=lambda r: r.num_reg_images())
+    chosen = max(models, key=lambda k: models[k].num_reg_images())
+    rec, found = _principal_point_freed(models[chosen], out / str(chosen))
 
     cam_id = next(iter(rec.cameras))
     c = rec.cameras[cam_id]
@@ -132,16 +187,40 @@ def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str]
     stats = {"registered": sum(1 for n in capture if n in poses), "capture_frames": len(capture),
              "points": len(ids), "mean_track_length": float(np.mean([len(t) for t in tracks])) if tracks else 0.0,
              "mean_reprojection_px": float(err.mean()) if len(err) else None,
+             "principal_point": "estimated" if found else "image centre",
              "unregistered": sorted(n for n in capture if n not in poses)}
     return Sparse(camera, poses, held, xyz, rgb, err, tracks, keypoints, stats)
+
+
+def _principal_point_freed(rec, written: Path):
+    """The model after one more bundle adjustment with the principal point free, and whether that point was kept.
+
+    The mapper holds the principal point at the image centre, which keeps its first registrations stable. A
+    phone's lies some pixels away, and the cameras then turn to make up for it. A turn makes up for it exactly
+    only at the centre of the frame; towards the edges of a wide lens what is left warps the scene. On the bench's
+    12-megapixel capture, whose principal point is 5 px off, the camera centres stood 0.50 mm (RMS) from the truth
+    before this step and 0.05 mm after it. Where a capture does not settle the point within
+    ``PRINCIPAL_POINT_REACH`` of the centre, the model is read again as the mapper wrote it and used unchanged."""
+    options = pycolmap.BundleAdjustmentOptions()
+    options.refine_focal_length = True
+    options.refine_principal_point = True
+    options.refine_extra_params = True
+    options.print_summary = False
+    options.ceres.solver_options.num_threads = 1  # sums in a fixed order, as the mapper's own adjustments do
+    pycolmap.bundle_adjustment(rec, options)
+    c = rec.cameras[next(iter(rec.cameras))]
+    _, cx, cy, _ = (float(x) for x in c.params)
+    reach = PRINCIPAL_POINT_REACH * max(c.width, c.height)
+    if not (abs(cx - c.width / 2) <= reach and abs(cy - c.height / 2) <= reach):  # also false for a NaN
+        return pycolmap.Reconstruction(written), False
+    return rec, True
 
 
 def _localise(db_path: Path, rec, camera: Camera, holdouts: list[str], index: dict, xyz: np.ndarray) -> dict:
     """Absolute pose for each hold-out frame from its verified matches to the model's registered frames."""
     if not holdouts:
         return {}
-    db = pycolmap.Database.open(str(db_path)) if hasattr(pycolmap.Database, "open") and callable(
-        getattr(pycolmap.Database, "open")) else pycolmap.Database(str(db_path))
+    db = _open(db_path)
     try:
         images = {im.name: im.image_id for im in db.read_all_images()}
         registered = {rec.images[i].name: (i, rec.images[i]) for i in rec.reg_image_ids()}

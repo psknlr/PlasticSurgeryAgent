@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fitViews, subdivide } from "../../web/facefit/fit_geometry.js";
+import { fitViews, interpolating, subdivide } from "../../web/facefit/fit_geometry.js";
 import { encodeFace } from "../../web/facefit/fit.js";
 import { bake } from "../../web/facefit/fit_texture.js";
 import { parseTwinGlb } from "../../plasticraft/api/static/js/twin_evidence.js";
@@ -93,6 +93,23 @@ test("UV fusion samples multiple views and keeps cosmetic fill out of the observ
   for (let k=0;k<3;k++) {
     assert.ok(texture.seen.some((v,i)=>v===1 && result[4*i+k]>170),"each camera contributes in its most visible region");
   }
+});
+
+test("the dense surface passes through the fitted points instead of shrinking inside them",()=>{
+  const dense=mesh=>subdivide(subdivide(subdivide(mesh)));
+  const gap=mesh=>model.positions.map((p,i)=>Math.hypot(...p.map((x,k)=>x-mesh.positions[i][k])));
+  const mean=v=>v.reduce((s,x)=>s+x,0)/v.length;
+  const plain=dense(model), through=dense(interpolating(model));
+  // Canonical units are centimetres: plain subdivision draws the nasal tip (vertex 1) in by over a millimetre.
+  assert.ok(gap(plain)[1]>.12 && mean(gap(plain))>.08);
+  assert.ok(gap(through)[1]<.02 && mean(gap(through))<.02);
+  assert.ok(Math.max(...gap(through))<.1);
+  // Only positions change: the texture layout and the topology are those of the plain surface.
+  assert.deepEqual(through.uvs,plain.uvs);
+  assert.deepEqual(through.triangles,plain.triangles);
+  // Each further round closes more of what is left, and no round at all is the cage itself.
+  assert.ok(mean(gap(dense(interpolating(model,6))))<mean(gap(through)));
+  assert.deepEqual(interpolating(model,0).positions,model.positions);
 });
 
 test("dense embedded GLB remains an unscaled inferred preview with a separate texture mask",async()=>{

@@ -61,7 +61,8 @@ def load_capture(root: Path) -> Capture:
 
 class Run:
     def __init__(self, capture_dir: Path, out_dir: Path, work_dir: Path | None = None, truth_dir: Path | None = None,
-                 log: Callable[[str], None] = print, refresh: tuple[str, ...] = (), *, apex_consensus: bool = False):
+                 log: Callable[[str], None] = print, refresh: tuple[str, ...] = (), *, apex_consensus: bool = False,
+                 hold_landmarks: bool = False):
         self.capture = load_capture(Path(capture_dir))
         self.out = Path(out_dir)
         self.work = Path(work_dir) if work_dir else self.out / "_work"
@@ -69,6 +70,7 @@ class Run:
         self.log = log
         self.refresh = set(refresh)
         self.apex_consensus = apex_consensus
+        self.hold_landmarks = hold_landmarks
         self.timings: dict[str, float] = {}
         if self.refresh.difference(STAGES):
             raise ValueError("unknown stages: " + ", ".join(sorted(self.refresh.difference(STAGES))))
@@ -198,7 +200,11 @@ def finish(r: Run, q, dets, cal, sparse, sc, metric, l2, l3) -> dict:
 
     c = r.capture
     tracks = np.array([len(t) for t in metric.tracks])
-    fitted = r.stage("fit", lambda: fit.fit(l3, metric.xyz, metric.error, tracks))
+    # This opt-in experiment changes where the fit puts its vertices along the surface, and so every stage after
+    # it. The key carries it from here on: a default run never reads its cache, nor it a default run's.
+    if r.hold_landmarks:
+        r._key.update(b"hold-landmarks-v1")
+    fitted = r.stage("fit", lambda: fit.fit(l3, metric.xyz, metric.error, tracks, hold_landmarks=r.hold_landmarks))
     photometric = [n for n in c.capture if q[n].photometric and n in metric.poses]
     qc.require_usable(q, photometric)
     # Camera coverage is evaluated in the solved face frame. Never use the phone's

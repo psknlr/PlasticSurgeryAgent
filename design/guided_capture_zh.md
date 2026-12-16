@@ -26,6 +26,7 @@ python -m plasticraft.twin.station --out "$HOME/PlastiCraft-private" \
 - 通过授权后，预览抽帧发给当前工作站分析，不写入照片目录。通过检查的正式照片、计算缓存、核验图、工作日志及模型保存在本机。关闭浏览器会释放相机。停止服务会使访问链接失效，**不会删除磁盘副本**。按授权范围保留或清理本机目录及下载副本。
 - 链接在本次进程存活期间有效。刷新可读回当前进度。停止进程后重新启动会创建新会话。已有完整清单可以通过 `python -m plasticraft.twin run CAPTURE --out NEW_OUTPUT` 重算。只使用自己控制的私有缓存目录。
 - 显式开启 `--apex-consensus` 才会试用侧貌轮廓补强。常规使用保持关闭。测量与研究工作请单独保存默认版及实验版。
+- `python -m plasticraft.twin run … --hold-landmarks` 是另一项实验选项，工作站不提供此开关。它在拟合结束时固定各顶点沿曲面的位置：合成基准上重复采集之间的距离更稳定，表面误差略有增加，眼部报告的弦长减少（见 [photo_to_twin.md 5.3](photo_to_twin.md#53-template-and-fit)）。默认版与实验版分开保存，重复性比较只在同一种构建方式之间进行。
 
 ## 从拍摄到验收
 

@@ -166,11 +166,15 @@ The [historical four-run benchmark](design/photo_to_twin.md#7-historical-synthet
 public head. Its original median point-to-surface distances of 0.07–0.08 mm and four A grades belong to the
 earlier implementation. Its old `f_score` was one-way precision. Current reports separate precision, recall
 within the evaluated footprint and their harmonic mean. The older demo GLB is retained for illustration.
-On four bench captures, the current version graded A on all four. Its whole-face 95th percentile was 0.33–0.42 mm
-and its two-way F-score at 1 mm was 0.864–0.867. Each twin reported 4–6 of the 8 research chords, because the
+On four bench captures, the current version graded A on all four. Its whole-face 95th percentile was 0.34–0.44 mm
+and its two-way F-score at 1 mm was 0.865–0.868. Each twin reported 5–7 of the 8 research chords, because the
 rest had an inferred endpoint. A twin took about two minutes on four cores, and a second run of the same capture
-gave the same files, byte for byte. These are four captures of one synthetic head, not a clinical validation.
+gave the same files, byte for byte. Four more captures rendered at a phone's 12 megapixels, one with its
+principal point 39 px off the centre, also graded A, in 4.5–5.6 minutes and within 7.2 GiB of memory. These are
+captures of one synthetic head, not a clinical validation.
 See [current bench results](design/photo_to_twin.md#current-bench-results).
+`run --hold-landmarks` is an experimental variant that trades a little surface accuracy for steadier distances
+between repeat captures ([5.3](design/photo_to_twin.md#53-template-and-fit)).
 
 ### Worker setup and local example
 
@@ -399,7 +403,7 @@ covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thing local
 | `PLASTICRAFT_DEV_UNLOCKED` | off | Development only: skip the tool lockfile check. Tools without a passing self-test stay disabled. |
 | `PLASTICRAFT_TWIN_DIR` | a new temporary directory | Private worker storage for captures, stage results and twins. Keep the root outside the static web tree. |
 | `PLASTICRAFT_TWIN_MODELS` | `~/.cache/plasticraft/twin` | Where `python -m plasticraft.twin fetch-models` puts the face landmark model |
-| `PLASTICRAFT_TWIN_THREADS` | the cores the worker may use | Threads for structure from motion, the refinement and the texture bake (a whole number, 1 or more; the refinement and the bake use at most eight). Feature extraction runs fewer when they would not fit in half the memory: a thread needs about 3.4 GB for 12-megapixel frames. The twin is the same at any count. |
+| `PLASTICRAFT_TWIN_THREADS` | the cores the worker may use | Threads for structure from motion, the refinement and the texture bake (a whole number, 1 or more; the refinement and the bake use at most eight). Feature extraction runs fewer when they would not fit in half the memory: a thread needs about 2.2 GiB for 12-megapixel frames. The twin is the same at any count. |
 | `PLASTICRAFT_PLANNER`, `PLASTICRAFT_DRAFT_MODEL` | `rules`, `offline` | Model providers (see above) |
 | `PLASTICRAFT_GATEWAY_TOKEN` | off | Behind the sign-in gateway: answer only requests with this token in `X-PC-Gateway` and a signed-in account in `X-PC-Account` (32+ characters; the Worker sets it) |
 | `PLASTICRAFT_ACCOUNTS` | none | Outside demo mode behind the gateway: a JSON object mapping each impf.ai account to a user of the institution's directory, `{"usr_…": "<user id>"}`. Outside demo mode the directory starts empty (the synthetic `U-SURG-01` exists only in demo mode), so a mapping alone signs nobody in; other accounts are refused with `403 no_role` |

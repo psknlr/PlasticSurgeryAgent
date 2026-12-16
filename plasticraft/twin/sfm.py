@@ -14,8 +14,12 @@ Every frame is doubled before SIFT (COLMAP's default first octave), after one lo
 is reduced to that. The doubling finds the fine skin texture a pixel still holds. On the bench, frames used as
 they were gave a third of the keypoints and about half the verified matches, and the twins' median error rose by
 17 to 45 %. It is paid for in memory, about ``EXTRACTION_BYTES_PER_PIXEL`` for each pixel of the frame in every
-extraction thread: 0.9 GB for a bench frame, 3.4 GB for a 12-megapixel photograph. Extraction therefore takes the
-threads that fit in half the memory (``threads.fitting``), which costs time and leaves the result alone.
+extraction thread: 0.85 GiB for a bench frame, 2.15 GiB for a 12-megapixel photograph once it is reduced (3.4 GiB
+read whole). Extraction therefore takes the threads that fit in half the memory (``threads.fitting``), which
+costs time and leaves the result alone. A 12-megapixel photograph is reduced because nothing was gained by
+reading it whole: on four bench captures at that size the twins came out as accurate from 3,200 px as from the
+full 4,032 (median error within 2 %, the mean within 1.3 %), in three quarters of the time. Only the features are
+read from the reduced frame; the refinement and the texture use every pixel.
 """
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ from . import matching
 from . import threads as thread_count
 from .camera import Camera, Pose
 
-LONGEST_SIDE_PX = 4096                            # a longer frame is reduced to this before SIFT
+LONGEST_SIDE_PX = 3200                            # a longer frame is reduced to this before SIFT
 EXTRACTION_BYTES_PER_PIXEL = 300                  # peak memory of one extraction thread, per frame pixel (measured)
 PRINCIPAL_POINT_REACH = 0.03                      # of the longer side: how far from the centre it may be found
 
@@ -41,7 +45,6 @@ class Sparse:
     poses: dict[str, Pose]                        # every registered frame, hold-outs included
     holdouts: dict[str, dict]                     # hold-out name → localisation report
     xyz: np.ndarray                               # sparse points (N × 3)
-    rgb: np.ndarray                               # their colours (N × 3, uint8)
     error: np.ndarray                             # their mean reprojection error (px)
     tracks: list[list[tuple[str, int]]] = field(default_factory=list)   # (frame, keypoint index) per point
     keypoints: dict[str, np.ndarray] = field(default_factory=dict)      # frame → keypoints (pixels, COLMAP)
@@ -60,7 +63,7 @@ class Sparse:
     def transformed(self, s: float, R: np.ndarray, t: np.ndarray) -> "Sparse":
         """The same model after the world moves by X' = s R X + t (metric scale and the card's frame)."""
         return Sparse(self.camera, {n: p.transformed(s, R, t) for n, p in self.poses.items()}, self.holdouts,
-                      s * self.xyz @ R.T + t, self.rgb, self.error, self.tracks, self.keypoints, self.stats)
+                      s * self.xyz @ R.T + t, self.error, self.tracks, self.keypoints, self.stats)
 
 
 def _pose(rigid) -> Pose:
@@ -136,7 +139,8 @@ def _features(db_path: Path, image_dir: Path, names: list[str], prior: Camera | 
     matching.match(db_path, names, threads)
 
 
-def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str], work: Path) -> Sparse:
+def _mapping(capture: list[str]):
+    """The mapper's settings; the triangulation that follows it runs on the same ones."""
     options = pycolmap.IncrementalPipelineOptions()
     options.image_names = list(capture)
     # One thread: bundle adjustment then sums in a fixed order, and the same matches give the same cameras to the
@@ -147,6 +151,12 @@ def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str]
     options.ba_refine_extra_params = True
     options.multiple_models = False
     options.random_seed = 0
+    options.extract_colors = False                # nothing reads a sparse point's colour, and colouring reads every frame
+    return options
+
+
+def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str], work: Path) -> Sparse:
+    options = _mapping(capture)
     out = work / "sparse"
     if out.exists():
         shutil.rmtree(out)
@@ -155,7 +165,7 @@ def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str]
     if not models:
         raise RuntimeError("structure from motion registered no model")
     chosen = max(models, key=lambda k: models[k].num_reg_images())
-    rec, found = _principal_point_freed(models[chosen], out / str(chosen))
+    rec, found = _principal_point_freed(models[chosen], out / str(chosen), db_path, image_dir, options)
 
     cam_id = next(iter(rec.cameras))
     c = rec.cameras[cam_id]
@@ -173,7 +183,6 @@ def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str]
 
     ids = sorted(rec.points3D)
     xyz = np.array([rec.points3D[i].xyz for i in ids], dtype=np.float64)
-    rgb = np.array([rec.points3D[i].color for i in ids], dtype=np.uint8)
     err = np.array([rec.points3D[i].error for i in ids], dtype=np.float64)
     tracks = [[(by_id[e.image_id].name, int(e.point2D_idx)) for e in rec.points3D[i].track.elements] for i in ids]
     index = {pid: k for k, pid in enumerate(ids)}
@@ -189,31 +198,51 @@ def _map(db_path: Path, image_dir: Path, capture: list[str], holdouts: list[str]
              "mean_reprojection_px": float(err.mean()) if len(err) else None,
              "principal_point": "estimated" if found else "image centre",
              "unregistered": sorted(n for n in capture if n not in poses)}
-    return Sparse(camera, poses, held, xyz, rgb, err, tracks, keypoints, stats)
+    return Sparse(camera, poses, held, xyz, err, tracks, keypoints, stats)
 
 
-def _principal_point_freed(rec, written: Path):
-    """The model after one more bundle adjustment with the principal point free, and whether that point was kept.
+def _principal_point_freed(rec, written: Path, db_path: Path, image_dir: Path, mapping):
+    """The model with its principal point estimated, and whether that point was kept.
 
     The mapper holds the principal point at the image centre, which keeps its first registrations stable. A
     phone's lies some pixels away, and the cameras then turn to make up for it. A turn makes up for it exactly
-    only at the centre of the frame; towards the edges of a wide lens what is left warps the scene. On the bench's
-    12-megapixel capture, whose principal point is 5 px off, the camera centres stood 0.50 mm (RMS) from the truth
-    before this step and 0.05 mm after it. Where a capture does not settle the point within
-    ``PRINCIPAL_POINT_REACH`` of the centre, the model is read again as the mapper wrote it and used unchanged."""
+    only at the centre of the frame; towards the edges of a wide lens what is left warps the scene. Three steps
+    take the warp out. A bundle adjustment with the principal point free finds the point. The points are then
+    triangulated again from the stored matches at the adjusted cameras: the mapper built and filtered its points
+    under the warp, and an adjustment cannot bring back an observation the filter has dropped. A second
+    adjustment, everything free again, settles cameras and points together. On the bench's 12-megapixel capture
+    whose principal point is 39 px off, the camera centres stood 7.1 mm (RMS) from the truth as mapped, 0.33 mm
+    after the first adjustment and 0.036 mm after all three steps.
+
+    Where a capture does not settle the point within ``PRINCIPAL_POINT_REACH`` of the centre, at either
+    adjustment, or the triangulation leaves no points, the model is read again as the mapper wrote it and used
+    unchanged. ``mapping`` is the mapper's settings (one thread, a fixed seed), which the triangulation shares."""
     options = pycolmap.BundleAdjustmentOptions()
     options.refine_focal_length = True
     options.refine_principal_point = True
     options.refine_extra_params = True
     options.print_summary = False
     options.ceres.solver_options.num_threads = 1  # sums in a fixed order, as the mapper's own adjustments do
+
+    def settled(model) -> bool:
+        c = model.cameras[next(iter(model.cameras))]
+        _, cx, cy, _ = (float(x) for x in c.params)
+        reach = PRINCIPAL_POINT_REACH * max(c.width, c.height)
+        return abs(cx - c.width / 2) <= reach and abs(cy - c.height / 2) <= reach   # false for a NaN as well
+
     pycolmap.bundle_adjustment(rec, options)
-    c = rec.cameras[next(iter(rec.cameras))]
-    _, cx, cy, _ = (float(x) for x in c.params)
-    reach = PRINCIPAL_POINT_REACH * max(c.width, c.height)
-    if not (abs(cx - c.width / 2) <= reach and abs(cy - c.height / 2) <= reach):  # also false for a NaN
-        return pycolmap.Reconstruction(written), False
-    return rec, True
+    if settled(rec):
+        again = written.parent / "retriangulated"
+        again.mkdir()
+        # COLMAP's triangulator colours its points from the frames whatever the settings say: 3 to 4 s of a
+        # 12-megapixel capture that nothing reads.
+        rec = pycolmap.triangulate_points(rec, db_path, image_dir, again, clear_points=True, options=mapping,
+                                          refine_intrinsics=False)
+        if rec.num_points3D():
+            pycolmap.bundle_adjustment(rec, options)
+            if settled(rec):
+                return rec, True
+    return pycolmap.Reconstruction(written), False
 
 
 def _localise(db_path: Path, rec, camera: Camera, holdouts: list[str], index: dict, xyz: np.ndarray) -> dict:

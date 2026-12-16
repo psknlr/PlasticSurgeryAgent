@@ -161,7 +161,8 @@ class ThreadTests(unittest.TestCase):
         with patch.object(threads, "memory", return_value=16 * gib):
             self.assertEqual(threads.fitting(4, 0.9 * gib), 4)         # a bench frame on four cores: all of them
             self.assertEqual(threads.fitting(16, 0.9 * gib), 8)        # sixteen cores: what 8 GB holds
-            self.assertEqual(threads.fitting(8, 3.4 * gib), 2)         # a 12-megapixel frame
+            self.assertEqual(threads.fitting(8, 2.15 * gib), 3)        # a 12-megapixel frame, read at 3,200 px
+            self.assertEqual(threads.fitting(8, 3.4 * gib), 2)         # the same frame read whole
             self.assertEqual(threads.fitting(8, 40 * gib), 1)          # one thread always runs
         with patch.object(threads, "memory", return_value=None):       # unknown memory limits nothing
             self.assertEqual(threads.fitting(8, 40 * gib), 8)
@@ -326,10 +327,12 @@ con.commit()
 
         gib = 2 ** 30
         self.assertAlmostEqual(sfm.extraction_bytes(1512, 2016) / gib, 0.85, places=2)     # a bench frame
-        self.assertAlmostEqual(sfm.extraction_bytes(3024, 4032) / gib, 3.41, places=2)     # 12 megapixels
-        self.assertEqual(sfm.extraction_bytes(4032, 3024), sfm.extraction_bytes(3024, 4032))
+        self.assertEqual(sfm.LONGEST_SIDE_PX, 3200)
+        self.assertAlmostEqual(sfm.extraction_bytes(2400, 3200) / gib, 2.15, places=2)     # the largest frame read
         # a frame beyond the longest side is reduced to it first, and needs what a frame of that size needs
-        self.assertAlmostEqual(sfm.extraction_bytes(6048, 8064) / sfm.extraction_bytes(3072, 4096), 1.0)
+        self.assertAlmostEqual(sfm.extraction_bytes(3024, 4032) / sfm.extraction_bytes(2400, 3200), 1.0)   # 12 MP
+        self.assertEqual(sfm.extraction_bytes(4032, 3024), sfm.extraction_bytes(3024, 4032))
+        self.assertAlmostEqual(sfm.extraction_bytes(6048, 8064) / sfm.extraction_bytes(2400, 3200), 1.0)
 
     @unittest.skipIf(np is None or importlib.util.find_spec("pycolmap") is None, "pycolmap is not installed")
     def test_colmap_finds_the_same_matches_in_one_process_and_in_three(self):
@@ -386,93 +389,163 @@ con.commit()
 
 @unittest.skipIf(np is None or importlib.util.find_spec("pycolmap") is None, "pycolmap is not installed")
 class PrincipalPointTests(unittest.TestCase):
-    """The last bundle adjustment of structure from motion, on a model written out by hand."""
+    """What follows the mapper in structure from motion, on a small capture from COLMAP's own generator."""
 
     @staticmethod
-    def model(folder, offset, width=640, height=480, f=600.0, k1=-0.03, views=12, points=300):
-        """Twelve cameras on an arc around a cloud of points, seen through a lens whose principal point lies
-        ``offset`` pixels from the centre, as a mapper that holds the point at the centre would store them."""
+    def capture(folder, offset, width=640, height=480):
+        """Twelve views of 300 points through a lens whose principal point lies ``offset`` pixels from the centre.
+        Returns the feature database (keypoints, and verified matches for every pair of frames), the frames' names,
+        and ``stored(to, every, without)``: it writes the model a mapper that holds the point at the centre would
+        leave, with one point in ``every`` kept and the frames named in ``without`` left out, and reads it back."""
         import pycolmap
-        from plasticraft.twin.camera import Camera
 
-        rng = np.random.default_rng(3)
-        X = rng.uniform(-60, 60, (points, 3))
-        lens = Camera(width, height, f, width / 2 + offset[0], height / 2 + offset[1], k1)
-        lines, tracks = [], [[] for _ in range(points)]
-        for view in range(views):
-            a, e = np.radians(-70 + 140 * view / (views - 1)), np.radians(10 * np.sin(3 * view))
-            centre = 400 * np.array([np.cos(e) * np.sin(a), np.sin(e), np.cos(e) * np.cos(a)])
-            z = -centre / np.linalg.norm(centre)
-            x = np.cross([0, 1.0, 0], z)
-            x /= np.linalg.norm(x)
-            c, s = np.cos(np.radians(8 * np.cos(2 * view))), np.sin(np.radians(8 * np.cos(2 * view)))
-            R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ np.stack([x, np.cross(z, x), z])
-            t = -R @ centre
-            w = np.sqrt(1 + R[0, 0] + R[1, 1] + R[2, 2]) / 2
-            q = [w, (R[2, 1] - R[1, 2]) / (4 * w), (R[0, 2] - R[2, 0]) / (4 * w), (R[1, 0] - R[0, 1]) / (4 * w)]
-            uv, depth = lens.project(R, t, X)
-            seen = (depth > 0) & (uv[:, 0] > 0) & (uv[:, 0] < width) & (uv[:, 1] > 0) & (uv[:, 1] < height)
-            row = []
-            for point in np.flatnonzero(seen):
-                tracks[point].append(f"{view + 1} {len(row)}")
-                row.append(f"{float(uv[point, 0])!r} {float(uv[point, 1])!r} {point + 1}")
-            lines.append(f"{view + 1} {' '.join(repr(float(v)) for v in [*q, *t])} 1 f{view:03d}.jpg\n{' '.join(row)}\n")
-        folder = Path(folder)
-        (folder / "cameras.txt").write_text(f"1 SIMPLE_RADIAL {width} {height} {f} {width / 2} {height / 2} {k1}\n")
-        (folder / "images.txt").write_text("".join(lines))
-        (folder / "points3D.txt").write_text("".join(
-            f"{point + 1} {' '.join(repr(float(v)) for v in X[point])} 128 128 128 0.0 {' '.join(track)}\n"
-            for point, track in enumerate(tracks) if len(track) >= 2))
-        return pycolmap.Reconstruction(folder)
+        pycolmap.set_random_seed(3)
+        options = pycolmap.SyntheticDatasetOptions()
+        options.num_rigs, options.num_cameras_per_rig, options.num_frames_per_rig = 1, 1, 12
+        options.num_points3D = 300
+        options.camera_width, options.camera_height = width, height
+        options.camera_params = [600.0, width / 2 + offset[0], height / 2 + offset[1], -0.03]
+        path = Path(folder) / "database.db"
+        database = pycolmap.Database.open(str(path))
+        scene = pycolmap.synthesize_dataset(options, database)
+        database.close()
+        names = sorted(scene.images[i].name for i in scene.reg_image_ids())
+
+        def stored(to, every=1, without=()):
+            model = copy.deepcopy(scene)
+            model.cameras[1].params = [600.0, width / 2, height / 2, -0.03]
+            for image in [model.images[i] for i in model.reg_image_ids()]:
+                if image.name in without:
+                    model.deregister_frame(image.frame_id)
+            for count, point in enumerate(sorted(model.points3D)):
+                if count % every:
+                    model.delete_point3D(point)
+            Path(to).mkdir(parents=True)
+            model.write(to)
+            return pycolmap.Reconstruction(to)
+
+        return path, names, stored
 
     def test_a_principal_point_off_the_centre_is_found_and_one_at_the_centre_is_left_there(self):
         from plasticraft.twin import sfm
 
         for offset in ((6.0, -8.0), (0.0, 0.0), (-11.0, 4.5)):
             with self.subTest(offset), tempfile.TemporaryDirectory() as folder:
-                stored = self.model(folder, offset)
-                freed, found = sfm._principal_point_freed(stored, Path(folder))
-                self.assertIs(freed, stored)
+                database, names, stored = self.capture(folder, offset)
+                written = Path(folder) / "sparse" / "0"
+                freed, found = sfm._principal_point_freed(stored(written), written, database, Path(folder),
+                                                          sfm._mapping(names))
                 self.assertTrue(found)
                 f, cx, cy, k1 = freed.cameras[1].params
                 np.testing.assert_allclose([cx, cy], [320 + offset[0], 240 + offset[1]], atol=0.01)
                 np.testing.assert_allclose([f, k1], [600.0, -0.03], rtol=1e-4)
+
+    def test_points_the_mapper_dropped_are_triangulated_again_at_the_cameras_already_adjusted(self):
+        from plasticraft.twin import sfm
+
+        with tempfile.TemporaryDirectory() as folder:
+            database, names, stored = self.capture(folder, (6.0, -8.0))
+            written = Path(folder) / "sparse" / "0"
+            model = stored(written, every=3)
+            self.assertEqual(model.num_points3D(), 100)                    # what the mapper's filter left
+            mapping, calls = sfm._mapping(names), []
+            triangulate = sfm.pycolmap.triangulate_points
+
+            def watched(rec, *args, **kwargs):
+                calls.append(([float(v) for v in rec.cameras[1].params[1:3]], args, kwargs))
+                return triangulate(rec, *args, **kwargs)
+
+            with patch.object(sfm.pycolmap, "triangulate_points", side_effect=watched):
+                freed, found = sfm._principal_point_freed(model, written, database, Path(folder), mapping)
+            self.assertTrue(found)
+            self.assertEqual(freed.num_points3D(), 300)                    # every point of the capture is back,
+            self.assertEqual({len(p.track.elements) for p in freed.points3D.values()}, {12})    # seen in every frame
+            (centre, args, kwargs), = calls
+            np.testing.assert_allclose(centre, [326.0, 232.0], atol=0.01)  # the point was found before triangulating
+            self.assertEqual(args[:2], (database, Path(folder)))
+            self.assertTrue(kwargs["clear_points"])                        # from the matches, not from what was kept
+            self.assertFalse(kwargs["refine_intrinsics"])
+            self.assertIs(kwargs["options"], mapping)                      # on the mapper's own settings:
+            self.assertEqual((list(mapping.image_names), mapping.num_threads, mapping.random_seed), (names, 1, 0))
+            f, cx, cy, k1 = freed.cameras[1].params                        # and cameras and points belong together
+            np.testing.assert_allclose([f, cx, cy, k1], [600.0, 326.0, 232.0, -0.03], rtol=1e-4)
+            self.assertLess(freed.compute_mean_reprojection_error(), 1e-3)
 
     def test_a_principal_point_found_out_of_reach_leaves_the_model_as_the_mapper_wrote_it(self):
         from plasticraft.twin import sfm
 
         reach = sfm.PRINCIPAL_POINT_REACH * 640
         with tempfile.TemporaryDirectory() as folder:
-            stored = self.model(folder, (reach + 12.0, 0.0))
-            poses = {i: np.array(stored.images[i].cam_from_world().matrix()) for i in stored.reg_image_ids()}
-            kept, found = sfm._principal_point_freed(stored, Path(folder))
+            database, names, stored = self.capture(folder, (reach + 12.0, 0.0))
+            written = Path(folder) / "sparse" / "0"
+            model = stored(written, every=3)
+            poses = {i: np.array(model.images[i].cam_from_world().matrix()) for i in model.reg_image_ids()}
+            with patch.object(sfm.pycolmap, "triangulate_points") as triangulate:
+                kept, found = sfm._principal_point_freed(model, written, database, Path(folder), sfm._mapping(names))
+            triangulate.assert_not_called()
             self.assertFalse(found)
-            self.assertIsNot(kept, stored)                 # the adjusted model is dropped, the written one read again
+            self.assertIsNot(kept, model)                  # the adjusted model is dropped, the written one read again
             self.assertEqual([float(v) for v in kept.cameras[1].params], [600.0, 320.0, 240.0, -0.03])
+            self.assertEqual(kept.num_points3D(), 100)
             for i, pose in poses.items():
                 np.testing.assert_array_equal(np.array(kept.images[i].cam_from_world().matrix()), pose)
+
+    def test_a_model_spoilt_after_the_first_adjustment_is_dropped_for_the_one_the_mapper_wrote(self):
+        from plasticraft.twin import sfm
+
+        reach = sfm.PRINCIPAL_POINT_REACH * 640
+        adjust = sfm.pycolmap.bundle_adjustment
+
+        def emptied(rec, *args, **kwargs):                 # a triangulation that finds nothing
+            rec.delete_all_points2D_and_points3D()
+            return rec
+
+        for spoilt in ("the second adjustment lands out of reach", "the triangulation leaves no points"):
+            with self.subTest(spoilt), tempfile.TemporaryDirectory() as folder:
+                database, names, stored = self.capture(folder, (6.0, -8.0))
+                written = Path(folder) / "sparse" / "0"
+                model, adjusted = stored(written, every=3), []
+
+                def adrift(rec, options):
+                    adjust(rec, options)
+                    adjusted.append(rec.num_points3D())
+                    if len(adjusted) == 2:
+                        rec.cameras[1].params = [600.0, 320.0 + reach + 5.0, 240.0, -0.03]
+
+                with patch.object(sfm.pycolmap, "bundle_adjustment", side_effect=adrift), \
+                        patch.object(sfm.pycolmap, "triangulate_points", **(
+                            {"side_effect": emptied} if spoilt.startswith("the triangulation") else
+                            {"wraps": sfm.pycolmap.triangulate_points})):
+                    kept, found = sfm._principal_point_freed(model, written, database, Path(folder),
+                                                             sfm._mapping(names))
+                self.assertEqual(adjusted, [100] if spoilt.startswith("the triangulation") else [100, 300])
+                self.assertFalse(found)
+                self.assertIsNot(kept, model)
+                self.assertEqual([float(v) for v in kept.cameras[1].params], [600.0, 320.0, 240.0, -0.03])
+                self.assertEqual(kept.num_points3D(), 100)
 
     def test_the_mapping_reports_the_camera_it_ends_with_and_whether_its_principal_point_was_estimated(self):
         from plasticraft.twin import sfm
 
-        names = [f"f{view:03d}.jpg" for view in range(12)]
         reach = sfm.PRINCIPAL_POINT_REACH * 640
         for offset, said, centre in (((6.0, -8.0), "estimated", (326.0, 232.0)),
                                      ((reach + 12.0, 0.0), "image centre", (320.0, 240.0))):
             with self.subTest(offset), tempfile.TemporaryDirectory() as folder:
+                database, names, stored = self.capture(folder, offset)
                 asked = []
 
-                def mapped(database, images, out, options):                 # the mapper, with its model ready
-                    asked.append(options.ba_refine_principal_point)
-                    (Path(out) / "0").mkdir()
-                    return {0: self.model(Path(out) / "0", offset)}
+                def mapped(db, images, out, options):                       # the mapper, with its model ready
+                    asked.append((options.ba_refine_principal_point, list(options.image_names),
+                                  options.extract_colors))
+                    return {0: stored(Path(out) / "0")}
 
                 with patch.object(sfm.pycolmap, "incremental_mapping", side_effect=mapped):
-                    sparse = sfm._map(Path(folder) / "database.db", Path(folder), names, [], Path(folder))
-                self.assertEqual(asked, [False])                            # the mapper itself keeps the centre
+                    sparse = sfm._map(database, Path(folder), names, [], Path(folder))
+                self.assertEqual(asked, [(False, names, False)])            # the mapper itself keeps the centre
                 self.assertEqual(sparse.stats["principal_point"], said)
                 np.testing.assert_allclose([sparse.camera.cx, sparse.camera.cy], centre, atol=0.01)
                 self.assertEqual((sorted(sparse.poses), sparse.stats["registered"]), (names, 12))
+                self.assertEqual((len(sparse.xyz), len(sparse.error), len(sparse.tracks)), (300, 300, 300))
                 seen = sparse.observations()                                # the cameras and points belong together
                 for name in names[::5]:
                     points, pixels = seen[name]
@@ -480,6 +553,39 @@ class PrincipalPointTests(unittest.TestCase):
                     projected, _ = sparse.camera.project(pose.R, pose.t, sparse.xyz[points])
                     error = np.abs(projected - pixels).max()
                     self.assertTrue(error < 0.01 if said == "estimated" else 0.5 < error, error)
+
+    def test_hold_out_frames_are_placed_against_the_model_and_shape_none_of_it(self):
+        from plasticraft.twin import sfm
+
+        with tempfile.TemporaryDirectory() as folder:
+            database, names, stored = self.capture(folder, (6.0, -8.0))
+            held = names[3::6]
+            fitting = [name for name in names if name not in held]
+            shown, triangulate = [], sfm.pycolmap.triangulate_points
+
+            def mapped(db, images, out, options):                           # a mapper registers the frames it is given
+                shown.append(list(options.image_names))
+                return {0: stored(Path(out) / "0", without=held)}
+
+            def watched(rec, *args, **kwargs):
+                shown.append(list(kwargs["options"].image_names))
+                return triangulate(rec, *args, **kwargs)
+
+            with patch.object(sfm.pycolmap, "incremental_mapping", side_effect=mapped), \
+                    patch.object(sfm.pycolmap, "triangulate_points", side_effect=watched):
+                sparse = sfm._map(database, Path(folder), fitting, held, Path(folder))
+            self.assertEqual((len(held), len(fitting)), (2, 10))
+            # The database holds the hold-outs' matches too. Neither the mapper nor the triangulation after it is
+            # shown those frames: one that is merely loaded changes which matches count as a track of two views.
+            self.assertEqual(shown, [fitting, fitting])
+            self.assertEqual({name for track in sparse.tracks for name, _ in track}, set(fitting))
+            self.assertEqual({len(track) for track in sparse.tracks}, {10})
+            self.assertEqual((sparse.stats["registered"], sparse.stats["capture_frames"], len(sparse.xyz)), (10, 10, 300))
+            self.assertEqual(sparse.stats["principal_point"], "estimated")
+            self.assertEqual((sorted(sparse.holdouts), sorted(sparse.poses)), (held, names))   # placed all the same,
+            for name in held:                                               # each against the finished model
+                self.assertEqual(sparse.holdouts[name]["inliers"], 300)
+                self.assertLess(sparse.holdouts[name]["rms_px"], 0.01)
 
 
 def sphere_cap(radius=20.0, half=13.5, step=0.75):
@@ -528,6 +634,117 @@ class NumericTests(unittest.TestCase):
         # the first 468 vertices of every level are the template's: landmark i is vertex i
         for level in (1, 2, 3):
             np.testing.assert_array_equal(topo.dense(level).uvs[:468], m0.uvs)
+
+    def test_a_slide_moves_vertices_along_the_surface_and_leaves_its_shape(self):
+        from plasticraft.twin import fit, topo
+        from plasticraft.twin.metrics import MeshDistance
+
+        P, F, _, _ = sphere_cap()
+        turn = np.radians(2.0)                              # about the cap's axis: a move along the sphere,
+        Rz = np.array([[np.cos(turn), -np.sin(turn), 0], [np.sin(turn), np.cos(turn), 0], [0, 0, 1]])
+        slid, held = fit.slide(P, F, (P @ Rz.T) * 1.05)     # with a millimetre off it that must not be followed
+        surface = MeshDistance(P, F)
+        self.assertFalse(held.any())
+        self.assertLess(surface.query(slid)[0].max(), 1e-9)                # every vertex is still on the surface
+        border = topo.boundary_vertices(F)
+        np.testing.assert_array_equal(slid[border], P[border])             # the border has not moved
+        rings, seen = [border], border
+        for _ in range(3):
+            rings.append(np.setdiff1d(np.unique(F[np.isin(F, rings[-1]).any(axis=1)]), seen))
+            seen = np.union1d(seen, rings[-1])
+        wanted = surface.query(P @ Rz.T)[1]                 # where the turn alone takes each vertex
+        way, went = np.linalg.norm(wanted - P, axis=1), np.linalg.norm(slid - P, axis=1)
+        self.assertTrue(((0 < went[rings[1]]) & (went[rings[1]] < way[rings[1]])).all())   # part of the way
+        inside = np.setdiff1d(np.arange(len(P)), seen)
+        self.assertGreater(way[inside].max(), 0.5)
+        self.assertLess(np.linalg.norm(slid[inside] - wanted[inside], axis=1).max(), 0.02)  # all of it, further in
+        lifted, _ = fit.slide(P, F, P * 1.05)               # a target straight off the surface moves nothing
+        self.assertLess(np.abs(lifted - P).max(), 0.02)
+
+    def test_held_landmarks_keep_the_vertices_in_place_whichever_sparse_points_were_found(self):
+        from plasticraft.twin import face, fit, topo
+        from plasticraft.twin.metrics import MeshDistance
+
+        base = topo.dense(3)
+        V, F = base.positions, base.triangles
+        # the face: the template with a swelling on one cheek and a dent at the chin
+        relief = 3.0 * np.exp(-((V[:, 0] - 35) ** 2 + (V[:, 1] + 10) ** 2) / (2 * 18.0 ** 2)) \
+            - 2.0 * np.exp(-(V[:, 0] ** 2 + (V[:, 1] + 60) ** 2) / (2 * 15.0 ** 2))
+        S = V + relief[:, None] * topo.vertex_normals(V, F)
+        along = topo.vertex_normals(S, F)[:468]
+        rng = np.random.default_rng(7)
+        jitter = rng.normal(0, 1.0, (468, 3))               # the landmark model's noise lies along the surface
+        jitter -= (jitter * along).sum(1)[:, None] * along
+        landmarks = face.Landmarks3D(S[:468] + jitter, np.full(468, 6), np.full(468, 0.5), ())
+
+        def twice(held):                                    # one face, two sets of points scattered as SIFT points are
+            fitted = []
+            for seed in (1, 2):
+                rng = np.random.default_rng(seed)
+                corner = rng.dirichlet([1, 1, 1], 400)
+                points = (S[F[rng.integers(0, len(F), 400)]] * corner[:, :, None]).sum(1) + rng.normal(0, 0.35, (400, 3))
+                result = fit.fit(landmarks, points, np.full(400, 0.3), np.full(400, 4), out_level=2, iterations=2,
+                                 hold_landmarks=held)
+                self.assertGreater(result.points_used, 350)
+                self.assertEqual(result.to_dict().get("landmark_hold"),     # only a held fit reports the step
+                                 {"weight": fit.PLACEMENT_HOLD, "slide_steps": fit.SLIDE_STEPS} if held else None)
+                fitted.append(result.mesh.positions)
+            normal = topo.vertex_normals(fitted[0], triangles)
+            moved = fitted[1] - fitted[0]
+            off = (moved * normal).sum(1)
+            sideways = np.linalg.norm(moved - off[:, None] * normal, axis=1)
+            return fitted, np.median(sideways[:468]), np.median(sideways), np.median(np.abs(off))
+
+        # The surface follows its points either way (they differ by their scatter). As fitted, the vertices also
+        # stand 0.15 mm apart along it (median); held, 0.06 mm.
+        triangles = topo.dense(2).triangles
+        as_fitted, landmark_vertices, every_vertex, off = twice(False)
+        self.assertGreater(min(landmark_vertices, every_vertex), 0.12)
+        self.assertGreater(off, 0.05)
+        held, landmark_vertices, every_vertex, off = twice(True)
+        self.assertLess(max(landmark_vertices, every_vertex), 0.08)
+        self.assertGreater(off, 0.05)
+        for surface, vertices in zip(as_fitted, held):      # held vertices have moved along the surface the points
+            self.assertLess(MeshDistance(surface, triangles).query(vertices)[0].max(), 1e-9)    # fitted, not off it
+            self.assertGreater(np.median(np.linalg.norm(vertices - surface, axis=1)), 0.05)
+
+    def test_holding_the_landmarks_is_asked_of_the_fit_and_keyed_apart_from_a_default_run(self):
+        from types import SimpleNamespace
+
+        from plasticraft.twin import __main__ as command, fit, pipeline
+
+        class Reached(Exception):
+            pass
+
+        def first_stage(held):
+            asked = {}
+
+            class Run:
+                hold_landmarks, capture = held, None
+                _key = hashlib.sha256(b"the stages before the fit")
+
+                def stage(self, name, compute):
+                    with patch.object(fit, "fit", side_effect=lambda *given, **options: asked.update(options)):
+                        compute()
+                    raise Reached(name, self._key.hexdigest())
+
+            metric = SimpleNamespace(tracks=[(1, 2, 3)], xyz=np.zeros((1, 3)), error=np.zeros(1))
+            with self.assertRaises(Reached) as stopped:
+                pipeline.finish(Run(), None, None, None, None, None, metric, None, None)
+            return stopped.exception.args, asked
+
+        (stage, key), asked = first_stage(False)
+        self.assertEqual((stage, asked), ("fit", {"hold_landmarks": False}))
+        self.assertEqual(key, hashlib.sha256(b"the stages before the fit").hexdigest())   # a default run's key is as it was
+        (stage, held_key), asked = first_stage(True)
+        self.assertEqual((stage, asked), ("fit", {"hold_landmarks": True}))
+        self.assertNotEqual(held_key, key)                  # so neither run reads the other's fit, or anything after it
+        report = {"grade": "A", "scale": {"check": None}, "qa": {}}
+        with patch.object(pipeline, "Run") as made, patch.object(pipeline, "run", return_value=report), \
+                patch("builtins.print"):
+            command.main(["run", "capture", "--out", "twin"])
+            command.main(["run", "capture", "--out", "twin", "--hold-landmarks"])
+        self.assertEqual([call.kwargs["hold_landmarks"] for call in made.call_args_list], [False, True])
 
     def test_patch_quadrics_recover_curvature(self):
         from plasticraft.twin import refine

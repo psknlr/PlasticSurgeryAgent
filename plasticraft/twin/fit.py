@@ -13,6 +13,16 @@ Unknowns are the displacements D of the placed template's vertices. The energy h
 All three are quadratic, so each iteration is one sparse linear solve (3N unknowns, x, y and z coupled through the
 point-to-plane rows). The fitted surface is accurate to about the landmarks' noise; precision comes next, from
 the photometric refinement.
+
+A sparse point says how far the surface lies along its normal, not which vertex belongs under it. Where a vertex
+sits *along* the surface is therefore left, in that solve, to what the smoothness makes of the points the matcher
+happened to find, and the refinement moves vertices along their normals only: the place stays in the twin and in
+every distance measured between its landmark vertices. ``hold_landmarks`` (experimental, off by default) settles
+it: the last solve is repeated with each vertex's sideways position tied to where the landmarks and the smoothness
+alone put it (``PLACEMENT_HOLD``), and the fitted vertices are then slid along the fitted surface to that
+solution's placement (``slide``). The surface the points fitted keeps its shape; the vertices change place on it.
+On the bench this steadies the distances between repeat captures and costs a little surface accuracy
+(design/photo_to_twin.md, 5.3), which is why it is a choice and not the default.
 """
 from __future__ import annotations
 
@@ -30,6 +40,8 @@ from .metrics import MeshDistance
 SIGMA_LANDMARK = 1.5   # mm: MediaPipe's semantic noise, after triangulation
 SIGMA_POINT = 0.35     # mm: a well-triangulated SIFT point on skin
 SMOOTH = 10.0          # weight of |L D|² (uniform Laplacian, millimetre units; chosen on bench seed 1)
+PLACEMENT_HOLD = 0.1   # hold_landmarks: weight tying a vertex's place along the surface to the landmarks' placement
+SLIDE_STEPS = 4        # hold_landmarks: that placement is reached along the fitted surface in this many steps
 
 
 def limit_deformation(V: np.ndarray, F: np.ndarray, proposal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -91,11 +103,15 @@ class Fit:
     points_used: int
     point_rms_mm: float | None
     limited_vertices: int = 0
+    landmarks_held: bool = False
 
     def to_dict(self) -> dict:
-        return {"vertices": self.mesh.n, "level": self.mesh.level, "inner_landmark_rms_mm": round(self.landmark_rms_mm, 3),
-                "sparse_points": self.points_used, "limited_vertices": self.limited_vertices,
-                "sparse_point_rms_mm": round(self.point_rms_mm, 3) if self.points_used and self.point_rms_mm is not None else None}
+        facts = {"vertices": self.mesh.n, "level": self.mesh.level, "inner_landmark_rms_mm": round(self.landmark_rms_mm, 3),
+                 "sparse_points": self.points_used, "limited_vertices": self.limited_vertices,
+                 "sparse_point_rms_mm": round(self.point_rms_mm, 3) if self.points_used and self.point_rms_mm is not None else None}
+        if self.landmarks_held:                              # only a twin built with the option says so
+            facts["landmark_hold"] = {"weight": PLACEMENT_HOLD, "slide_steps": SLIDE_STEPS}
+        return facts
 
 
 def _landmark_mask(l3: Landmarks3D) -> np.ndarray:
@@ -127,10 +143,70 @@ def reliability(tpl: topo.Mesh) -> np.ndarray:
     return w
 
 
+def _landmark_placement(V0: np.ndarray, F: np.ndarray, LtL: sp.csr_matrix, lid: np.ndarray, lw: np.ndarray,
+                        landmarks: np.ndarray, iterations: int) -> np.ndarray:
+    """The displacement the landmarks and the smoothness give without the sparse points: x, y and z apart, the
+    landmarks weighted and made robust as in the joint solve."""
+    N = len(V0)
+    P = np.zeros((N, 3))
+    for _ in range(iterations):
+        at = V0 + P
+        w = lw / (1.0 + (np.linalg.norm(at[lid] - landmarks, axis=1) / (2.0 * SIGMA_LANDMARK)) ** 2)
+        weights, rhs = np.zeros(N), np.zeros((N, 3))
+        weights[lid] = w
+        rhs[lid] = w[:, None] * (landmarks - V0[lid])
+        system = (sp.diags(weights) + LtL * SMOOTH + sp.eye(N) * 1e-6).tocsc()
+        constrained, _ = limit_deformation(at, F, V0 + spla.splu(system).solve(rhs))
+        P = constrained - V0
+    return P
+
+
+def _sideways(normal: np.ndarray, weight: float) -> sp.csr_matrix:
+    """``weight`` × (I − n nᵀ) at every vertex, as one 3N × 3N matrix in the solve's order (all x, all y, all z)."""
+    N = len(normal)
+    i = np.arange(N)
+    rows, cols, vals = [], [], []
+    for c in range(3):
+        for d in range(3):
+            rows.append(c * N + i)
+            cols.append(d * N + i)
+            vals.append(weight * ((c == d) - normal[:, c] * normal[:, d]))
+    return sp.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                         shape=(3 * N, 3 * N)).tocsr()
+
+
+def slide(V: np.ndarray, F: np.ndarray, target: np.ndarray, steps: int = SLIDE_STEPS) -> tuple[np.ndarray, np.ndarray]:
+    """``V``'s vertices moved along the surface (V, F) towards ``target``, and which of them the foldover guard
+    held back.
+
+    Only the part of the way that lies in the surface is taken, in ``steps`` steps that each end on the surface
+    as it was given: the shape stays and the vertices change place on it. The border stays where it is, and the
+    three rings of vertices inside it go part of the way."""
+    L = topo.laplacian(V, F, kind="uniform")
+    degree = np.maximum(L.diagonal(), 1)
+    ring = (sp.diags(L.diagonal()) - L).tocsr()
+    rim = np.zeros(len(V))
+    rim[topo.boundary_vertices(F)] = 1.0
+    for _ in range(3):
+        rim = np.maximum(rim, 0.6 * (ring @ rim) / degree)
+    free = (1.0 - np.clip(rim, 0, 1))[:, None]
+    surface = MeshDistance(V, F)
+    current, held = V.copy(), np.zeros(len(V), dtype=bool)
+    for k in range(steps):
+        normal = topo.vertex_normals(current, F)
+        aside = target - current
+        aside -= (aside * normal).sum(1)[:, None] * normal
+        _, onto, _ = surface.query(current + free * aside / (steps - k), k=12)
+        current, changed = limit_deformation(current, F, onto)
+        held |= changed
+    return current, held
+
+
 def fit(l3: Landmarks3D, points: np.ndarray, point_error_px: np.ndarray, track_length: np.ndarray,
-        level: int = 2, iterations: int = 5, out_level: int = 3) -> Fit:
+        level: int = 2, iterations: int = 5, out_level: int = 3, hold_landmarks: bool = False) -> Fit:
     """Fit the template (at ``level``) to the landmarks and the sparse points (scene millimetres), then
-    subdivide the fitted surface to ``out_level``."""
+    subdivide the fitted surface to ``out_level``. With ``hold_landmarks``, first settle where the vertices sit
+    along the fitted surface."""
     tpl = topo.dense(level)
     s, R, t = _similarity(tpl, l3)
     V0 = s * tpl.positions @ R.T + t
@@ -218,8 +294,17 @@ def fit(l3: Landmarks3D, points: np.ndarray, point_error_px: np.ndarray, track_l
         constrained, changed = limit_deformation(V, F, candidate)
         limited |= changed
         D = constrained - V0
-    mesh = tpl.with_positions(V0 + D)
+    fitted = V0 + D
+    if hold_landmarks:
+        # The placement along the surface: the last solve again, each vertex's sideways position tied to where the
+        # landmarks alone put it, and the fitted vertices slid along the fitted surface to that solution's placement.
+        placement = _landmark_placement(V0, F, LtL, lid, lw, l3.xyz[lid], iterations)
+        hold = _sideways(topo.vertex_normals(fitted, F), PLACEMENT_HOLD)
+        x = spla.spsolve((M + hold).tocsc(), A.T @ (W @ b) + hold @ placement.T.ravel())
+        fitted, held = slide(fitted, F, V0 + np.column_stack([x[:N], x[N:2 * N], x[2 * N:]]))
+        limited |= held
+    mesh = tpl.with_positions(fitted)
     while mesh.level < out_level:
         mesh = topo.subdivide(mesh)
     lres = np.linalg.norm(mesh.positions[lid] - l3.xyz[lid], axis=1)[inner]
-    return Fit(mesh, (s, R, t), float(np.sqrt(np.mean(lres ** 2))), used, prms, int(limited.sum()))
+    return Fit(mesh, (s, R, t), float(np.sqrt(np.mean(lres ** 2))), used, prms, int(limited.sum()), bool(hold_landmarks))

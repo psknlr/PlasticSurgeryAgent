@@ -205,6 +205,38 @@ export function fitViews(model,frames) {
   return {positions:p,triangles,uvs:model.uvs,cams,medianReprojectionPx};
 }
 
+// Loop subdivision draws its surface inside the convex parts of its control cage: about 1.4 mm at the nasal
+// tip of the canonical face. The fitted points estimate the surface itself, so move the control points until
+// the surface's limit position for each one is the fitted point (progressive interpolation). A few rounds
+// recover the broad shape; the finest ripples, where landmark noise lives, converge last and are left behind.
+export function interpolating(mesh, rounds=3) {
+  const {positions:target,triangles}=mesh, n=target.length;
+  const count=new Map(), ring=target.map(()=>new Set()), rim=target.map(()=>[]);
+  for (const tri of triangles) for (let k=0;k<3;k++) {
+    const a=tri[k], b=tri[(k+1)%3], key=Math.min(a,b)*n+Math.max(a,b);
+    count.set(key,(count.get(key)||0)+1);
+    ring[a].add(b); ring[b].add(a);
+  }
+  for (const [key,faces] of count) if (faces===1) {
+    const a=Math.floor(key/n), b=key%n;
+    rim[a].push(b); rim[b].push(a);
+  }
+  // The limit position is the point plus a weighted pull towards its ring (rim neighbours on the boundary).
+  const pull=target.map((_,i)=>{
+    const ns=rim[i].length ? rim[i] : [...ring[i]], m=ns.length;
+    const beta=(.625-(.375+.25*Math.cos(2*Math.PI/m))**2)/m;
+    return {ns,w:rim[i].length ? 1/6 : 1/(m+3/(8*beta))};
+  });
+  let control=target;
+  for (let round=0;round<rounds;round++) {
+    control=control.map((c,i)=>c.map((x,k)=>{
+      const {ns,w}=pull[i];
+      return x+target[i][k]-(x+w*ns.reduce((s,j)=>s+control[j][k]-x,0));
+    }));
+  }
+  return {...mesh,positions:control};
+}
+
 // Loop subdivision of the control cage, linear UV interpolation. Original
 // landmark indices remain at the beginning of each resolution.
 export function subdivide(mesh) {

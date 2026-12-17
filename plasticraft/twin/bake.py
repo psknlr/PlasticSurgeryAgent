@@ -15,16 +15,21 @@
 5. **Maps.** Ambient occlusion (from the twin itself, ray-cast as depth maps from 64 directions), tangent-space
    normal maps that carry the full-resolution surface onto the lower levels of detail, and roughness and
    specular *priors* by region (skin is not measured for gloss here, and the provenance says so).
+
+Frames are sampled and filtered on a pool of threads and always combined in the order they were given, so the
+textures are the same at any thread count.
 """
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from . import raster, topo
-from .camera import Camera, Pose
+from . import raster, threads, topo
+from .camera import Camera, Pose, rotate
 
 SH_BANDS = 9
 
@@ -106,22 +111,23 @@ def push_pull(img: np.ndarray, weight: np.ndarray, levels: int = 12) -> np.ndarr
 
 
 # ------------------------------------------------------------------------------------------- occlusion
-def vertex_occlusion(V: np.ndarray, F: np.ndarray, N: np.ndarray, directions: int = 64, res: int = 512) -> np.ndarray:
+def vertex_occlusion(V: np.ndarray, F: np.ndarray, N: np.ndarray, directions: int = 64, res: int = 512,
+                     run=map) -> np.ndarray:
     """Cosine-weighted ambient occlusion per vertex: depth maps from directions over the sphere, a vertex is
-    open towards a direction if nothing lies in front of it there."""
+    open towards a direction if nothing lies in front of it there. ``run`` maps the directions (a pool's
+    ``map`` renders them side by side); they are summed in order either way."""
     rng = np.random.default_rng(7)
     d = rng.normal(size=(directions * 3, 3))
     d /= np.linalg.norm(d, axis=1, keepdims=True)
     d = d[:directions]
     centre = V.mean(0)
     radius = np.linalg.norm(V - centre, axis=1).max() * 1.05
-    acc = np.zeros(len(V))
-    wsum = np.zeros(len(V))
-    for w in d:
+
+    def look(w):
         cosw = N @ w
         front = cosw > 0
         if not front.any():
-            continue
+            return None
         # an orthographic camera looking along -w (from outside, towards the face)
         z_axis = -w
         x_axis = np.cross(z_axis, [0, 1, 0] if abs(z_axis[1]) < 0.9 else [1, 0, 0])
@@ -136,7 +142,14 @@ def vertex_occlusion(V: np.ndarray, F: np.ndarray, N: np.ndarray, directions: in
         iy = np.clip(py.astype(int), 0, res - 1)
         near = cv2.dilate(np.where(np.isfinite(ras.depth), ras.depth, 0).astype(np.float32), np.ones((3, 3), np.uint8))
         near[near == 0] = np.inf
-        open_ = depth <= near[iy, ix] + 0.004 * radius
+        return front, cosw, depth <= near[iy, ix] + 0.004 * radius
+
+    acc = np.zeros(len(V))
+    wsum = np.zeros(len(V))
+    for seen in run(look, d):
+        if seen is None:
+            continue
+        front, cosw, open_ = seen
         acc += np.where(front, cosw * open_, 0)
         wsum += np.where(front, cosw, 0)
     return np.clip(acc / np.maximum(wsum, 1e-9), 0, 1)
@@ -196,8 +209,13 @@ def _depth_maps(cam, pose, V, F, scale, margin):
 
 
 def _visibility(maps, pose, P, cosang, margin, tolerance):
+    xy, z = maps[0].project(pose.R, pose.t, P)
+    return _seen(maps, xy, z, cosang, margin, tolerance)
+
+
+def _seen(maps, xy, z, cosang, margin, tolerance):
+    """``xy`` and ``z``: the points' pixel positions and depths in the depth maps' own (reduced) camera."""
     c, depths, nearest = maps
-    xy, z = c.project(pose.R, pose.t, P)
     h, w = depths.shape
     inside = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h) & (z > 0)
     ix = np.clip(np.floor(xy[:, 0]).astype(np.int64), 0, w - 1)
@@ -217,80 +235,140 @@ _LINEAR = srgb_to_linear(np.arange(256, dtype=np.float32) / 255.0)
 
 
 def _linear(rgb):
-    return _LINEAR[rgb] if rgb.dtype == np.uint8 else rgb
+    if rgb.dtype != np.uint8:
+        return rgb
+    return cv2.LUT(rgb, _LINEAR) if rgb.ndim == 2 and rgb.size else _LINEAR[rgb]     # the same table, much faster
+
+
+TILE = 131072                                     # texels projected and sampled at a time
 
 
 def _collect_frame(mesh, cam, pose, image, sharpness, points, normals):
-    """One depth render per frame. Bound projection and sampling arrays to a tile."""
+    """One depth render per frame. Bound projection and sampling arrays to a tile.
+
+    A texel that faces away from the camera, or lies nearly edge-on to it, never contributes, so only the others
+    are projected. The depth test at half resolution reuses that projection: half a full-resolution pixel
+    position is the half-resolution position exactly (a power of two commutes with rounding)."""
     maps = _depth_maps(cam, pose, mesh.positions, mesh.triangles, 0.5, 2)
+    t, centre = np.asarray(pose.t), pose.centre[None]
     colours, weights, where = [], [], []
-    for start in range(0, len(points), 131072):
-        sl = slice(start, start + 131072)
+    for start in range(0, len(points), TILE):
+        sl = slice(start, start + TILE)
         pm, nm = points[sl], normals[sl]
-        xy, z = cam.project(pose.R, pose.t, pm)
-        to_cam = pose.centre[None] - pm
-        dist = np.linalg.norm(to_cam, axis=1)
-        cosang = (nm * to_cam).sum(1) / dist
-        tv = _visibility(maps, pose, pm, cosang, 2, 1.0)
+        to_cam = centre - pm
+        dx, dy, dz = to_cam[:, 0], to_cam[:, 1], to_cam[:, 2]
+        dist = np.sqrt(dx * dx + dy * dy + dz * dz)
+        cosang = (nm[:, 0] * dx + nm[:, 1] * dy + nm[:, 2] * dz) / dist
+        facing = np.flatnonzero(cosang > 0.2)
+        if not len(facing):
+            continue
+        xy, z = cam.image(rotate(pm[facing], pose.R) + t)
+        cosang, dist = cosang[facing], dist[facing]
         border = np.minimum.reduce([xy[:, 0], cam.width - xy[:, 0], xy[:, 1], cam.height - xy[:, 1]])
         w = np.clip(cosang, 0, 1) ** 2 * (600.0 / dist) ** 2 * np.clip(border / 80.0, 0, 1) * sharpness
-        k = np.flatnonzero(tv & (cosang > 0.2) & (z > 0) & (border >= 0.5) & (w > 0))
+        k = np.flatnonzero(_seen(maps, xy * 0.5, z, cosang, 2, 1.0) & (z > 0) & (border >= 0.5) & (w > 0))
         if not len(k):
             continue
         col = raster.sample(image, xy[k])
-        valid = np.isfinite(col).all(1)
+        valid = np.isfinite(col[:, 0]) & np.isfinite(col[:, 1]) & np.isfinite(col[:, 2])
         if not valid.any():
             continue
         k = k[valid]
         rgb = col[valid, ::-1]
         colours.append(rgb.astype(np.uint8) if image.dtype == np.uint8 else srgb_to_linear(rgb / 255.0))
         weights.append(w[k].astype(np.float32))
-        where.append((k + start).astype(np.int32))
+        where.append((facing[k] + start).astype(np.int32))
     if not colours:
         return None
     return np.concatenate(colours), np.concatenate(weights), np.concatenate(where)
 
 
-def _reject_transients(samples, weights, where, gains, npts, chunk=65536) -> int:
+def _reject_transients(samples, weights, where, gains, npts, chunk=65536, run=map) -> int:
     """Suppress isolated colour contamination before the dark-biased power mean.
 
     A dark strand crossing a cheek in one view would otherwise dominate even
     dozens of good frames. Only act with at least three observations and a large
     disagreement. Persistent dark features and single-view texels keep their
     measured colour. Bound scratch memory independently of atlas resolution.
+    ``run`` maps the chunks of texels (they do not overlap, so a pool may take them side by side).
     """
     names = list(samples)
     if len(names) < 3:
         return 0
-    rejected = 0
-    for lo in range(0, npts, chunk):
+
+    def one(lo):
         hi = min(lo + chunk, npts)
-        values = np.full((len(names), hi - lo), np.nan, np.float32)
+        values = np.full((hi - lo, len(names)), np.nan, np.float32)        # a row per texel, a column per frame
         slices = []
         for i, name in enumerate(names):
-            sl = slice(*np.searchsorted(where[name], [lo, hi]))
+            sl = slice(*np.searchsorted(where[name], np.array([lo, hi], where[name].dtype)))
             j = where[name][sl] - lo
             slices.append((sl, j))
             # Use linear luminance, consistent with the lighting fit and blend.
             rgb = _linear(samples[name][sl]) * gains[i].astype(np.float32)
-            values[i, j] = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-        enough = np.isfinite(values).sum(0) >= 3
-        if not enough.any():
-            continue
+            values[j, i] = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        count = np.isfinite(values).sum(1)
+        rows = np.flatnonzero(count >= 3)
+        if not len(rows):
+            return 0
+        # The median over the frames that saw each texel: sorted along the row (NaN goes last), the middle
+        # value, or the mean of the two middle ones.
+        ordered = np.sort(values[rows], axis=1)
+        upper = count[rows] // 2
+        lower = np.where(count[rows] % 2 == 1, upper, upper - 1)
+        at = np.arange(len(rows))
         med = np.zeros(hi - lo, np.float32)
-        med[enough] = np.nanmedian(values[:, enough], axis=0)
+        med[rows] = (ordered[at, lower] + ordered[at, upper]) / np.float32(2)
+        enough = count >= 3
+        rejected = 0
         for i, (sl, j) in enumerate(slices):
-            ref, src = med[j], values[i, j]
+            ref, src = med[j], values[j, i]
             bad = enough[j] & (np.abs(src - ref) > 0.025) & ((src < ref / 3) | (src > 3 * ref))
             rejected += int(bad.sum())
             weights[names[i]][sl][bad] = 0
-    return rejected
+        return rejected
+
+    return sum(run(one, range(0, npts, chunk)))
 
 
 # ------------------------------------------------------------------------------------------- the bake
 def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str, np.ndarray], sharpness: dict[str, float],
-         size: int = 2048, high_sigma: float = 2.0, log=lambda s: None) -> Baked:
-    """``images`` are BGR uint8 frames keyed like ``poses`` (photometric frames only)."""
+         size: int = 2048, high_sigma: float = 2.0, log=lambda s: None, workers: int | None = None) -> Baked:
+    """``images`` are BGR uint8 frames keyed like ``poses`` (photometric frames only). ``workers`` threads share
+    the frames (the cores available by default, at most eight); the result does not depend on the number."""
+    workers = max(1, workers if workers is not None else threads.available(8))
+    pool = ThreadPoolExecutor(workers) if workers > 1 else None
+    try:
+        return _bake(mesh, cam, poses, images, sharpness, size, high_sigma, log, pool, workers)
+    finally:
+        if pool:
+            pool.shutdown()
+
+
+def _in_order(pool, fn, jobs, ahead: int):
+    """``fn`` over ``jobs``, results in the jobs' order. On a pool at most ``ahead`` jobs are running or waiting
+    to be taken, so the workers stay busy while the caller combines results and memory stays bounded."""
+    if pool is None:
+        yield from map(fn, jobs)
+        return
+    pending = deque()
+    for job in jobs:
+        pending.append(pool.submit(fn, job))
+        if len(pending) >= ahead:
+            yield pending.popleft().result()
+    while pending:
+        yield pending.popleft().result()
+
+
+def _copy_where(src: np.ndarray, mask: np.ndarray, dst: np.ndarray) -> None:
+    """``dst[mask] = src[mask]`` for a window of an atlas (OpenCV's masked copy, several times faster)."""
+    out = cv2.copyTo(src, mask, dst)
+    if not np.may_share_memory(out, dst):         # a binding that copied instead of writing in place
+        dst[...] = out
+
+
+def _bake(mesh, cam, poses, images, sharpness, size, high_sigma, log, pool, workers) -> Baked:
+    run = pool.map if pool else map
     F = mesh.triangles
     N = topo.vertex_normals(mesh.positions, F)
     ras = uv_raster(mesh, size)
@@ -304,11 +382,15 @@ def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str,
 
     # per-frame samples and weights, kept only where the frame sees the texel
     samples, weights, where = {}, {}, {}
-    for n in names:
-        frame_samples = _collect_frame(mesh, cam, poses[n], images[n], sharpness.get(n, 1.0), pm, nm)
+
+    def sampled(n, points=pm, normals=nm):
+        return _collect_frame(mesh, cam, poses[n], images[n], sharpness.get(n, 1.0), points, normals)
+
+    for n, frame_samples in zip(names, run(sampled, names)):
         if frame_samples is not None:
             samples[n], weights[n], where[n] = frame_samples
         del frame_samples
+    del sampled
     npts = len(pm)
     del pm, nm
     names = list(samples)
@@ -337,48 +419,67 @@ def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str,
         Wm = dense_w * (Cm > 0.02) * (Cm < 0.95)
         # minimise Σ_t Σ_f w_f (g_f c_f - m_t)², with m_t the weighted mean; alternate (converges fast)
         g = np.ones(len(names))
+        total = np.maximum(Wm.sum(0), 1e-9)
+        den = (Wm * Cm * Cm).sum(1) + 10.0
         for _ in range(20):
-            m = (Wm * g[:, None] * Cm).sum(0) / np.maximum(Wm.sum(0), 1e-9)
+            m = (Wm * g[:, None] * Cm).sum(0) / total
             num = (Wm * Cm * m[None]).sum(1) + 10.0
-            den = (Wm * Cm * Cm).sum(1) + 10.0
             g = num / den
             g /= np.exp(np.mean(np.log(g)))
         gains[:, c] = g
 
     del count, sel, dense_w, dense_c, Cm, Wm
-    rejected = _reject_transients(samples, weights, where, gains, npts)
+    rejected = _reject_transients(samples, weights, where, gains, npts, run=run)
     # two-band blend: pass 1, the low band (weighted power mean, exponent POWER); pass 2, the high band
     T = size
     POWER = -3.0
     flat = np.flatnonzero(mask.ravel()).astype(np.int32)
 
     feather_px = max(4.0, 12.0 * T / 2048)
+    reach = int(np.ceil(4 * high_sigma)) + 8          # beyond the blur's kernel and the feather's last texel
 
     def frame(k, n):
-        img = np.zeros((T * T, 3), np.float32)
-        img[flat[where[n]]] = _linear(samples[n]) * gains[k][None].astype(np.float32)
-        w = np.zeros(T * T, np.float32)
-        w[flat[where[n]]] = weights[n]
-        img, w = img.reshape(T, T, 3), w.reshape(T, T)
+        """A frame's colours, weights and low band in the window of the atlas it occupies: a frame sees part of
+        the face, and outside that part (and the blur's reach around it) it adds exactly nothing. The window's
+        columns sit on multiples of 16, so the filters' vector loops treat a texel as they would in the whole
+        atlas."""
+        ty = flat[where[n]]
+        tx = ty % T
+        ty //= T
+        r0, r1 = max(int(ty.min()) - reach, 0), min(int(ty.max()) + 1 + reach, T)
+        c0, c1 = max(int(tx.min()) - reach, 0) // 16 * 16, min(-(-(int(tx.max()) + 1 + reach) // 16) * 16, T)
+        rows, cols = r1 - r0, c1 - c0
+        ty -= r0
+        ty *= cols
+        ty += tx
+        ty -= c0                                      # the texel's place in the window, row after row
+        img = np.zeros((rows * cols, 3), np.float32)
+        img[ty] = _linear(samples[n]) * gains[k][None].astype(np.float32)
+        w = np.zeros(rows * cols, np.float32)
+        w[ty] = weights[n]
+        img, w = img.reshape(rows, cols, 3), w.reshape(rows, cols)
         # fade each frame out towards the edge of what it sees: occlusion edges (a nose's silhouette) are where
         # visibility is least certain, and a hard edge there would print a seam
         inside = (w > 0).astype(np.uint8)
         w = w * np.clip(cv2.distanceTransform(inside, cv2.DIST_L2, 5) / feather_px, 0, 1).astype(np.float32)
         wb = cv2.GaussianBlur(w, (0, 0), high_sigma)
         lowc = cv2.GaussianBlur(img * w[..., None], (0, 0), high_sigma) / np.maximum(wb, 1e-6)[..., None]
-        return img, w, lowc
+        return (slice(r0, r1), slice(c0, c1)), img, w, lowc
 
-    acc = np.zeros((T, T, 3), np.float32)
-    den = np.zeros((T, T), np.float32)
-    for k, n in enumerate(names):
-        img, w, lowc = frame(k, n)
-        del img
+    def low_term(job):
+        window, _, w, lowc = frame(*job)
         np.maximum(lowc, 1e-3, out=lowc)
         np.power(lowc, POWER, out=lowc)
         lowc *= w[..., None]
-        acc += lowc
-        den += w
-        del w, lowc
+        return window, lowc, w
+
+    jobs = list(enumerate(names))
+    acc = np.zeros((T, T, 3), np.float32)
+    den = np.zeros((T, T), np.float32)
+    for window, term, w in _in_order(pool, low_term, jobs, workers):
+        acc[window] += term
+        den[window] += w
+    del window, term, w
     seen = den > 0
     low = acc
     low /= np.maximum(den, 1e-9)[..., None]
@@ -388,22 +489,26 @@ def bake(mesh: topo.Mesh, cam: Camera, poses: dict[str, Pose], images: dict[str,
     low_l = np.maximum(lum(low), 1e-4)
     best_w = np.zeros((T, T), np.float32)
     high = np.zeros((T, T, 3), np.float32)
-    for k, n in enumerate(names):
-        img, w, lowc = frame(k, n)
-        w_hi = np.where(lum(lowc) / low_l < 1.12, w, 0)
-        better = w_hi > best_w
-        np.subtract(img, lowc, out=high, where=better[..., None])
-        best_w[better] = w_hi[better]
-        del img, w, lowc, w_hi, better
+
+    def high_term(job, low_l=low_l):
+        window, img, w, lowc = frame(*job)
+        w_hi = np.where(lum(lowc) / low_l[window] < 1.12, w, 0)
+        np.subtract(img, lowc, out=img)
+        return window, w_hi, img
+
+    for (_, n), (window, w_hi, detail) in zip(jobs, _in_order(pool, high_term, jobs, workers)):
+        better = (w_hi > best_w[window]).view(np.uint8)
+        _copy_where(detail, better, high[window])
+        _copy_where(w_hi, better, best_w[window])
         del samples[n], weights[n], where[n]
-    del low_l, best_w
+    del high_term, low_l, best_w, window, w_hi, detail, better
     cover = den
     low += high
     observed = np.clip(low, 0, 1, out=low)
     del low, high
 
     # occlusion, delighting, priors
-    ao_v = vertex_occlusion(mesh.positions, F, N)
+    ao_v = vertex_occlusion(mesh.positions, F, N, run=run)
     ao = interpolate(ras, F, ao_v)
     ao = np.where(mask, ao, 1.0)
     albedo, coeff = delight(observed, Nt, mask & seen)

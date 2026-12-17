@@ -70,9 +70,9 @@ class SurfaceFidelityTests(unittest.TestCase):
 
         def responses(samples, valid):
             score, strength = next(values)
-            result = np.full((self.mesh.n, samples.shape[1] - 1), np.nan)
+            result = np.full((len(samples), samples.shape[1] - 1), np.nan)
             result[:, :2] = score
-            return result, np.full(self.mesh.n, strength)
+            return result, np.full(len(samples), strength)
 
         with patch.object(refine, "_patch_ncc", side_effect=responses):
             result = refine.refine(self.mesh, self.cam, self.poses, images, schedule=[(1., .5, .25, 1.)])
@@ -81,6 +81,151 @@ class SurfaceFidelityTests(unittest.TestCase):
         blank = refine.refine(self.mesh, self.cam, self.poses, images, schedule=[(1., .5, .25, 1.)])
         self.assertFalse(blank.measured.any())
         np.testing.assert_allclose(blank.mesh.positions, self.mesh.positions)
+
+    def _scripted(self, curve):
+        """Stand in for the photographs: every patch correlates as ``curve`` says for the search's successive
+        candidate offsets (one call per candidate while the mesh fits one block)."""
+        values = iter(curve)
+
+        def responses(samples, valid):
+            result = np.full((len(samples), samples.shape[1] - 1), np.nan)
+            result[:, :2] = next(values)
+            return result, np.full(len(samples), 3.)
+        return responses
+
+    def test_a_surface_beyond_the_search_window_is_followed_not_abandoned(self):
+        from plasticraft.twin import refine
+        images = {name: np.full((256, 256), 128., np.float32) for name in self.poses}
+        # The photographs agree best 1 mm out along the normal; the window reaches 0.5 mm. Its second position
+        # covers 0.25 to 1.25 mm and brackets the peak.
+        first, second = [.3, .4, .5, .6, .7], [.6, .7, .8, .95, .8]
+        with patch.object(refine, "_patch_ncc", side_effect=self._scripted(first + second)):
+            found = refine.refine(self.mesh, self.cam, self.poses, images, schedule=[(1., .5, .25, 1.)])
+        moved = np.linalg.norm(found.mesh.positions - self.mesh.positions, axis=1)
+        self.assertGreater(found.passes[0]["followed"], .5)
+        self.assertTrue(found.measured.any())
+        np.testing.assert_allclose(moved[found.measured], 1., atol=.02)
+        # Without following, and with travel capped below one move, the edge peak moves nothing and proves nothing.
+        with patch.object(refine, "_patch_ncc", side_effect=self._scripted(first)):
+            fixed = refine.refine(self.mesh, self.cam, self.poses, images, schedule=[(1., .5, .25, 1.)], follow=0)
+        with patch.object(refine, "_patch_ncc", side_effect=self._scripted(first)), \
+                patch.object(refine, "MAX_TRAVEL", .5):
+            capped = refine.refine(self.mesh, self.cam, self.poses, images, schedule=[(1., .5, .25, 1.)])
+        for stayed in (fixed, capped):
+            self.assertEqual(stayed.passes[0]["followed"], 0)
+            self.assertFalse(stayed.measured.any())
+            np.testing.assert_allclose(stayed.mesh.positions, self.mesh.positions)
+
+    def test_a_search_window_moves_only_where_the_neighbourhood_presses_on_the_same_edge(self):
+        from scipy.spatial import cKDTree
+        from plasticraft.twin import refine, topo
+        images = {name: np.full((256, 256), 128., np.float32) for name in self.poses}
+        start, centre = self.mesh.positions, refine.PATCH * refine.PATCH // 2
+        E, _ = topo.edges(self.mesh.triangles)
+        ring = [{v} for v in range(self.mesh.n)]            # every vertex's two-ring, itself included
+        for _ in range(2):
+            ring = [near | set(E[np.isin(E, list(near)).any(axis=1)].ravel().tolist()) for near in ring]
+        spot = 9                                            # between the brows, facing every camera
+
+        def search(outside, inside=()):
+            """One ±0.2 mm pass where the photographs put the surface 0.4 mm outside some vertices, 0.4 mm inside
+            others and 0.1 mm outside the rest. Returns the result, the vertices each search covered, and the
+            vertices the rule lets follow: those with at least FOLLOW_SHARE of their two-ring on their own edge."""
+            truth = np.full(self.mesh.n, .1)
+            truth[list(outside)], truth[list(inside)] = .4, -.4
+            searched = []
+
+            def scores(c, poses, imgs, N, points, slots, cands, run=map):
+                # a moved window is 0.3 mm from its vertex, and no two vertices are within 1 mm of each other
+                gap, ids = cKDTree(start).query(points[:, centre])
+                self.assertLess(gap.max(), .3 + 1e-9)
+                searched.append(set(ids.tolist()))
+                offset = ((points[:, centre] - start[ids]) * N).sum(axis=1) + cands[:, None]
+                score = .95 - 2 * np.abs(offset - truth[ids])
+                return score, np.full(score.shape, 3.), np.full(score.shape, 3, np.uint8)
+
+            with patch.object(refine, "_scores", side_effect=scores):
+                result = refine.refine(self.mesh, self.cam, self.poses, images, schedule=[(1., .2, .1, 1.)])
+            side = {v: np.sign(truth[v] - .1) for v in searched[0]}
+            allowed = {v for v in searched[0] if side[v] and side[v] * sum(side.get(u, 0.) for u in ring[v])
+                       >= refine.FOLLOW_SHARE * len(ring[v])}
+            self.assertEqual(result.passes[0]["followed"], round(len(allowed) / self.mesh.n, 4))
+            normal = topo.vertex_normals(start, self.mesh.triangles)
+            return result, searched, allowed, ((result.mesh.positions - start) * normal).sum(axis=1)
+
+        # One vertex pressing on its window's edge among neighbours that found their peaks is noise: no window
+        # moves, and the vertex goes where its neighbours go without being measured.
+        alone, searched, allowed, out = search([spot])
+        self.assertEqual((len(searched), allowed), (1, set()))
+        self.assertFalse(alone.measured[spot])
+        self.assertAlmostEqual(out[spot], .1, delta=.03)
+        # A whole patch pressing on the same edge is the surface lying further that way: its middle follows and
+        # is measured beyond the first window, its rim (most of whose neighbours found their peaks) stays.
+        wide = set().union(*(ring[v] for v in ring[spot]))
+        patch_, searched, allowed, out = search(wide)
+        self.assertEqual(searched[1:], [allowed])
+        self.assertIn(spot, allowed)
+        self.assertLess(allowed, wide & searched[0])
+        self.assertTrue(patch_.measured[spot])
+        self.assertGreater(out[spot], .3)
+        # Company is on the same edge: a vertex whose neighbours all press the other way stays, they move.
+        _, searched, allowed, out = search([spot], ring[spot] - {spot})
+        self.assertEqual(searched[1:], [allowed])
+        self.assertNotIn(spot, allowed)
+        self.assertTrue(allowed)
+        self.assertLess(out[spot], 0.)
+
+    def test_a_vertex_overruled_by_its_neighbours_moves_with_them_but_is_not_measured(self):
+        from plasticraft.twin import refine, topo
+        images = {name: np.full((256, 256), 128., np.float32) for name in self.poses}
+        odd = 4                                             # one vertex whose photographs point the other way
+        centre = refine.PATCH * refine.PATCH // 2
+
+        def scores(c, poses, imgs, N, points, slots, cands, run=map):
+            peak = np.full(len(N), .25)
+            peak[np.linalg.norm(points[:, centre] - self.mesh.positions[odd], axis=1) < 1e-9] = -.25
+            score = .95 - 2 * np.abs(cands[:, None] - peak[None, :])
+            return score, np.full(score.shape, 3.), np.full(score.shape, 3, np.uint8)
+
+        with patch.object(refine, "_scores", side_effect=scores):
+            result = refine.refine(self.mesh, self.cam, self.poses, images, schedule=[(1., .5, .25, 30.)])
+            with patch.object(refine, "AGREEMENT", 10.):
+                lenient = refine.refine(self.mesh, self.cam, self.poses, images, schedule=[(1., .5, .25, 30.)])
+        np.testing.assert_allclose(result.mesh.positions, lenient.mesh.positions)
+        normal = topo.vertex_normals(self.mesh.positions, self.mesh.triangles)
+        out = ((result.mesh.positions - self.mesh.positions) * normal).sum(axis=1)
+        self.assertGreater(out[odd], .05)                   # carried outwards against its own evidence
+        self.assertTrue(lenient.measured[odd])
+        self.assertFalse(result.measured[odd])
+        self.assertEqual(result.confidence[odd], 0.)
+        # Nothing changes beyond the two rings over which a vertex's evidence is read.
+        E, _ = topo.edges(self.mesh.triangles)
+        near = {odd}
+        for _ in range(2):
+            near |= set(E[np.isin(E, list(near)).any(axis=1)].ravel().tolist())
+        changed = np.flatnonzero(result.measured != lenient.measured)
+        self.assertIn(odd, changed)
+        self.assertLessEqual(set(changed.tolist()), near)
+
+    def test_each_pass_reads_the_photographs_at_the_scale_its_step_needs(self):
+        from plasticraft.twin import refine
+        steps = [step for _, _, step, _ in refine.SCHEDULE]
+        reductions = lambda pixel_mm: [round(1 / refine.image_scale(step, pixel_mm)) for step in steps]
+        # A pixel never covers more than FOOTPRINT steps where a reduction is used, whatever the camera.
+        self.assertEqual(reductions(.205), [3, 1, 1, 1, 1])            # the bench: 3 megapixels at half a metre
+        self.assertEqual(reductions(.41), [1, 1, 1, 1, 1])             # the same capture at half the resolution
+        self.assertEqual(reductions(.1025), [7, 3, 1, 1, 1])           # and at twice: 12 megapixels
+        self.assertEqual(refine.image_scale(4., .01), 1 / 8)
+        for pixel_mm in (.05, .1, .2, .4, .8):
+            for step in steps:
+                scale = refine.image_scale(step, pixel_mm)
+                self.assertTrue(scale == 1. or pixel_mm / scale <= refine.FOOTPRINT * step + 1e-12)
+        # Whole-number reductions average whole blocks; odd rows and columns at the far edges are dropped.
+        g = np.arange(70, dtype=np.float32).reshape(7, 10)
+        pyramid = refine._pyramid({"a": g}, [1., .5, 1 / 3])
+        self.assertIs(pyramid[1.]["a"], g)
+        np.testing.assert_allclose(pyramid[.5]["a"], g[:6].reshape(3, 2, 5, 2).mean(axis=(1, 3)))
+        np.testing.assert_allclose(pyramid[1 / 3]["a"], g[:6, :9].reshape(2, 3, 3, 3).mean(axis=(1, 3)))
 
     def test_shared_edges_include_exact_pixel_centres_and_nearest_depth(self):
         from plasticraft.twin import raster

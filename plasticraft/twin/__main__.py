@@ -23,6 +23,9 @@ def main(argv=None) -> int:
     run.add_argument("--truth", type=Path, help="bench ground truth, for accuracy against the true surface")
     run.add_argument("--apex-consensus", action="store_true",
                      help="experimental bilateral profile constraint on inferred apex vertices only")
+    run.add_argument("--hold-landmarks", action="store_true",
+                     help="experimental: hold each vertex's place along the fitted surface to the landmarks' own "
+                          "placement (steadier distances between repeat captures, a little less surface accuracy)")
     run.add_argument("--refresh", default="", help="stages to recompute, comma-separated")
     cmp = sub.add_parser("compare", help="the spread between repeat twins of one face (same visit)")
     cmp.add_argument("twins", type=Path, nargs="+", help="twin directories (each holds twin.ply)")
@@ -63,7 +66,8 @@ def main(argv=None) -> int:
             print(p)
         return 0
     from . import pipeline
-    r = pipeline.Run(a.capture, a.out, a.work, a.truth, apex_consensus=a.apex_consensus, refresh=tuple(x for x in a.refresh.split(",") if x))
+    r = pipeline.Run(a.capture, a.out, a.work, a.truth, apex_consensus=a.apex_consensus, hold_landmarks=a.hold_landmarks,
+                     refresh=tuple(x for x in a.refresh.split(",") if x))
     m = pipeline.run(r)
     print(json.dumps({"grade": m["grade"], "scale_check": m["scale"]["check"],
                       "bench": m["qa"].get("bench", {}).get("accuracy_mm")}, indent=1))

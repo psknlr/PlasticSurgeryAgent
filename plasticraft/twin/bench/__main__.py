@@ -36,14 +36,18 @@ def _dir(azimuth: float, elevation: float) -> list[float]:
     return [float(np.cos(e) * np.sin(a)), float(np.sin(e)), float(np.cos(e) * np.cos(a))]
 
 
-def params(seed: int, scenario: str, width: int, height: int, focal: float, per_ring: int) -> dict:
-    """The capture protocol the bench follows, in millimetres and degrees: three rings, then three hold-outs."""
+def params(seed: int, scenario: str, width: int, height: int, focal: float, per_ring: int,
+           principal_offset: tuple[float, float] | None = None) -> dict:
+    """The capture protocol the bench follows, in millimetres and degrees: three rings, then three hold-outs.
+    ``principal_offset`` is the principal point's distance from the image centre in pixels; left out, it is
+    (3, -4) for the handheld phone and nothing for the one on a tripod."""
     handheld = scenario == "handheld"
+    dx, dy = principal_offset if principal_offset is not None else ((3.0, -4.0) if handheld else (0.0, 0.0))
     card, bar = kit.ScaleCard(), kit.CheckBar()
     cw, ch = card.card_mm
     return {
         "seed": seed, "width": width, "height": height, "focalPx": focal,
-        "principal": [width / 2 + (3.0 if handheld else 0.0), height / 2 - (4.0 if handheld else 0.0)],
+        "principal": [width / 2 + dx, height / 2 + dy],
         "exposure": 1.0, "environment": 0.8, "light": {"az": 30, "el": 28, "fill": 0.6},
         "aimOffsetMm": [0.0, -30.0, -60.0], "radiusMm": 560.0, "yawFrom": -78.0, "yawTo": 78.0,
         "rings": [{"pitch": -16.0, "n": per_ring}, {"pitch": 4.0, "n": per_ring}, {"pitch": 24.0, "n": per_ring}],
@@ -103,6 +107,9 @@ def main(argv=None) -> int:
     ap.add_argument("--width", type=int, default=1512)
     ap.add_argument("--height", type=int, default=2016)
     ap.add_argument("--focal", type=float, default=2600.0, help="focal length in pixels (about 1.7x on a phone)")
+    ap.add_argument("--principal-offset", type=float, nargs=2, metavar=("DX", "DY"),
+                    help="the principal point's distance from the image centre in pixels "
+                         "(default: 3 -4 handheld, 0 0 on a tripod)")
     ap.add_argument("--per-ring", type=int, default=12)
     ap.add_argument("--keep-renders", action="store_true")
     a = ap.parse_args(argv)
@@ -116,7 +123,7 @@ def main(argv=None) -> int:
     cv2.imwrite(str(cards_dir / "scale_card.png"), card.image())
     cv2.imwrite(str(cards_dir / "check_bar.png"), bar.image())
 
-    p = params(a.seed, a.scenario, a.width, a.height, a.focal, a.per_ring)
+    p = params(a.seed, a.scenario, a.width, a.height, a.focal, a.per_ring, a.principal_offset)
     (render_dir / "params.json").write_text(json.dumps(p, indent=1))
     httpd = serve({"/static/": STATIC, "/bench/": HERE / "web", "/cards/": cards_dir})
     url = f"http://127.0.0.1:{httpd.server_address[1]}/bench/bench.html"

@@ -6,7 +6,7 @@
 // phone; the server checks every hash and reconstructs on its own CPU. Nothing is sent to a third party.
 import { api, ApiError, h, s, icon, toast, errorText, fmtNum, humanize } from "./core.js";
 
-const MAX_LONG = 4032;     // px: the long side a frame is sent at (feature extraction reads at most 4096)
+const MAX_LONG = 4032;     // px: the long side a frame is sent at (the refinement and the texture use all of it)
 const QUALITY = 0.92;      // JPEG quality of the re-encode
 // the server's limits (plasticraft/twin/qc.py): a frame outside them is kept for camera poses but not for the surface
 const SOFT = 0.6;          // sharpness ratio below this fraction of the capture's median: soft

@@ -15,6 +15,23 @@ from dataclasses import dataclass
 import numpy as np
 
 
+def rotated(X: np.ndarray, R: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The three coordinates of ``X @ R.T`` for points of shape (..., 3), each an array of its own.
+
+    A matrix product goes to BLAS, which starts threads of its own for anything but a small product. The
+    pipeline handles frames on its own threads, and the two sets then compete for the same cores: sampling the
+    frames for the texture took as long on four threads as on one. Written out, the arithmetic stays in the
+    thread that asked for it."""
+    X, R = np.asarray(X, dtype=np.float64), np.asarray(R, dtype=np.float64)
+    x, y, z = X[..., 0], X[..., 1], X[..., 2]
+    return tuple(x * R[k, 0] + y * R[k, 1] + z * R[k, 2] for k in range(3))
+
+
+def rotate(X: np.ndarray, R: np.ndarray) -> np.ndarray:
+    """``X @ R.T`` for points of shape (..., 3) (see ``rotated``)."""
+    return np.stack(rotated(X, R), axis=-1)
+
+
 @dataclass(frozen=True)
 class Camera:
     width: int
@@ -38,7 +55,7 @@ class Camera:
 
     def distort(self, xn: np.ndarray) -> np.ndarray:
         """Normalised undistorted coordinates (N × 2) to pixels."""
-        r2 = (xn * xn).sum(axis=-1, keepdims=True)
+        r2 = xn[..., :1] * xn[..., :1] + xn[..., 1:] * xn[..., 1:]
         xd = xn * (1 + self.k1 * r2)
         return xd * self.f + np.array([self.cx, self.cy])
 
@@ -53,7 +70,10 @@ class Camera:
 
     def project(self, R: np.ndarray, t: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """World points (N × 3) to pixels (N × 2) and depths (N)."""
-        Xc = np.asarray(X, dtype=np.float64) @ np.asarray(R).T + np.asarray(t)
+        return self.image(rotate(X, R) + np.asarray(t))
+
+    def image(self, Xc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Points in the camera's own frame (N × 3) to pixels (N × 2) and depths (N)."""
         z = Xc[:, 2]
         with np.errstate(divide="ignore", invalid="ignore"):
             xn = Xc[:, :2] / z[:, None]
@@ -91,43 +111,58 @@ class Pose:
         return Pose(R, s * self.t - R @ tw)
 
 
+def _solve(cam: Camera, R: np.ndarray, t: np.ndarray, uv: np.ndarray, refine: int) -> np.ndarray:
+    """Points from batches of views at once: ``R`` is H × n × 3 × 3, ``t`` H × n × 3 and ``uv`` H × n × 2, one
+    point per row of H. Linear (DLT on undistorted rays), then ``refine`` Gauss–Newton steps on the
+    reprojection error; views the point falls behind are left out of a step. Rows with no finite linear
+    solution are NaN."""
+    xn = cam.undistort(uv)
+    P = np.concatenate([R, t[..., None]], axis=-1)                         # H × n × 3 × 4
+    A = np.stack([xn[..., 0, None] * P[..., 2, :] - P[..., 0, :],
+                  xn[..., 1, None] * P[..., 2, :] - P[..., 1, :]], axis=2).reshape(len(R), -1, 4)
+    v = np.linalg.svd(A)[2][:, -1]
+    ok = np.abs(v[:, 3]) >= 1e-13
+    X = np.full((len(R), 3), np.nan)
+    X[ok] = v[ok, :3] / v[ok, 3:]
+    active = ok.copy()
+    eye, centre = np.eye(2), np.array([cam.cx, cam.cy])
+    for _ in range(refine):
+        h = np.flatnonzero(active)
+        if not len(h):
+            break
+        Xc = np.einsum("hnij,hj->hni", R[h], X[h]) + t[h]
+        z = Xc[..., 2]
+        front = z > 0
+        zs = np.where(front, z, 1.0)
+        x = Xc[..., :2] / zs[..., None]
+        d = 1 + cam.k1 * (x * x).sum(-1)
+        # d(pixel)/d(xn) for the radial model, then d(xn)/d(Xc)
+        Jd = cam.f * (d[..., None, None] * eye + 2 * cam.k1 * x[..., :, None] * x[..., None, :])
+        Jp = np.zeros(z.shape + (2, 3))
+        Jp[..., 0, 0] = Jp[..., 1, 1] = 1 / zs
+        Jp[..., :, 2] = -x / zs[..., None]
+        J = np.where(front[..., None, None], Jd @ Jp @ R[h], 0.0).reshape(len(h), -1, 3)
+        r = np.where(front[..., None], cam.f * x * d[..., None] + centre - uv[h], 0.0).reshape(len(h), -1)
+        # least squares by SVD, with the cut-off np.linalg.lstsq uses (which takes one system at a time)
+        U, sv, Vt = np.linalg.svd(J, full_matrices=False)
+        inv = np.where(sv > np.finfo(float).eps * J.shape[1] * sv[:, :1], 1 / np.where(sv > 0, sv, 1.0), 0.0)
+        step = -np.einsum("hji,hj->hi", Vt, inv * np.einsum("hji,hj->hi", U, r))
+        X[h] += step
+        active[h] = front.any(axis=1) & ~(np.linalg.norm(step, axis=1) < 1e-9 * (1 + np.linalg.norm(X[h], axis=1)))
+    return X
+
+
 def triangulate(cam: Camera, poses: list[Pose], uv: np.ndarray, refine: int = 10) -> tuple[np.ndarray, float]:
     """One point from two or more views: linear (DLT on undistorted rays), then Gauss–Newton on the reprojection
     error. Returns the point and its RMS reprojection error in pixels."""
-    xn = cam.undistort(uv)
-    A = []
-    for p, (x, y) in zip(poses, xn):
-        P = np.hstack([p.R, p.t[:, None]])
-        A.append(x * P[2] - P[0])
-        A.append(y * P[2] - P[1])
-    _, _, vt = np.linalg.svd(np.asarray(A))
-    if abs(vt[-1, 3]) < 1e-13:
+    uv = np.asarray(uv, dtype=np.float64)
+    R, t = np.stack([p.R for p in poses]), np.stack([p.t for p in poses])
+    X = _solve(cam, R[None], t[None], uv[None], refine)[0]
+    if not np.isfinite(X).all():
         return np.full(3, np.nan), np.inf
-    X = vt[-1, :3] / vt[-1, 3]
-    for _ in range(refine):
-        J, r = [], []
-        for p, obs in zip(poses, uv):
-            Xc = p.R @ X + p.t
-            z = Xc[2]
-            if z <= 0:
-                continue
-            xn_ = Xc[:2] / z
-            r2 = xn_ @ xn_
-            d = 1 + cam.k1 * r2
-            pred = cam.f * xn_ * d + np.array([cam.cx, cam.cy])
-            # d(pixel)/d(xn) for the radial model, then d(xn)/d(Xc)
-            Jd = cam.f * (d * np.eye(2) + 2 * cam.k1 * np.outer(xn_, xn_))
-            Jp = np.array([[1 / z, 0, -Xc[0] / z ** 2], [0, 1 / z, -Xc[1] / z ** 2]])
-            J.append(Jd @ Jp @ p.R)
-            r.append(pred - obs)
-        if not J:
-            break
-        J, r = np.vstack(J), np.concatenate(r)
-        step = np.linalg.lstsq(J, -r, rcond=None)[0]
-        X = X + step
-        if np.linalg.norm(step) < 1e-9 * (1 + np.linalg.norm(X)):
-            break
-    res = [cam.project(p.R, p.t, X[None])[0][0] - obs for p, obs in zip(poses, uv)]
+    Xc = R @ X + t
+    with np.errstate(divide="ignore", invalid="ignore"):
+        res = cam.distort(Xc[:, :2] / Xc[:, 2:]) - uv
     return X, float(np.sqrt(np.mean(np.sum(np.square(res), axis=1))))
 
 
@@ -138,7 +173,8 @@ def triangulate_robust(cam: Camera, poses: list[Pose], uv: np.ndarray, threshold
     n = len(poses)
     if n < min_views:
         return None, np.zeros(n, bool), np.inf
-    best = (None, np.zeros(n, bool), np.inf)
+    uv = np.asarray(uv, dtype=np.float64)
+    none = (None, np.zeros(n, bool), np.inf)
     # Two coincident or nearly parallel rays cannot establish reliable depth,
     # whatever their reprojection residual. Select a baseline in bearing space.
     rr = np.stack([p.R for p in poses])
@@ -147,28 +183,32 @@ def triangulate_robust(cam: Camera, poses: list[Pose], uv: np.ndarray, threshold
     rays /= np.linalg.norm(rays, axis=1, keepdims=True)
     centers = np.stack([p.centre for p in poses])
     angles_ok = np.abs(rays @ rays.T) < np.cos(np.radians(2.0))
-    pairs = [(i, j) for i in range(n) for j in range(i + 1, n)
-             if angles_ok[i, j] and not np.array_equal(centers[i], centers[j])]
-    if len(pairs) > 60:
-        rng = np.random.default_rng(0)
-        pairs = [pairs[k] for k in rng.choice(len(pairs), 60, replace=False)]
-    for i, j in pairs:
-        X, _ = triangulate(cam, [poses[i], poses[j]], uv[[i, j]], refine=3)
-        if not np.isfinite(X).all():
-            continue
-        xc = rr @ X + tt
-        depth = xc[:, 2]
-        err = np.linalg.norm(cam.distort(xc[:, :2] / np.maximum(depth[:, None], 1e-12)) - uv, axis=1)
-        inl = (err < threshold_px) & (depth > 0)
-        count = inl.sum()
-        if count < min_views or count < best[1].sum() or not angles_ok[inl][:, inl].any():
-            continue
-        mean = float(err[inl].mean())
-        if count > best[1].sum() or mean < best[2]:
-            best = (X, inl, mean)
-    X, inl, _ = best
-    if X is None or inl.sum() < min_views:
-        return None, inl, np.inf
+    i, j = np.triu_indices(n, 1)
+    keep = angles_ok[i, j] & ~(centers[i] == centers[j]).all(axis=1)
+    i, j = i[keep], j[keep]
+    if len(i) > 60:
+        pick = np.random.default_rng(0).choice(len(i), 60, replace=False)
+        i, j = i[pick], j[pick]
+    if not len(i):
+        return none
+    # every two-view hypothesis at once, then each one's support among all the views
+    pair = np.stack([i, j], axis=1)
+    X = _solve(cam, rr[pair], tt[pair], uv[pair], 3)
+    finite = np.isfinite(X).all(axis=1)
+    xc = np.einsum("nij,hj->hni", rr, np.where(finite[:, None], X, 0.0)) + tt
+    depth = xc[..., 2]
+    err = np.linalg.norm(cam.distort(xc[..., :2] / np.maximum(depth[..., None], 1e-12)) - uv, axis=2)
+    inl = (err < threshold_px) & (depth > 0)
+    count = inl.sum(axis=1)
+    spread = ((inl @ angles_ok.astype(np.int64)) * inl).sum(axis=1) > 0      # two inliers with a baseline
+    mean = (err * inl).sum(axis=1) / np.maximum(count, 1)
+    best, best_count, best_mean = -1, 0, np.inf
+    for h in np.flatnonzero(finite & (count >= min_views) & spread):
+        if count[h] > best_count or (count[h] == best_count and mean[h] < best_mean):
+            best, best_count, best_mean = h, count[h], mean[h]
+    if best < 0:
+        return none
+    inl = inl[best]
     X, rms = triangulate(cam, [p for p, k in zip(poses, inl) if k], uv[inl])
     if not np.isfinite(rms) or np.any((rr[inl] @ X + tt[inl])[:, 2] <= 0):
         return None, inl, np.inf

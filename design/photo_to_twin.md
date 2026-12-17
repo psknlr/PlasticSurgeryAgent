@@ -194,11 +194,11 @@ capture/manifest.json + frames
 |---|---|---|
 | `qc` | Frame quality and near duplicates | Only fitting images contribute to the sharpness reference. Flagged frames stay out of photometry. |
 | `kit` | Detects card and strip | Calibration from fitting views can provide a focal prior. If unavailable, use the generic prior and still require a triangulated scale card. |
-| `sfm` | COLMAP via pycolmap, SIFT, exhaustive matching and incremental mapping | A shared `SIMPLE_RADIAL` camera. Hold-outs are localized separately. |
+| `sfm` | COLMAP via pycolmap, SIFT, exhaustive matching and incremental mapping | A shared `SIMPLE_RADIAL` camera, whose principal point is estimated once the frames are mapped (5.2). Hold-outs are localized separately. Matching runs in separate processes and every random draw has a fixed seed, so one capture gives the same cameras on every run ([one capture, one twin](#one-capture-one-twin)). |
 | `scale` | Metric scale and world frame | Match triangulated corners to the printed board with a similarity transform. The independent strip length checks the result. |
 | `landmarks` | MediaPipe face detections | Of 478 detector points, 468 correspond to the canonical template. Triangulate rigid pose points first, then use template visibility for the rest. |
-| `fit` | Places the template on the landmarks and the sparse points | A similarity, then a smooth non-rigid fit. The face outline is down-weighted, because silhouette landmarks are uncertain (3–9 mm bias on the historical bench) |
-| `refine` | Moves every vertex along its normal to where the photographs agree | Quadric patches, coarse to fine, confidence-weighted smoothing (5.4) |
+| `fit` | Places the template on the landmarks and the sparse points | A similarity, then a smooth non-rigid fit. The face outline is down-weighted, because silhouette landmarks are uncertain (3–9 mm bias on the historical bench). `--hold-landmarks` settles where the vertices sit along the fitted surface (5.3; experimental) |
+| `refine` | Moves every vertex along its normal to where the photographs agree | Quadric patches, coarse to fine at an image scale that follows the search step, search windows that follow a peak on their edge, confidence-weighted smoothing (5.4) |
 | `surface` | Local orientation and contact checks | Bounded correction on inferred vertices, unresolved contacts excluded from measured provenance |
 | `bake` | Appearance in the UV layout | Per-frame gains, a two-band blend that resists glints, cautious delighting (5.6) |
 | `qa` | Hold-outs, parallax depth, landmarks, the strip, the bench's truth, the grade | Section 6 |
@@ -216,6 +216,34 @@ stage dependencies in execution order. Before recomputing a stage it invalidates
 on disk. An explicit option such as `--refresh refine` repeats that stage and the following stages. QA and
 export always run again so changing the truth data or output files cannot silently reuse a cached score.
 The worker writes the final report by atomic replacement and disallows non-finite JSON numbers.
+
+### One capture, one twin
+
+Reconstructing a capture again gives the same twin to the last bit, at any thread count. On the bench a second
+run of one capture, runs of two others with one and with two threads in place of four, and a second run of a
+12-megapixel capture each reproduced the SHA-256 of all eleven output files and every stage's stored result.
+The first of those captures, uploaded over the API and reconstructed by the server's worker, came back as the same
+eleven files.
+That holds on one machine with one set of packages; another processor or library build can round differently.
+
+Three things make it so.
+
+- **Features.** COLMAP numbers frames in the order its extraction threads finish. A first pass on one thread
+  enters the frames in a fixed order, and the full pass fills in their features.
+- **Matching.** The pairs are matched in separate processes with one matcher thread each (`matching.py`), and
+  pair verification draws its samples from a fixed seed, not from the clock. COLMAP's matcher threads share the
+  OpenBLAS built into the pycolmap wheel, a single-threaded build whose buffer allocator takes no lock, so two
+  threads can be handed the same scratch buffer. That is the likely cause of what the bench showed in about one
+  run in 25 on a busy machine: one frame's matches came out short, 2 of the 741 pairs lost up to a third of
+  theirs, and the twin differed from every other run of that capture, by 0.04 mm at the median vertex and
+  1.2 mm at the worst. A pair's matches depend on its two frames alone, so the number of processes does not
+  change them.
+- **Mapping, refinement and bake.** The mapper runs on one thread from a fixed seed, and so do the adjustments
+  and the triangulation that follow it (5.2). The refinement and the bake split their work by block of vertices
+  and by frame, and gather it in a fixed order.
+
+A grade therefore belongs to the capture. Before, the cameras of two runs differed slightly, and a fact near a
+limit could fall on either side of it.
 
 ### 5.1 Frame quality
 
@@ -238,6 +266,86 @@ The camera model is COLMAP's `SIMPLE_RADIAL`: one focal length, the principal po
 centres are at +0.5, and poses map world to camera with OpenCV's axes. The card's focal length seeds bundle
 adjustment, which also estimates the distortion: the card is small in the frame, but features cover the whole
 image.
+
+**Features.** Every frame is doubled before SIFT, which is COLMAP's default, after a frame longer than 3,200 px
+is reduced to that length. Whether the doubling earns its cost was measured on the bench, whose frames sample the
+face as a 12-megapixel photograph does, at about 0.2 mm a pixel.
+
+| Frames given to SIFT | Keypoints a frame, median | Verified matches in a capture | All vertices: median / mean | Measured vertices: 95th percentile |
+|---|---|---|---|---|
+| Doubled (adopted) | 5,400–5,800 | 98,000–154,000 | 0.054–0.066 / 0.095–0.119 mm | 0.17–0.22 mm |
+| Reduced to three quarters, then doubled | 3,400–3,700 | 82,000–116,000 | 0.058–0.069 / 0.109–0.122 mm | 0.18–0.23 mm |
+| As they are | 1,600–1,900 | 55,000–64,000 | 0.075–0.086 / 0.114–0.136 mm | 0.22–0.26 mm |
+
+All twelve twins graded A. Frames used as they are raised the median error by 17–45 % on every capture. The
+middle row raised it by 1–8 %, and the mean by up to 15 % on one capture. The three rows share every other stage
+as it stood before the principal point was estimated (below).
+
+**A 12-megapixel photograph is read at 3,200 px.** The bench's frames hold a quarter of a phone's pixels. Four
+captures were therefore rendered at a phone's own frame, 3024 × 4032 px with a focal length of 3,000 px: about
+0.18 mm a pixel on the face, in a field of view 1.7 times as wide. Each was reconstructed with its features read
+from the whole frame and from the frame reduced to 3,200 px, everything else the same.
+
+| 12-megapixel capture | All vertices, median: whole frame → 3,200 px | All vertices, mean | Measured vertices, 95th percentile |
+|---|---|---|---|
+| Handheld, seed 1 | 0.0580 → 0.0584 mm | 0.1085 → 0.1072 mm | 0.196 → 0.212 mm |
+| Handheld, seed 2 | 0.0587 → 0.0582 mm | 0.1091 → 0.1093 mm | 0.190 → 0.199 mm |
+| Handheld, principal point 39 px off | 0.0581 → 0.0571 mm | 0.1083 → 0.1084 mm | 0.194 → 0.189 mm |
+| Tripod | 0.0465 → 0.0458 mm | 0.0909 → 0.0920 mm | 0.173 → 0.165 mm |
+
+All eight twins graded A. The median stays within 2 % and the mean within 1.3 %. The 95th percentile over the
+measured vertices is 5–8 % higher on two captures and 3–5 % lower on the other two. Read whole, the one capture
+timed both ways took 429 s against 316 s, and peaked at 7.5 GiB against 7.2 GiB.
+
+Only the features are read from the reduced frame. The refinement and the texture read every pixel.
+
+The doubling is paid for in memory. One extraction thread peaks at about 300 bytes for each pixel of the frame it
+reads: 0.85 GiB for a bench frame and 2.15 GiB for a 12-megapixel photograph reduced to 3,200 px (3.4 GiB when it
+was read whole; measured). Extraction therefore runs only as many threads as fit in half the memory the worker
+may use, the machine's or a container's limit: on the bench machine's 15.7 GiB, three for a 12-megapixel capture
+and all four for a bench one. Fewer threads cost time and leave the twin as it is.
+
+**The principal point.** The mapper holds the principal point at the image centre, which keeps its first
+registrations stable. A phone's lies some pixels away. The cameras then turn to make up for it, and a turn makes
+up for it exactly only at the centre of the frame: towards the edges of a wide lens what is left warps the
+scene. Three steps follow the mapper and take the warp out.
+
+1. A bundle adjustment with the principal point free finds the point.
+2. The points are triangulated again from the stored matches, at the adjusted cameras. The mapper built and
+   filtered its points under the warp, and an adjustment cannot bring back an observation the filter dropped.
+3. A second adjustment, everything free again, settles cameras and points together.
+
+| Capture, and how far its principal point lies from the centre | As mapped | After step 1 | After all three |
+|---|---|---|---|
+| 12-megapixel, handheld, 39 px | 7.08 mm, 1.58° | 0.33 mm, 0.073° | 0.036 mm, 0.005° |
+| 12-megapixel, handheld, 5 px (two captures) | 0.50–0.57 mm, 0.16–0.17° | 0.052–0.075 mm, 0.008–0.014° | 0.033–0.035 mm, 0.002–0.003° |
+| 12-megapixel, tripod, 0 px | 0.024 mm, 0.001° | 0.022 mm, 0.001° | 0.023 mm, 0.001° |
+| Bench frame, handheld, 5 px (three captures) | 0.11–0.13 mm, 0.10–0.11° | 0.07–0.10 mm, 0.005–0.014° | 0.10–0.11 mm, 0.007–0.018° |
+| Bench frame, tripod, 0 px | 0.035 mm, 0.003° | 0.035 mm, 0.004° | 0.042 mm, 0.006° |
+
+The figures are the camera centres' distance from the bench's true cameras (RMS, after the best similarity) and
+the mean rotation error, read while each capture's mapping was run again; every replay ended on the cameras its
+twin was built from. At a phone's frame the three steps find the principal point within 0.15 px, at (+23.95,
+−30.86) px for a true (+24, −31), and the capture 39 px off ends with cameras as close to the truth as those of
+the captures 5 px off. With step 1 alone its twin had a median error of 0.089 mm over all vertices and a 95th
+percentile of 0.28 mm over the measured ones; with all three, 0.057 mm and 0.19 mm.
+
+The bench's own frame sees a field of view 1.7 times narrower, and there step 1 already removes what a 5 px offset
+leaves. Steps 2 and 3 then cost a little: the cameras end 0.01–0.04 mm further from the truth and the check strip
+reads up to 0.03 mm higher. The twins' mean errors differ by −7 to +2 %, lower on two captures and higher on two.
+On the 12-megapixel tripod capture, whose principal point is at the centre, the twin's mean error is 0.092 mm
+with all three steps and 0.090 mm with the first alone; on the two handheld captures 5 px off it is 0.107 and
+0.109 mm, against 0.106 and 0.110 mm. The steps run on every capture all the same: a phone's
+lens is the wide one, and a rule that skipped them would have been tuned on eight synthetic captures.
+
+A point found further from the centre than 3 % of the frame's longer side, at either adjustment, is one the
+capture does not settle, and so is a triangulation that leaves no points. The model is then used as the mapper
+wrote it, and the report says `principal_point: "image centre"` in place of `"estimated"`.
+
+The second step runs on the mapper's own settings: one thread, a fixed seed, and the capture frames only. The
+last matters. The feature database also holds the hold-outs' matches, and a hold-out that is merely loaded
+changes which matches COLMAP counts as a track of two views: with the three hold-outs loaded, one bench capture
+came out with 9,142 points in place of 7,577. A test pins the frames the triangulation is shown.
 
 Triangulation tests distinct camera centres, a bearing separation greater than 2° and below 178°,
 positive depth and finite reprojection residuals. The pixel RMS uses the squared two-dimensional
@@ -275,6 +383,47 @@ The fit's unknowns are the displacements of the placed template's vertices. Thre
 - the SfM points on the face, point-to-plane with a robust weight, re-matched to the surface each iteration;
 - the squared Laplacian of the displacement.
 
+**Where a vertex sits along the surface.** A sparse point says how far the surface lies along its normal, not
+which vertex belongs under it. Where a vertex sits *along* the surface is left to what the smoothness makes of
+the points the matcher happened to find, and the refinement moves vertices along their normals only. Two captures
+of one face therefore agree better on the surface than on where its landmark vertices are. Between the four
+bench twins the surfaces lie 0.14 mm apart (median of the six pairs' medians) and the vertices stand 0.26 mm
+apart (median); mouth width, a distance between two landmark vertices, has a standard deviation of 0.45 mm.
+
+`--hold-landmarks` settles the placement at the end of the fit. It is experimental and off by default. The last
+solve is repeated with each vertex's sideways position tied to where the landmarks and the smoothness alone put
+it, and the fitted vertices are then slid along the fitted surface to that solution's placement. The surface the
+points fitted keeps its shape; the vertices change place on it. On the bench the option trades a little accuracy
+for steadier distances:
+
+| Four bench captures | Default | `--hold-landmarks` |
+|---|---|---|
+| Vertex spread between the four twins: median / 95th percentile | 0.259 / 0.557 mm | 0.170 / 0.316 mm |
+| Surface distance between twins, median of the six pairs' medians | 0.140 mm | 0.102 mm |
+| Size, spread against the mean shape | 0.26 % | 0.12 % |
+| Standard deviation of mouth width / nasal tip projection / lower face height | 0.45 / 0.23 / 0.12 mm | 0.13 / 0.07 / 0.13 mm |
+| Reported chords: largest residual against the nearest-surface comparator | 0.21–0.48 mm | 0.13–0.22 mm |
+| Hold-out landmark residual (grade A allows 3.0 mm) | 2.16–2.98 mm | 1.97–2.39 mm |
+| All vertices: mean error | 0.096–0.116 mm | 0.098–0.117 mm (0 to +5 % a capture) |
+| Measured vertices: 95th percentile / largest error | 0.18–0.22 / 0.78–1.30 mm | 0.18–0.23 / 0.92–1.86 mm |
+| Eyes: 95th percentile | 0.32–0.41 mm | 0.39–0.44 mm (+8 to +24 % a capture) |
+| Most forward nose point against the reference tip | 0.43–0.76 mm | 0.50–1.07 mm |
+| Research chords reported, of 32 | 22 | 15 |
+
+Each column's spread is taken over the vertices that all four of its own twins measure (18,457 and 18,199). The
+comparison with the previous version under [current bench results](#current-bench-results) uses the smaller set
+that all eight twins measure, where the default's spread reads 0.239 mm.
+
+All eight twins grade A. The chords that go missing are at the eyes: with the option the left inner eye corner is
+inferred on all four captures, and no twin reports the intercanthal width. The bench head's eyes are closed and
+the template's are open. The landmarks' placement draws the lid vertices together, which is the likely cause, and
+the bench cannot show what open eyes would do. On the one 12-megapixel capture tried, the mean error rose from
+0.107 to 0.115 mm, the 95th percentile at the lips from 0.59 to 0.79 mm, and the landmark residual fell from 2.80
+to 2.31 mm. That is why the option is a choice and not the default.
+
+A twin built with the option says so in its report (`fit.landmark_hold`), and the stage cache keys it apart from
+a default run from the fit onwards. Compare repeat twins that were built the same way.
+
 The worker rejects detections of multiple faces and requires a face in at least three registered
 capture frames. It excludes insufficient or degenerate landmark configurations. Face count cannot establish
 that all photographs depict the same subject. The operator must check identity, timing and neutral expression.
@@ -294,17 +443,55 @@ smoothing solve, `(C + λ LᵀL) d = C δ`, so vertices on textureless skin take
 noise. The green channel is used, because skin texture is sharpest there; red is softened by subsurface scattering.
 Visibility is a z-buffer of the current surface, recomputed every pass.
 
-| Pass | Image scale | Search | Step | Smoothing λ |
+| Pass | Search | Step | Image scale on the bench | Smoothing λ |
 |---|---|---|---|---|
-| 1 | ¼ | ±4 mm | 0.5 mm | 30 |
-| 2 | ¼ | ±2 mm | 0.25 mm | 10 |
-| 3 | ½ | ±1 mm | 0.125 mm | 3 |
-| 4 | 1 | ±0.5 mm | 0.0625 mm | 3 |
-| 5 | 1 | ±0.25 mm | 0.03125 mm | 3 |
+| 1 | ±4 mm | 0.5 mm | ⅓ | 30 |
+| 2 | ±2 mm | 0.25 mm | 1 | 10 |
+| 3 | ±1 mm | 0.125 mm | 1 | 3 |
+| 4 | ±0.5 mm | 0.0625 mm | 1 | 3 |
+| 5 | ±0.25 mm | 0.03125 mm | 1 | 3 |
+
+**The image scale follows the step.** Each pass reads the photographs reduced by a whole factor *n*: the largest
+for which one reduced pixel covers at most 1.5 search steps on the face, held within 1–8. The size of a pixel on
+the face comes from the cameras' distance and focal length, so a pass behaves alike on a 3- and a 12-megapixel
+capture. On the bench a pixel covers 0.20–0.21 mm, which gives ⅓ in the first pass and full resolution after it.
+
+The earlier schedule fixed the scales at ¼, ¼, ½, 1 and 1, which suits a pixel of about 0.1 mm on the face. On
+the bench's photographs the ±2 mm and ±1 mm passes were then read at 3.3 steps to the pixel, too blurred to place
+the surface, and the two finest passes search too short a range to recover what the middle ones had missed. The
+coarser the photographs, the more that costs: with the bench's frames halved, the fixed scales gave a mean error
+of 0.30 mm and the rule 0.17 mm.
+
+**The search follows the peak, in company.** A best offset on the edge of its window says that the surface lies
+further that way. The window is moved past that edge, with one step of overlap, and searched again: up to twice
+in a pass, and by at most 8 mm. Before, such a vertex was left to its neighbours. The fitted template needs
+this most at the nose, where its tip starts 3.3 mm inside the true one on the bench.
+
+A window moves only where at least half of the vertex's two-ring neighbourhood peaks on the same edge. A whole
+patch of skin pressing on one edge is a surface that lies further that way. One vertex doing so among neighbours
+that found their peaks is noise, and following it roughens smooth skin.
+
+The table isolates each rule. All columns start from the same fit and cameras, and the figures are means over the
+four bench captures.
+
+| Refinement alone, four captures | Before | Scale rule off | Following off | Every vertex follows | Adopted |
+|---|---|---|---|---|---|
+| All vertices: mean | 0.193 mm | 0.147 mm | 0.119 mm | 0.122 mm | 0.112 mm |
+| All vertices: 95th percentile | 0.86 mm | 0.58 mm | 0.45 mm | 0.43 mm | 0.39 mm |
+| Vertices over 1 mm | 3.8 % | 1.9 % | 1.2 % | 1.0 % | 0.8 % |
+| Surface measured | 70.8 % | 73.2 % | 78.1 % | 76.6 % | 78.4 % |
+| Measured vertices: 95th percentile | 0.247 mm | 0.241 mm | 0.203 mm | 0.226 mm | 0.205 mm |
+| Nose: 95th percentile | 0.90 mm | 0.77 mm | 0.41 mm | 0.57 mm | 0.44 mm |
+| Lips: 95th percentile | 1.61 mm | 1.09 mm | 0.85 mm | 0.80 mm | 0.71 mm |
+| Forehead: 95th percentile | 0.98 mm | 0.36 mm | 0.69 mm | 0.27 mm | 0.36 mm |
+
+Following in company costs a little at the top of the forehead, where every vertex following did better, and
+gains at the nose, the lips and in the measured vertices' tail. With every vertex following, the nose's normals
+stood 11.5° from the true ones; in company, 8.7°.
 
 **Historical comparison of planar and curved patches.** In the first version, the patch lay in the vertex's tangent
-plane. At the coarse passes a patch spans ±6 mm, about the nasal tip's radius of curvature, and a flat patch on the
-tip correlates best when pushed into the skin. The tip ended about 1.5 mm inside the true surface, *with full
+plane. At the coarse passes of that version a patch spanned about ±4 mm, not much less than the nasal tip's radius
+of curvature (about 6 mm), and a flat patch on the tip correlates best when pushed into the skin. The tip ended about 1.5 mm inside the true surface, *with full
 confidence*. Across the four captures, the nose's 90th-percentile error was 1.1–1.4 mm, and the nasal bridge length
 (n–prn) came out 1.4–1.6 mm short. That is a systematic, confident error, the worst kind for planning a rhinoplasty.
 
@@ -323,6 +510,12 @@ The score combines peak correlation, texture and the number of witnesses. Coarse
 distinctness. Support is evaluated at the selected candidate. A bracketed peak may drive displacement.
 An edge peak can retain support only when the preceding pass supplied direct evidence. The deformation
 limiter and suspected local normal reversals can remove support.
+
+A vertex must also stand where its own evidence points. The smoothing solve can overrule a vertex's best
+offset. Where the move it was given differs from that offset by more than 0.125 mm, its evidence is scaled
+down, to nothing at 0.375 mm: it moved with its neighbours and is not measured where it stands. The rule
+changes labels, not geometry. On the bench it takes 2.6 % of the surface from measured to inferred, and the
+measured vertices' 95th percentile falls from 0.213 mm to 0.205 mm.
 
 A vertex needs valid direct evidence above 0.2, fewer than half of the vertices in its two-ring
 neighbourhood peaking at a search boundary, and a two-ring confidence greater than 0.5 to count as measured.
@@ -564,9 +757,163 @@ repeat. A low repeatability error alone cannot exclude a systematic bias.
 ### Current bench results
 
 Four synthetic captures of the public head scan (`final1`, `handheld2`, `handheld3`, `tripod1`) were
-reconstructed with each version on one machine, MediaPipe 0.10.32 and two threads. One evaluator
-(`qa.bench`, two-way F-score) scored them. The combined version's geometry is the current refinement; it
-changes only grading and the repeatability statistic.
+reconstructed with the previous version (main at `7ac4cf0`) and with the current one: one 4-core machine, one
+twin at a time, MediaPipe 0.10.32. One evaluator (`qa.bench`, two-way F-score) scored them. The current version
+changes the refinement (5.4, 5.5), how matching is run ([one capture, one twin](#one-capture-one-twin)) and what
+follows the mapper (5.2). The other stages compute what they did before, in less time.
+
+| Range over four captures | Previous (`7ac4cf0`) | Current |
+|---|---|---|
+| Grade | A on all four | A on all four |
+| Time for one twin | 334–360 s | 122–133 s |
+| All vertices: median / mean / 95th percentile | 0.065–0.080 / 0.18–0.20 / 0.86–0.90 mm | 0.054–0.063 / 0.10–0.12 / 0.34–0.44 mm |
+| Vertices more than 1 mm from the reference | 3.8–4.2 % | 0.6–0.9 % |
+| Surface measured | 67–78 % | 75–86 % |
+| Measured vertices: 95th / 99th percentile | 0.21–0.26 / 0.44–0.54 mm | 0.18–0.22 / 0.32–0.37 mm |
+| Measured vertices: largest error | 0.96–1.96 mm | 0.78–1.30 mm |
+| Inferred vertices: 95th percentile | 1.49–1.66 mm | 0.82–0.94 mm |
+| 95th percentile: nose / eyes / lips | 0.83–0.95 / 0.58–0.72 / 1.54–1.68 mm | 0.37–0.49 / 0.32–0.41 / 0.64–0.77 mm |
+| 95th percentile: forehead / cheeks / chin | 0.84–1.36 / 0.15–0.20 / 0.14–0.16 mm | 0.26–0.41 / 0.14–0.19 / 0.13–0.15 mm |
+| F-score at 0.5 mm / 1 mm (two-way) | 0.757–0.775 / 0.838–0.840 | 0.823–0.827 / 0.865–0.868 |
+| Chamfer distance | 0.52–0.54 mm | 0.45–0.46 mm |
+| Size against the reference | −0.05 to 0.00 % | −0.01 to +0.01 % |
+| Most forward nose point against the reference tip | 1.80–2.41 mm | 0.43–0.76 mm |
+| Captures with enough evidence at the nasal tip | 0 of 4 | 4 of 4 |
+| Research chords reported | 1–2 of 8 | 5–7 of 8 |
+| Hold-out depth: worst graded region, 90th percentile | 0.27–0.81 mm | 0.15–0.28 mm |
+| Hold-out landmark residual (grade A allows 3.0 mm) | 2.15–2.91 mm | 2.16–2.98 mm |
+| Check strip over its 120 mm (grade A allows 0.5 mm) | 0.02–0.09 mm | 0.03–0.17 mm |
+
+**What a camera sees.** Nearest-surface distances say nothing about how a surface shades. Both versions and the
+reference head were rendered from the front and the oblique hold-out cameras and compared pixel by pixel: the
+depth along the ray, and the angle between the shading normals. The figures are means over the four captures.
+
+| Region in the image | Depth difference, mean: previous → current | Normal angle, mean: previous → current |
+|---|---|---|
+| Whole face | 0.21 → 0.14 mm | 3.6° → 2.9° |
+| Nose | 0.27 → 0.18 mm | 5.2° → 4.2° |
+| Eyes | 0.24 → 0.18 mm | 5.4° → 4.8° |
+| Mouth | 0.34 → 0.15 mm | 10.0° → 6.7° |
+| Forehead | 0.35 → 0.18 mm | 3.6° → 2.4° |
+
+**Repeatability.** The four twins of each version were compared as repeat captures (`compare`), on the 15,395
+vertices measured in all eight.
+
+| Four twins of one head | Previous | Current |
+|---|---|---|
+| Vertices measured in all four | 16,461 | 19,356 |
+| Vertex spread (RMS from the mean position): median / 95th percentile | 0.239 / 0.513 mm | 0.239 / 0.516 mm |
+| Surface distance between twins, median of the six pairs' medians | 0.158 mm | 0.159 mm |
+| Size, spread against the mean shape | 0.25 % | 0.26 % |
+
+Repeatability is where it was: what the current version gains in accuracy, all four twins gain alike. Three chords
+are now reported by all four twins, where it was one. Lower face height has a standard deviation of 0.12 mm
+(previous 0.07 mm), nasal tip projection 0.23 mm and mouth width 0.45 mm, with a range of 1.0 mm. Most of that
+spread is where the landmark vertices sit along the surface, which `--hold-landmarks` settles at a price (5.3).
+
+**Time.** Seconds for each stage, as a range over the four captures.
+
+| Stage | Previous | Current | What changed |
+|---|---|---|---|
+| Frame checks and kit | 2.2–3.9 | 1.8–2.2 | |
+| Structure from motion | 86–101 | 61–71 | Features on every core, matching in as many processes; the three steps after the mapper add 2–4 s |
+| Scale | 17–19 | 1.7–1.8 | Every two-view hypothesis triangulated in one batch |
+| Landmarks | 14–18 | 3.1–3.6 | The same batch triangulation |
+| Fit | 6.5–7.3 | 5.8–6.9 | |
+| Refinement | 108–133 | 14–15 | Blocks of vertices on worker threads; no image read finer than its pass needs |
+| Surface | 2.4–3.0 | 1.9–2.2 | |
+| Bake | 67–70 | 15–17 | Frames sampled and filtered on worker threads |
+| QA and export | 15–18 | 14–15 | |
+| Sum | 334–360 | 122–133 | |
+
+By the clock a twin took 123–134 s, and the worker peaked at 3.6–3.9 GiB of memory. With
+`PLASTICRAFT_TWIN_THREADS=1` one capture took 277 s and with two threads another took 173 s, both on a machine
+that was doing other work at the time, and both gave the same twin to the last bit.
+During matching each process holds about 200 MB and its own copy of the feature database (38 MB on the bench).
+
+**At a phone's frame size.** The four 12-megapixel captures of 5.2 are handheld with seeds 1 and 2, a tripod
+capture, and a handheld one whose principal point lies 39 px from the centre in place of 5 px.
+
+| | Previous, handheld seed 1 | Current, handheld seed 1 | Current, handheld seed 2 | Current, handheld 39 px | Current, tripod |
+|---|---|---|---|---|---|
+| Grade | A | A | A | A | A |
+| Principal point, px from the centre (true) | held at 0, 0 (+3, −4) | +3.03, −4.12 (+3, −4) | +2.97, −3.99 (+3, −4) | +23.95, −30.86 (+24, −31) | −0.01, −0.05 (0, 0) |
+| All vertices: median / mean / 95th percentile | 0.165 / 0.239 / 0.76 mm | 0.058 / 0.107 / 0.38 mm | 0.058 / 0.109 / 0.40 mm | 0.057 / 0.108 / 0.38 mm | 0.046 / 0.092 / 0.34 mm |
+| Vertices more than 1 mm from the reference | 2.8 % | 0.6 % | 0.8 % | 0.9 % | 0.9 % |
+| Surface measured | 67 % | 76 % | 76 % | 77 % | 86 % |
+| Measured vertices: 95th percentile / largest | 0.44 / 1.22 mm | 0.21 / 1.08 mm | 0.20 / 0.93 mm | 0.19 / 0.92 mm | 0.16 / 1.22 mm |
+| Inferred vertices: 95th percentile | 1.18 mm | 0.76 mm | 0.84 mm | 0.90 mm | 1.08 mm |
+| 95th percentile: nose / eyes / lips | 0.69 / 0.93 / 1.11 mm | 0.54 / 0.36 / 0.59 mm | 0.51 / 0.35 / 0.65 mm | 0.52 / 0.33 / 0.74 mm | 0.35 / 0.31 / 0.77 mm |
+| 95th percentile: forehead / cheeks / chin | 1.07 / 0.41 / 0.32 mm | 0.36 / 0.18 / 0.14 mm | 0.36 / 0.16 / 0.15 mm | 0.33 / 0.17 / 0.15 mm | 0.23 / 0.14 / 0.13 mm |
+| F-score at 0.5 mm / 1 mm (two-way) | 0.750 / 0.847 | 0.828 / 0.868 | 0.824 / 0.864 | 0.822 / 0.865 | 0.829 / 0.864 |
+| Chamfer distance | 0.58 mm | 0.46 mm | 0.46 mm | 0.46 mm | 0.45 mm |
+| Size against the reference | −0.11 % | 0.00 % | 0.00 % | 0.00 % | +0.01 % |
+| Most forward nose point against the reference tip | 1.55 mm | 0.95 mm | 0.71 mm | 0.37 mm | 0.68 mm |
+| Research chords reported | 2 of 8 | 6 of 8 | 6 of 8 | 6 of 8 | 5 of 8 |
+| Hold-out depth: worst graded region, 90th percentile | 0.62 mm | 0.24 mm | 0.23 mm | 0.23 mm | 0.15 mm |
+| Hold-out landmark residual (grade A allows 3.0 mm) | 2.79 mm | 2.80 mm | 2.11 mm | 2.69 mm | 2.47 mm |
+| Check strip over its 120 mm (grade A allows 0.5 mm) | 0.21 mm | 0.006 mm | 0.001 mm | 0.022 mm | 0.014 mm |
+| Structure from motion / whole twin | 296 / 544 s | 183 / 269 s | 196 / 288 s | 230 / 316 s | 237 / 337 s |
+| Peak memory | 7.5 GiB | 7.2 GiB | 7.2 GiB | 7.2 GiB | 7.2 GiB |
+
+The current version makes a grade A twin of all four in 4.5–5.6 minutes, with errors like the bench frame's.
+Structure from motion is about 70 % of the time: 88–98 s to read the features, 47–59 s to match them, 35–78 s to
+map and 11–20 s for the three steps that follow.
+
+The previous version was run on two of the captures. Of the first it made a grade A twin with nearly three times
+the median error, in twice the time; the machine was doing other work for about three minutes of its 544 s. That
+version uses the cameras as the mapper leaves them, with the principal point at the image centre. At the bench's
+frame the mapper leaves a handheld capture's cameras 0.11–0.13 mm from the truth, and the previous version's
+median error was 0.065–0.080 mm; it leaves this capture's 0.50 mm away (5.2). Of the capture 39 px off the previous
+version made no twin. The run stopped after 334 s at the scale stage, because the scale card could not be
+triangulated from the cameras as they were mapped.
+
+The nose's 95th percentile on the three handheld captures, 0.51–0.54 mm, is above the bench frame's 0.37–0.49 mm.
+On the first capture, nearly all the nose vertices more than 0.5 mm from the reference lie at the base of the
+nose, within 10 mm of a nostril, and nine in ten of them are inferred. The 95th percentile sits at the edge of
+that group and moves with its size: it ranged from 0.42 to 0.54 mm over four variants of the pipeline (the first
+camera step alone, all three, features from the whole frame, landmarks held), while the nose's median stayed at
+0.054–0.058 mm.
+
+**What did not improve.**
+
+- **The landmark residual.** It rose by 0.02–0.10 mm on all four bench captures. On `final1` it is 2.975 mm
+  against the limit of 3.0 mm, where it was 2.905 mm. The residual compares the detector's landmarks with template
+  vertices, and the detector's own error dominates it. The limits were not changed. A capture this close to a
+  limit can grade B on another day's photographs: with the first camera step alone, one 12-megapixel capture read
+  3.04 mm and did. `--hold-landmarks` brings the four residuals down to 1.97–2.39 mm (5.3).
+- **Repeatability between captures**, in the table above: the spread of the vertices, of the twins' size and of
+  the chords is what it was.
+- **The check strip** reads 0.03–0.17 mm on the bench captures, where it read 0.02–0.09 mm. Estimating the
+  principal point moved the strip's two markers differently. One is seen in 22–24 frames and came closer to its
+  true place (0.02–0.04 mm, from 0.05–0.07 mm). The other is seen in only 6–8 frames and went further on two
+  captures (0.20 and 0.29 mm, from 0.06 and 0.16 mm). The bench distorts its images about the principal point, so
+  the camera model fits them exactly. In the 12-megapixel captures both markers are seen in 22–26 frames, and the
+  strip reads within 0.022 mm.
+- **The lips** are still the weakest region: a 95th percentile of 0.64–0.77 mm. The template's lips stand 5.5 mm
+  apart with a sheet across the opening, the head's are closed, and the fit leaves them about 2.5 mm apart. A move
+  along the normal cannot close that seam. Closing it in the fit made the refinement worse, and one capture fell
+  to grade B. Excluding the sheet from the refinement was tried and not adopted: per-vertex figures barely moved,
+  and from the camera the mouth read slightly worse.
+- **Contacts and suspect triangles.** The surface stage found 724–882 contact pairs (previous 651–885) and left
+  0–3 suspect triangles (previous 0–2). Nearly all are at that seam. Vertices on contacts stay inferred.
+- **The top of the forehead** does slightly better when every vertex follows its peak (5.4).
+- **The outer eye corners.** The biocular chord differs from its nearest-surface comparator by 0.07–0.48 mm
+  (previous 0.07–0.25 mm). Two twins withhold that chord, because an endpoint is inferred. One that reports it
+  is 0.48 mm off, the largest residual among the reported chords (previous 0.26 mm).
+- **Cameras at the bench's narrow frame** end slightly further from the truth than one adjustment leaves them
+  (5.2).
+
+The bench's landmarks are geometric definitions, not anatomical annotations. The tip is the most anterior point,
+and nasion and subnasale are profile minima. The alar points sit a fixed proportion of the head's height apart.
+A chord's value therefore depends on how its landmarks are defined, at the millimetre level. That is one reason
+the chords stay research-only.
+
+### Earlier comparison
+
+In December 2026 the combined version (`7ac4cf0`, the previous version above) was compared with main at
+`2eb01fe` on the same four captures, with two threads. Its geometry was the refinement of that time; it changed
+only grading and the repeatability statistic.
 
 | Range over four captures | Main (`2eb01fe`) | Combined |
 |---|---|---|
@@ -584,11 +931,8 @@ was compared on the 15,020 vertices measured in all eight twins. The combined ve
 between captures. The median pair surface distance is 0.159 mm against 0.144 mm, and the median vertex spread
 0.237 mm against 0.212 mm. Scale spread is 0.23 % against 0.19 %.
 
-The bench's landmarks are geometric definitions, not anatomical annotations. The tip is the most anterior point,
-and nasion and subnasale are profile minima. The alar points sit a fixed proportion of the head's height apart. Both
-versions' template proxies lie 0.9–1.3 mm from that nasion, 2.3–2.5 mm from that subnasale and 4.1–5.1 mm from
-that tip. A chord's value therefore depends on how its landmarks are defined, at the millimetre level. That is
-one reason the chords stay research-only.
+Both versions' template proxies lay 0.9–1.3 mm from the bench's nasion, 2.3–2.5 mm from its subnasale and
+4.1–5.1 mm from its tip.
 
 ## 7. Historical synthetic benchmark
 
@@ -698,19 +1042,24 @@ RTX 3090.
 
 ## 8. Limitations
 
-Numerical examples below refer to the earlier experiment in section 7.
+Numerical examples below refer to the earlier experiment in section 7 unless they name the current bench results.
 
 1. **The bench is synthetic and has one subject.** It is a rigid head, rendered. It has no sway, breathing, blinks,
    expression changes or hair. It lacks the variety of real skin, and the phone's own computational photography:
    multi-frame HDR, local tone mapping, noise reduction, beauty filters. All of these matter, and errors on real
-   captures remain unquantified.
+   captures remain unquantified. The refinement's rules and their constants (5.4, 5.5), the frame size features
+   are read at and the steps after the mapper (5.2) were chosen on captures of this one head, so the current
+   bench results describe a method fitted to its own test.
 2. **The head must not move relative to the card.** The card is on the chest. If the head turns relative to the
    torso during the minute of capture, the scene is not rigid, and the bench cannot show what that does. A
    headrest, a shorter capture, or a pose estimated per frame from the face itself would address it.
 3. **The template has limits.** Its mouth and nostrils are closed, so the inner nostrils, the mouth and the eyes
    themselves are not measured. Ears and the back of the head are outside it.
-4. **The lips were the weakest region in this experiment.** Their 90th percentile was 1.2–1.4 mm,
-   predominantly on inferred vertices. The forehead near the hairline also depended on inference.
+4. **The lips are the weakest region.** In the current bench results their 95th percentile is 0.64–0.77 mm, and
+   nearly all contacts between non-adjacent triangles are there. The fit leaves closed lips about 2.5 mm apart,
+   and the refinement moves vertices along their normals, which cannot close that seam. Vertices on contacts
+   stay inferred. The forehead near the hairline also depends on inference. The bench head's eyes and mouth are
+   closed, so open ones are untested.
 5. **The parallax gate under-reads** by up to a factor of two in places, and it can only judge textured pixels with
    parallax (section 6).
 6. **Consistent offsets in the four historical runs.** Relative to the nearest-surface comparator, the al–al
@@ -720,9 +1069,16 @@ Numerical examples below refer to the earlier experiment in section 7.
    be checked with a ruler. The card must also be flat: mount it on card stock.
 8. **The camera is assumed to stay one camera.** At 0.45 m a phone's wide aperture leaves only a few centimetres in
    focus. Autofocus and image stabilisation also change the intrinsics a little from frame to frame, while the
-   pipeline assumes a single camera.
-9. **Time and memory.** Measure the full pipeline on your hardware. The added geometry and contact checks change the workload.
-10. **Not a medical device.** Nothing here establishes clinical accuracy or safety.
+   pipeline assumes a single camera. The bench moves the principal point by up to 39 px, but by the same amount in
+   every frame of a capture.
+9. **Time, memory and disk.** On a 4-core machine one twin took about two minutes from the bench's 3-megapixel
+   frames, and 4.5–5.6 minutes within 7.2 GiB from 12-megapixel ones (section 6). Measure the full pipeline on
+   your hardware. Matching starts one process per thread; each holds about 200 MB and a copy of the feature
+   database for the half minute it runs.
+10. **A landmark vertex's place along the surface varies between captures** by a few tenths of a millimetre, and a
+    distance between two such vertices carries that spread (5.3). `--hold-landmarks` reduces it at a cost in
+    accuracy, and is not the default.
+11. **Not a medical device.** Nothing here establishes clinical accuracy or safety.
 
 ## 9. Adapters and the way to clinical use
 
@@ -808,5 +1164,18 @@ for i in 2 3; do
 done
 python -m plasticraft.twin compare twin1 twin2 twin3 --out compare.json
 ```
+
+The captures at a phone's frame size (5.2, section 6) are rendered with the frame and the focal length given,
+and one of them with its principal point moved. Rendering and reconstructing them takes more memory and time
+(section 8).
+
+```bash
+python -m plasticraft.twin.bench --out bench12 --seed 1 --scenario handheld --width 3024 --height 4032 --focal 3000
+python -m plasticraft.twin.bench --out bench12o --seed 3 --scenario handheld --width 3024 --height 4032 --focal 3000 \
+  --principal-offset 24 -31
+python -m plasticraft.twin run bench12/capture --out twin12 --truth bench12/truth
+```
+
+`--hold-landmarks` on `run` builds the experimental variant of 5.3. Give it its own output directory.
 
 The [uncalibrated preview instructions](photo_preview.md) cover the separate workflow without a printed kit.

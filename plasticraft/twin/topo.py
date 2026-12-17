@@ -80,7 +80,10 @@ def edges(triangles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Unique undirected edges (E × 2, sorted) and, for each triangle corner, the index of the edge opposite it."""
     half = np.concatenate([triangles[:, [1, 2]], triangles[:, [2, 0]], triangles[:, [0, 1]]])
     key = np.sort(half, axis=1)
-    uniq, inv = np.unique(key, axis=0, return_inverse=True)
+    # one number per edge sorts like the pair itself, and sorting numbers is far quicker than sorting rows
+    n = int(key.max()) + 1 if len(key) else 1
+    code, inv = np.unique(key[:, 0].astype(np.int64) * n + key[:, 1], return_inverse=True)
+    uniq = np.column_stack([code // n, code % n]).astype(key.dtype)
     return uniq, inv.reshape(3, -1).T
 
 

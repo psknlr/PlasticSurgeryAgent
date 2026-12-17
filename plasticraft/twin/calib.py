@@ -2,8 +2,8 @@
 
 The ChArUco card is a calibration target as well as a ruler: seen from many angles it fixes the focal length
 (Zhang's planar calibration), which seeds structure from motion. The card is small in the frame, so lens
-distortion is left to bundle adjustment, which sees features across the whole image; the principal point stays
-at the image centre unless the card covers enough of it.
+distortion and the principal point are left to bundle adjustment, which sees features across the whole image;
+here the principal point stays at the image centre.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def detect_all(frames: dict[str, np.ndarray], card: kit.ScaleCard, bar: kit.Chec
 
 
 def calibrate(detections: dict[str, kit.Detection], card: kit.ScaleCard, width: int, height: int) -> Calibration | None:
-    """Focal length (and, when the card spans enough of the image, the principal point) from the card's views."""
+    """Focal length from the card's views, with the principal point held at the image centre."""
     corners = card.corners_mm().astype(np.float32)
     views = {n: d for n, d in detections.items() if len(d.charuco_ids) >= MIN_CORNERS}
     if len(views) < 4:

@@ -13,6 +13,9 @@ release. Reconstruction files have separate access controls and do not constitut
 
 The [public capture page](https://plasti.impf.ai/) runs face detection and preview generation in the browser.
 It takes each photograph by itself once the head has been at the right angle and still for half a second.
+The [synthetic face lab](https://plasti.impf.ai/static/facefit/generator.html) generates a surface without a camera.
+You can compare six shape edits and export a separate, unscaled OBJ. The [experimental shape prior](tools/face_prior/README.md)
+is opt-in for multiview reconstruction. These previews cannot predict surgical outcomes.
 The clinical workspace and API are on the same site, behind sign-in, at `/workspace` ([deployment](#sign-in-and-deployment)).
 
 > **Research prototype.** The demo uses synthetic cases and passages, a public 3D reference scan, and simulated

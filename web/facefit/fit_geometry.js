@@ -165,7 +165,7 @@ function displace(base, vertices, N, neighbours, cams) {
 
 // Preserve local orientation of the control cage; a failed update is damped
 // locally. This is not a test for global self-intersection or clinical validity.
-function regularise(base, triangles, delta) {
+export function regularise(base, triangles, delta) {
   const p=base.map((v,i)=>v.map((x,k)=>x+delta[i][k]));
   for (let iter=0; iter<20; iter++) {
     const bad=new Set();
@@ -179,7 +179,31 @@ function regularise(base, triangles, delta) {
   throw Error("照片中的面部形状差异过大。请保持表情和相机焦距不变。");
 }
 
-export function fitViews(model,frames) {
+// Camera-conditioned shape prior. Estimate bounded PCA coefficients from
+// visible rays, then retain non-parametric residuals around that population fit.
+// The extra canonical mode lets the optimizer ignore a biased population mean.
+function populationFit(base,p,cams,N,m) {
+  const offset=base.flat().map((x,i)=>m.mean[i]-x);
+  const modes=[offset,...m.basis];
+  for (const {id,gain} of m.controls) modes.push(m.directions[id].map(x=>x*gain*.55));
+  const A=equations(modes.length,.38);
+  for (let i=0;i<p.length;i++) for(const c of cams){
+    const cos=dot(N[i],c.view);
+    if(cos<.15) continue;
+    const w=(3/cams.length)*Math.min(1,(cos-.15)/.5)/(1+(residual(c,p[i],i)/.35)**2);
+    const [u,v]=c.xy[i];
+    for(const [axis,s,t] of [[c.right,u,c.tx],[c.up,v,c.ty]]) {
+      const d=axis.map((x,k)=>x+s*c.view[k]);
+      const row=modes.map(a=>a[3*i]*d[0]+a[3*i+1]*d[1]+a[3*i+2]*d[2]);
+      accumulate(A,row,s*c.d-t-dot(base[i],d),w);
+    }
+  }
+  const beta=solve(A).map((x,i)=>i===0?Math.min(1,Math.max(0,x)):Math.min(2,Math.max(-2,x)));
+  const delta=base.map((_,i)=>[0,1,2].map(k=>modes.reduce((s,v,j)=>s+beta[j]*v[3*i+k],0)));
+  return delta.map(d=>d.map(x=>x*Math.min(1,1.2/(Math.hypot(...d)+1e-9))));
+}
+
+export function fitViews(model,frames,prior=null) {
   const {positions:base,triangles}=model;
   const anchors=new Set(model.procrustes_landmarks.map(p=>p[0]));
   const neighbours=base.map(()=>new Set());
@@ -190,7 +214,20 @@ export function fitViews(model,frames) {
     const N=normals(p,triangles);
     for (const c of cams) optimise(c,p,N,anchors,round?3:8);
     cams=distributed(cams);
-    if (round<4) p=regularise(base,triangles,displace(base,p,N,neighbours,cams));
+    if (round<4) {
+      let reference=base;
+      if(prior){
+        const learned=populationFit(base,p,cams,N,prior);
+        reference=base.map((v,i)=>v.map((x,k)=>x+.8*learned[i][k]));
+      }
+      const step=displace(reference,p,N,neighbours,cams);
+      const total=step.map((v,i)=>{
+        const d=v.map((x,k)=>x+reference[i][k]-base[i][k]);
+        const t=Math.min(1,1.7/(Math.hypot(...d)+1e-9));
+        return d.map(x=>x*t);
+      });
+      p=regularise(base,triangles,prior?total:step);
+    }
   }
   // In-sample residual on the cage in original image pixels, not an accuracy
   // estimate for the dense, smoothed geometry or any held-out cameras.
@@ -271,4 +308,22 @@ export function subdivide(mesh) {
     pos[i]=p[i].map((v,k)=>v+beta*ns.reduce((s,j)=>s+p[j][k]-v,0));
   }
   return {positions:pos,triangles,uvs:tex};
+}
+
+// The reference fit is mandatory. Do not make a failed acquisition acceptable
+// through the learned population model, or let it discard difficult views.
+export function fitWithPrior(model,frames,prior) {
+  const original=fitViews(model,frames);
+  if(prior) {
+    try {
+      const fit=fitViews(model,frames,prior);
+      const same=fit.cams.length===original.cams.length &&
+        original.cams.every(a=>fit.cams.some(b=>b.frame===a.frame));
+      if (same && Number.isFinite(fit.medianReprojectionPx) &&
+          fit.medianReprojectionPx<=original.medianReprojectionPx+1e-7) {
+        return {...fit,usedPrior:true,baselinePx:original.medianReprojectionPx};
+      }
+    } catch { /* Fail back to an independently valid reference fit. */ }
+  }
+  return {...original,usedPrior:false,baselinePx:original.medianReprojectionPx};
 }

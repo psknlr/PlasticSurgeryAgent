@@ -44,6 +44,7 @@ CODE = (
     "archive.js", "backend.js", "camera.js", "fit.js", "fit_geometry.js", "fit_texture.js", "index.html",
     "main.js", "pixels.js", "policy.js", "pose.js", "viewer.js", "sample.html", "sample.js",
     "style.css", "credits.txt", "voice.js", "voice_clips.js",
+    "shape.js", "shape_prior.json", "generator.html", "generator.js",
 )
 ASSETS = {
     "face_landmarker.task", "guide.pdf", "sample.glb", "sample-views.json", "vision_bundle.mjs",

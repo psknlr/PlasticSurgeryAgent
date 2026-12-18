@@ -1,6 +1,7 @@
-// Browser-local normalized preview. Only the static topology is requested.
+// Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {fitViews,interpolating,subdivide,normals} from "./fit_geometry.js";
+import {fitWithPrior,normals} from "./fit_geometry.js?v=shape1";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js";
 import {bake} from "./fit_texture.js";
 
 const padded = n=>Math.ceil(n/4)*4;
@@ -43,14 +44,16 @@ export function encodeFace(mesh,texture,stats) {
   const indices=add(new Uint32Array(mesh.triangles.flat()),1,true);
   const image=put(texture.image);
   const doc={
-    asset:{version:"2.0",generator:"PlastiCraft browser multiview fit",
+    asset:{version:"2.0",generator:stats.synthetic?"PlastiCraft synthetic PCA":"PlastiCraft browser multiview fit",
       copyright:"Adapted and subdivided from the MediaPipe canonical face model (Apache-2.0, https://www.apache.org/licenses/LICENSE-2.0)"},
     scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0,name:"Inferred surface / no physical scale"}],
     meshes:[{primitives:[{attributes,indices,material:0}]}],
     materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:.8}}],
     textures:[{source:0}],images:[{mimeType:"image/jpeg",bufferView:image}],
     buffers:[{byteLength:offset}],bufferViews,accessors,
-    extras:{units:"normalized",metric:false,vertices:n,level:3,geometry:"Inferred template fit with no physical scale.",
+    extras:{units:"normalized",metric:false,vertices:n,level:3,geometry:stats.synthetic?"Synthetic head generated from PCA modes, no physical scale.":"Inferred template fit with no physical scale.",
+      synthetic:!!stats.synthetic,shapePrior:stats.synthetic||stats.usedPrior?"plasticraft.synthetic-shape.v1":null,
+      simulationIncluded:false,
       appearance:"_OBSERVED=1 means sampled colour, never measured shape.",purpose:"Visual preview only. Not for clinical measurements."},
   };
   const json=new TextEncoder().encode(JSON.stringify(doc));
@@ -60,16 +63,42 @@ export function encodeFace(mesh,texture,stats) {
   return new Blob([header,json,new Uint8Array(length-json.byteLength).fill(32),binary,...parts],{type:"model/gltf-binary"});
 }
 
-export async function buildFace(frames,onProgress=()=>{}) {
+export async function buildFace(frames,onProgress=()=>{},usePrior=false) {
   onProgress("正在拟合多视角人脸特征…");
   const response=await fetch(new URL("./canonical_face.json",import.meta.url),{mode:"same-origin",redirect:"error"});
   if (!response.ok) throw Error("无法载入面部拓扑，请检查连接。");
-  const cage=fitViews(await response.json(),frames);
-  const stats={views:cage.cams.length,medianReprojectionPx:cage.medianReprojectionPx};
+  const m=await weights().catch(()=>null);
+  const cage=fitWithPrior(await response.json(),frames,usePrior?m:null);
+  const stats={views:cage.cams.length,medianReprojectionPx:cage.medianReprojectionPx,
+    baselinePx:cage.baselinePx,usedPrior:cage.usedPrior,priorRequested:usePrior};
   const texture=await bake(cage,1024,onProgress);
   onProgress("正在细分表面并导出 GLB…");
   await new Promise(resolve=>setTimeout(resolve,0));
   // The texture was sampled on the fitted cage; the dense surface is drawn through the same points.
-  const dense=subdivide(subdivide(subdivide(interpolating(cage))));
+  const dense=denseSurface(cage);
+  if(m) {
+    onProgress("准备本机形变对照…");
+    try {stats.experiment=await experiment(cage,dense,m);} catch {stats.experiment=null;}
+  }
   return {glb:encodeFace(dense,texture,stats),stats};
+}
+
+// Standalone, photo-free generation. The plain material is synthetic;
+// mark every texture vertex as unobserved in the exported GLB.
+export async function generateFace(seed) {
+  const [m,r]=await Promise.all([weights(),fetch(new URL("./canonical_face.json",import.meta.url),
+    {mode:"same-origin",redirect:"error",credentials:"omit"})]);
+  if(!r.ok) throw Error("无法读取标准拓扑。");
+  const cage=sampleShape(await r.json(),m,seed);
+  const mesh=denseSurface(cage);
+  const canvas=document.createElement("canvas");
+  canvas.width=canvas.height=16;
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#d8d3c7";
+  ctx.fillRect(0,0,16,16);
+  const jpg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.93));
+  if(!jpg) throw Error("浏览器不支持 JPEG。");
+  const stats={views:0,synthetic:true,experiment:await experiment(cage,mesh,m)};
+  const texture={image:new Uint8Array(await jpg.arrayBuffer()),size:16,seen:new Uint8Array(256),textureViews:0};
+  return {glb:encodeFace(mesh,texture,stats),stats};
 }

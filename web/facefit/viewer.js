@@ -52,6 +52,22 @@ const template = `
   input {flex:1;min-width:0;accent-color:#066a5b;cursor:pointer}
   .limits {border-top:1px solid #dce7e4;padding-top:11px;font-size:13px;line-height:1.65;color:#4f625f}
   #facts {color:#095e52;font-weight:650;margin-bottom:5px;font-variant-numeric:tabular-nums}
+  #morph {margin:0 0 14px;padding:10px 12px;background:#f1f7f4;border-radius:12px}
+  #morph summary {cursor:pointer;font-weight:650;font-size:15px}
+  #morph summary:focus-visible {outline:2px solid #d97819}
+  #morph p {margin:6px 0 0}
+  #morphModel {font-size:12px;overflow-wrap:anywhere;color:#42685d}
+  #morphInputs label {display:grid;align-items:center;grid-template-columns:minmax(4.5em,1fr) minmax(62px,1.6fr) 3em;
+    gap:5px;min-height:40px;font-size:13px;overflow-wrap:anywhere}
+  #morphInputs input {width:100%;height:36px;margin:0}
+  #morphInputs output {text-align:right;color:#075f53;font-variant-numeric:tabular-nums}
+  #morphStatus:not(:empty) {color:#81430c;background:#fff1dc;border-radius:8px;padding:7px 9px}
+  #exportMorph {width:100%;margin-top:8px}
+  #morph button:disabled {cursor:default;color:#60796f;background:#ebf0ed;border-color:#d9e4de}
+  #shapeState {color:#ffdf9e}
+  @media (min-height:550px) {
+    .experimental .stage {position:sticky;top:8px;z-index:1}
+  }
   @container (max-width:710px) {
     .layout {grid-template-columns:minmax(0,1fr);gap:10px}
     .stage {height:clamp(266px,48dvh,465px)}.choices{gap:5px;margin:6px 0}
@@ -62,7 +78,7 @@ const template = `
 <div class="layout">
   <div class="stage">
     <canvas tabindex="0" aria-label="可旋转的面部模型。拖动或用方向键旋转，滚轮、双指或加减键缩放，Home 复位。"></canvas>
-    <div class="hud"><span id="orientation"></span><span id="current"></span></div>
+    <div class="hud"><span id="orientation"></span><span id="shapeState" hidden></span><span id="current"></span></div>
     <div class="zoom" role="group" aria-label="模型缩放">
       <button type="button" id="out" aria-label="缩小模型">−</button>
       <button type="button" id="home">复位</button>
@@ -70,6 +86,20 @@ const template = `
     </div>
   </div>
   <aside>
+    <details id="morph" hidden open>
+      <summary>合成形变实验</summary>
+      <div id="morphModel"></div>
+      <p>滑杆控制形变强度，无物理标尺。此预览不能预测术后效果。下载的 GLB 仅含原始重建。</p>
+      <div class="choices" role="group" aria-label="对比形变">
+        <button type="button" id="originalShape">原始重建</button>
+        <button type="button" id="editedShape">合成形变</button>
+        <button type="button" id="clearMorph">全部清零</button>
+      </div>
+      <p id="morphStatus" role="status"></p>
+      <div id="morphInputs"></div>
+      <button id="exportMorph" type="button" hidden>另存形变 OBJ</button>
+      <p id="editPrivacy" hidden>导出无纹理的模拟表面，仍可能识别个人。请仅在本机妥善保管。</p>
+    </details>
     <strong>显示方式</strong>
     <div id="modes" class="choices" role="group" aria-label="显示方式"></div>
     <div id="legend" hidden><span>照片取色</span><span>缺样或补色</span></div>
@@ -94,6 +124,153 @@ function controlsFor(root, group, choices, callback) {
     buttons.set(id, b);
   }
   return (id) => buttons.forEach((b, key) => b.setAttribute("aria-pressed", String(id === key)));
+}
+
+// Project each triangle's area onto its initial normal. Under a linear blend the
+// signed area is a quadratic in t. Its minimum can occur before a valid endpoint
+// (e.g. two inverted edges), so check the interior too. This is a local guard,
+// not a test for global intersections or a tissue response model.
+function validMotion(base, next, indices) {
+  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), d = new T.Vector3();
+  const n = new T.Vector3(), tmp = new T.Vector3();
+  for (let i = 0; i < indices.length; i += 3) {
+    const j = 3 * indices[i], k = 3 * indices[i + 1], l = 3 * indices[i + 2];
+    a.fromArray(base, k).sub(tmp.fromArray(base, j));
+    b.fromArray(base, l).sub(tmp);
+    c.fromArray(next, k).sub(tmp.fromArray(next, j));
+    d.fromArray(next, l).sub(tmp);
+    n.crossVectors(a, b);
+    const start = n.lengthSq(), end = n.dot(tmp.crossVectors(c, d));
+    if (!(start > 0 && end >= .2 * start)) return false;
+    const curve = n.dot(tmp.crossVectors(c.sub(a), d.sub(b)));
+    const slope = end - start - curve;
+    if (slope < 0 && slope > -2 * curve && start - slope * slope / (4 * curve) < .2 * start) return false;
+  }
+  return true;
+}
+
+// Keep immutable copies of the fitted positions and normals. Never edit the
+// downloaded GLB, compensate for one slider by drifting another, or compound edits.
+export function createMorph(geometry, controls) {
+  const {position, normal} = geometry.attributes;
+  const indices = geometry.index.array;
+  if (!Array.isArray(controls) || !controls.length || !controls.every(c =>
+    c?.delta instanceof Float32Array && c.delta.length === position.array.length &&
+    c.delta.every(Number.isFinite) && typeof c.label === "string")) return null;
+  const base = position.array.slice(), normals = normal.array.slice(), delta = new Float64Array(base.length);
+  return function apply(weights) {
+    if (weights.length !== controls.length || !weights.every(w => Number.isFinite(w) && w >= 0 && w <= 1)) {
+      throw Error("形变强度超出范围。");
+    }
+    const next = position.array, moving = weights.some(Boolean);
+    let scale = 1;
+    if (moving) {
+      delta.fill(0);
+      weights.forEach((w, index) => {
+        if (!w) return;
+        const field = controls[index].delta;
+        for (let i = 0; i < delta.length; i++) delta[i] += field[i] * w;
+      });
+      const set = t => {
+        for (let i = 0; i < next.length; i++) next[i] = base[i] + t * delta[i];
+      };
+      set(1);
+      if (!validMotion(base, next, indices)) {
+        // The entire path must pass, so the acceptance predicate is monotone.
+        let lo = 0, hi = 1;
+        for (let pass = 0; pass < 9; pass++) {
+          const mid = (lo + hi) / 2;
+          set(mid);
+          if (validMotion(base, next, indices)) lo = mid; else hi = mid;
+        }
+        scale = lo;
+        set(scale);
+      }
+    }
+    if (moving && scale) geometry.computeVertexNormals();
+    else {
+      next.set(base);
+      normal.array.set(normals);
+      normal.needsUpdate = true;
+    }
+    position.needsUpdate = true;
+    geometry.computeBoundingSphere();
+    return scale;
+  };
+}
+
+// Save a separate untextured surface. This does not modify the original
+// GLB or its evidence channels. Record effective, not just requested gains.
+export function shapeObj(geometry,controls,weights,scale) {
+  if(!(scale>0 && scale<=1) || !weights.some(Boolean) || controls.length!==weights.length ||
+      !weights.every(x=>x>=0 && x<=1)) throw Error("未选择有效形变。");
+  const lines=["# PlastiCraft | simulated geometry | not a postoperative prediction",
+    "# normalized coordinates only; no physical units or patient identifiers",
+    "# synthetic-shape.v1 | MediaPipe canonical mesh and 3D-face-morph (Apache-2.0)",
+    "# https://www.apache.org/licenses/LICENSE-2.0",
+    "# f = effective fraction of the displayed control range"];
+  controls.forEach((c,i)=>lines.push("# "+c.id+" f="+(weights[i]*scale).toFixed(6)));
+  const p=geometry.attributes.position.array, idx=geometry.index.array;
+  if(!p.every(Number.isFinite)) throw Error("几何无效。");
+  lines.push("o PlastiCraft_simulated_surface");
+  for(let j=0;j<p.length;j+=3) lines.push("v "+p[j].toFixed(8)+" "+p[j+1].toFixed(8)+" "+p[j+2].toFixed(8));
+  for(let j=0;j<idx.length;j+=3) lines.push("f "+(idx[j]+1)+" "+(idx[j+1]+1)+" "+(idx[j+2]+1));
+  return new Blob([lines.join("\n")+"\n"],{type:"text/plain"});
+}
+
+function attachMorph($, geometry, experiment, draw) {
+  const apply = createMorph(geometry, experiment?.controls);
+  if (!apply) return;
+  $(".layout").classList.add("experimental");
+  $("#morph").hidden = false;
+  $("#morphModel").textContent = experiment.name || "";
+  const sliders = experiment.controls.map(({id, label}) => {
+    const row = document.createElement("label"), input = document.createElement("input");
+    const value = document.createElement("output");
+    Object.assign(input, {type:"range", min:"0", max:"1", step:"0.05", value:"0"});
+    input.dataset.morph = id;
+    input.setAttribute("aria-label", label);
+    value.setAttribute("aria-hidden", "true");
+    const update = () => {
+      value.textContent = Math.round(+input.value * 100) + "%";
+      input.setAttribute("aria-valuetext", value.textContent);
+    };
+    row.append(label, input, value);
+    $("#morphInputs").append(row);
+    update();
+    input.oninput = () => { update(); render(true); };
+    return {input, update};
+  });
+  function render(edited) {
+    const weights = sliders.map(({input}) => +input.value);
+    const changed = weights.some(Boolean), preview = edited && changed;
+    const scale = apply(preview ? weights : weights.fill(0));
+    $("#originalShape").setAttribute("aria-pressed", String(!preview));
+    $("#editedShape").setAttribute("aria-pressed", String(preview));
+    $("#clearMorph").disabled = $("#editedShape").disabled = !changed;
+    const exp=$("#exportMorph");
+    exp.hidden=$("#editPrivacy").hidden=!(preview&&scale>0);
+    exp.onclick=exp.hidden?null:()=>{
+      const blob=shapeObj(geometry,experiment.controls,weights,scale);
+      const a=document.createElement("a");
+      a.href=URL.createObjectURL(blob);
+      a.download="PlastiCraft_Simulation_Unitless.obj";
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    };
+    $("#shapeState").hidden = !changed;
+    $("#shapeState").textContent = !preview || !scale ? "初始形状" : scale < 1 ? "形变已限幅" : "合成形变";
+    $("#morphStatus").textContent = !scale ? "当前组合会造成局部翻折，已恢复原始重建。请减小形变强度。"
+      : scale < 1 ? "为避免局部翻折，所有形变已按设定强度的 " + (100 * scale).toFixed(1) + "% 同步限幅。" : "";
+    draw();
+  }
+  $("#originalShape").onclick = () => render(false);
+  $("#editedShape").onclick = () => render(true);
+  $("#clearMorph").onclick = () => {
+    for (const {input, update} of sliders) { input.value = "0"; update(); }
+    render(false);
+  };
+  render(false);
 }
 
 /** Render an in-memory GLB from buildFace. Dispose when changing results or leaving the review. */
@@ -145,7 +322,8 @@ export async function showModel(element, glb, stats = {}) {
     g.observed.forEach((value, i) => (value === 1 ? yes : no).toArray(colors, 3 * i));
     geometry.setAttribute("color", new T.BufferAttribute(colors, 3));
     geometry.computeBoundingSphere();
-    const { radius, center } = geometry.boundingSphere;
+    // Preserve the camera centre when toggling between original and deformed geometry.
+    const { radius, center } = geometry.boundingSphere.clone();
     if (!(radius > 0 && Number.isFinite(radius))) throw new Error("面部几何范围异常。");
     const materials = {
       color: new T.MeshBasicMaterial({ map: texture }),
@@ -188,7 +366,7 @@ export async function showModel(element, glb, stats = {}) {
       if (disposed) return;
       $("#current").textContent = "图形资源不足，请稍后重试";
     });
-    canvas.addEventListener("webglcontextrestored", () => { if (!disposed) mode("color"); });
+    canvas.addEventListener("webglcontextrestored", () => { if (!disposed) mode(stats.synthetic?"clay":"color"); });
 
     function zoom(amount) {
       camera.zoom = T.MathUtils.clamp(amount, controls.minZoom, controls.maxZoom);
@@ -246,10 +424,19 @@ export async function showModel(element, glb, stats = {}) {
     };
     const sampled = g.observed.reduce((sum, value) => sum + value, 0);
     $("#facts").textContent = "有照片取色的顶点占比 " + (100 * sampled / g.observed.length).toFixed(1) + "%";
+    if (stats?.experiment) attachMorph($, geometry, stats.experiment, draw);
     light.oninput();
     resize();
     select("front");
-    mode("color");
+    if(stats.synthetic){
+      $("#modes").hidden=true;
+      $("#modes").previousElementSibling.hidden=true;
+      $(".limits").textContent="合成研究样本，无实拍数据和物理标尺。";
+      $("#morph p").textContent="仅显示统计形变，不能预测术后效果。下载的 GLB 仅含初始合成表面。";
+      $("#originalShape").textContent="初始形状";
+      $("#editPrivacy").textContent="另存当前形变表面。OBJ 不含纹理，坐标无物理单位。";
+    }
+    mode(stats.synthetic?"clay":"color");
     return dispose;
   } catch (error) {
     dispose();

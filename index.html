@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f3f6f5">
   <title>PlastiCraft · 三维面部采集</title>
-  <link rel="stylesheet" href="./static/facefit/style.css?v=lens1">
-  <script type="module" src="./static/facefit/main.js?v=lens1"></script>
+  <link rel="stylesheet" href="./static/facefit/style.css?v=shape1">
+  <script type="module" src="./static/facefit/main.js?v=shape1"></script>
 </head>
 <body>
 <header>
@@ -26,6 +26,7 @@
       PlastiCraft
     </a>
     <nav aria-label="使用帮助">
+      <a href="./static/facefit/generator.html" target="_blank" rel="noopener">合成人脸</a>
       <a target="_blank" rel="noopener noreferrer" href="./static/facefit/sample.html">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg>示例回放</a>
       <a target="_blank" rel="noopener noreferrer" href="./static/facefit/guide.pdf">
@@ -131,6 +132,10 @@
           <div class="key"><span>待拍</span><span>已采</span><span>当前</span></div>
           <p id="required"></p>
           <p class="callout" id="profileHint" role="status" hidden></p>
+          <div class="prior-choice">
+            <label><input id="usePrior" type="checkbox">启用统计形状先验 <small>实验</small></label>
+            <p>以合成样本约束多视角拟合。重投影误差变大时沿用原结果。形变预览不代表实际术后效果。</p>
+          </div>
           <button class="primary" id="build" disabled>生成三维模型</button>
           <div id="workstation" hidden>
             <div class="spread"><h3>工作站重建</h3><a href="./static/facefit/guide.pdf" download="PlastiCraft_拍摄指南与标定卡.pdf">下载标定卡</a></div>

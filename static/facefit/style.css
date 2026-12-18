@@ -204,3 +204,17 @@ dialog input{margin-top:3px}
 #voice:hover{border-color:white}
 #voiceStatus{font-size:13px;color:#8a4b16;margin-top:4px}
 @media(max-width:440px){.stageInfo{flex-direction:column;align-items:flex-start}}
+.prior-choice{padding:13px 14px;margin:14px 0;border-radius:12px;background:#f0f7f4}
+.prior-choice label{font-size:14px;line-height:1.4;font-weight:600;cursor:pointer;flex-wrap:wrap}
+.prior-choice small{font-size:12px;color:var(--green);border:1px solid #9cc9b9;border-radius:5px;padding:1px 5px}
+.prior-choice p{font-size:12px;margin:7px 0 0}
+.generator .seedbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 16px}
+.generator .seedbar input{height:42px;width:102px;border-radius:9px;text-align:center;font-size:16px;border:1px solid #b6cdc6;color:#0a4739}
+.generator .seedbar a{margin-left:auto}
+.generator .seedbar button{padding:9px 14px;font-size:14px}
+.generator main{padding-bottom:34px}
+.generator .heading{margin-bottom:16px}
+.generator .footnote{margin-top:18px;padding:12px 16px 16px;line-height:1.7}
+.generator .footnote a{display:inline}
+.generator #status{color:#84511e}
+@media(max-width:580px){.generator .seedbar{gap:8px}.generator .seedbar button{flex:1;padding:8px}.generator .seedbar a{width:100%}.generator .seedbar input{width:85px}.nav nav{gap:9px}.nav nav a{font-size:12px;white-space:nowrap}.nav nav svg{display:none}}

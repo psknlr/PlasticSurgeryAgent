@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>PlastiCraft · 统计人脸生成</title>
+<link rel="stylesheet" href="style.css?v=shape1"><script src="generator.js" type="module"></script>
+</head><body class="generator"><header><div class="shell nav">
+<a class="brand" href="index.html">PlastiCraft</a><a href="index.html">返回三维采集</a></div></header>
+<main class="shell"><div class="heading"><div><h1>合成人脸实验室</h1>
+<p>用统计模型生成三维表面，旋转查看形状或试调鼻部和面部轮廓。相同种子可复现同一张脸。</p></div></div>
+<section class="panel">
+<div class="seedbar"><label>种子<input type="number" id="seed" min="0" max="999999" step="1" value="2026"></label>
+<button type="button" class="primary" id="generate">生成</button>
+<button type="button" id="random">换一张</button>
+<a class="btn" id="download" hidden>下载初始 GLB</a></div>
+<p id="status" role="status"></p><div id="surface"></div></section>
+<div class="footnote"><p>本机计算，无需相机或照片。模型使用 16 个合成底模学习 10 个主成分，并从同组变体拟合形变方向。表面由 468 点控制网格细分生成，拓扑密度不代表测量精度。仅用于几何实验。</p>
+<p>数据来自 Topsakal 等人的 3D-face-morph 合成库。<a href="credits.txt" target="_blank" rel="noopener">来源与许可</a></p></div>
+</main></body></html>

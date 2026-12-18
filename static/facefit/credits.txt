@@ -252,3 +252,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Experimental statistical prior and synthetic shape preview, modified 2026-12-18.
+Derived from 3D-face-morph synthetic geometry, Apache-2.0 (license above).
+Topsakal et al., Facial Plastic Surgery & Aesthetic Medicine (2024), doi:10.1089/fpsam.2023.0030
+https://github.com/research-digitized-rhinoplasty/3D-face-morph-dataset-male/tree/c3417d0f71b3c37444f77085f0715bf0700333b6
+https://github.com/research-digitized-rhinoplasty/3D-face-morph-dataset-female/tree/804bbf72a0e377c1175a6a38fd1f833242b775b3
+Modified by vertex registration onto the canonical template, PCA and regression of synthetic displacements.
+No clinical data or third-party 3D-face-morph software distributed with this build.

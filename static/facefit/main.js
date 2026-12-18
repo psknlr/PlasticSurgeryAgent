@@ -271,6 +271,7 @@ export function main(createSession) {
     $("remove").hidden=!saved() || !!stream;
     $("toggle").hidden=!stream; $("auto").disabled=disabled; $("auto").checked=automatic;
     $("quality").hidden=!stream;
+    $("usePrior").disabled=disabled;
     $("build").disabled=disabled || !state.ready;
     text("build",result ? "查看三维模型" : "生成三维模型");
     $("archive").disabled=disabled || !state.exportReady;
@@ -611,17 +612,19 @@ export function main(createSession) {
         progress("采集包已就绪。请点击「保存采集包」，文件含个人照片。");
       } else {
         if (!result) {
-          result=await app.build(progress);
+          result=await app.build(progress,$("usePrior").checked);
           if (!sessionOpen) return;
           $("save").href=URL.createObjectURL(result.glb);
         }
         const {glb,stats}=result;
-        text("details",(sampleMode ? "公开头模 · 缩略图体验 · " : "")+stats.views+" 张拟合照 · "+stats.vertices.toLocaleString("zh-CN")+" 个顶点 · "+stats.triangles.toLocaleString("zh-CN")+" 个三角面");
+        text("details",(sampleMode ? "公开头模 · 缩略图体验 · " : "")+stats.views+" 张拟合照 · "+stats.vertices.toLocaleString("zh-CN")+" 个顶点 · "+stats.triangles.toLocaleString("zh-CN")+" 个三角面"+
+          (stats.usedPrior?" · 已应用统计先验":stats.priorRequested?" · 已回退到原拟合":" · 原拟合")+
+          (stats.experiment?"":" · 形变模型未加载"));
         $("tabs").hidden=true; $("captureArea").hidden=true; $("review").hidden=false;
         $("review").scrollIntoView({block:"start"});
         $("modelError").hidden=true; $("back").disabled=true;
         try {
-          const {showModel}=await import("./viewer.js");
+          const {showModel}=await import("./viewer.js?v=shape1");
           dispose=await showModel($("model"),glb,stats);
         } catch {
           text("modelError","无法在本机渲染。请使用支持 WebGL 2 的浏览器，或下载 GLB 查看。");
@@ -687,6 +690,7 @@ export function main(createSession) {
   $("auto").onchange=()=>{ automatic=$("auto").checked; misses=0; history=[]; updatePose(last); };
   $("stop").onclick=()=>stop();
   $("cancel").onclick=()=>{ cancel=true; };
+  $("usePrior").onchange=()=>{invalidate();controls();};
   $("build").onclick=()=>build();
   $("archive").onclick=()=>build(true);
   $("back").onclick=()=>{ back(); $("captureArea").scrollIntoView({block:"start"}); };
@@ -710,7 +714,7 @@ export function main(createSession) {
 }
 
 if (typeof document!=="undefined") {
-  import("./backend.js").then(({createSession})=>main(createSession)).catch(()=>{
+  import("./backend.js?v=shape1").then(({createSession})=>main(createSession)).catch(()=>{
     $("studio").hidden=true; $("boot").hidden=false;
     text("boot","无法加载采集工具。请用新版浏览器刷新重试，也可先查看示例回放与拍摄指南。");
   });

@@ -3,7 +3,7 @@
 import {evaluate, nearest, separation, targets} from "./policy.js";
 import {createEstimator} from "./pose.js";
 import {captureArchive} from "./archive.js";
-import {buildFace} from "./fit.js";
+import {buildFace} from "./fit.js?v=shape1";
 import {measure} from "./pixels.js";
 
 function fingerprint(image,check) {
@@ -84,19 +84,19 @@ export function createSession(mode="quick") {
       return {...seen,id};
     } finally { image.close(); }
   }
-  async function generate(archive,progress) {
+  async function generate(archive,progress,usePrior=false) {
     session();
     const version=revision;
     const snapshot=state();
     if(archive?!snapshot.exportReady:!snapshot.ready) throw Error((archive?snapshot.exportReasons:snapshot.reasons).join("；")||"请先补齐机位");
     const deliver=text=>{session();if(version!==revision) throw Error("照片已变化，请重新生成");progress?.(text);};
     const frames=list();
-    const result=archive?await captureArchive(frames,recorded,deliver):await buildFace(frames.filter(r=>r.role==="capture"),deliver);
+    const result=archive?await captureArchive(frames,recorded,deliver):await buildFace(frames.filter(r=>r.role==="capture"),deliver,usePrior);
     session();
     if(version!==revision) throw Error("照片已变化，请重新生成");
     return result;
   }
   return { state,inspect, remove(id){rows.delete(id);revision++;},
-    archive:progress=>generate(true,progress),build:progress=>generate(false,progress),
+    archive:progress=>generate(true,progress),build:(progress,usePrior)=>generate(false,progress,usePrior),
     close(){closed=true; revision++; rows.clear(); detector?.then(obj=>obj.close(),()=>{});detector=null;} };
 }

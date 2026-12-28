@@ -7,7 +7,7 @@
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
 import {hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=video1";
 
-const HALF=4, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
+const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
 const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
 
 // Shading and highlights slide over skin when a head turns under a lamp; pores, hairs and lines stay. Matching sees
@@ -589,14 +589,14 @@ function landmarkShift(cage,cams,p,normal) {
   return all.sort((a,b)=>a-b)[all.length>>1];
 }
 
-// Coarse to fine: the pyramid level matched in each round and how stiff the surface is in it. Tuned on four of the
+// Coarse to fine: the pyramid level matched in each round, the mesh level moved and how stiff it is. Tuned on four of the
 // eight rendered videos of tools/face_video; the other four only report.
-const ROUNDS=[[2,6],[1,3],[0,2],[0,1]], PARTNERS=8, NOISE=.02;
+const ROUNDS=[[2,1,1],[1,1,.5],[0,1,.5],[0,2,1]], PARTNERS=8, NOISE=.02;
 
 /** One round's cameras: match a third of the level-1 vertices, adjust, and put the result back on the template's
  * axes, since the adjustment leaves position, turn and size free. Null when too little of the skin can be matched. */
-function settle(cams,images,level,p,levels,first) {
-  const normal=vertexNormals(p,levels[2].triangles), seen=look(cams,p,normal,levels[1].triangles);
+function settle(cams,images,level,p,levels,fine,first) {
+  const normal=vertexNormals(p,levels[fine].triangles), seen=look(cams,p,normal,levels[1].triangles);
   const track=match(cams,images,level,p,normal,seen,{limit:PARTNERS,reach:level?5:4,least:first?.7:.8,
     count:levels[1].n,stride:cams.length<10?1:3});
   const m=track.ids.length, per=new Uint32Array(cams.length);
@@ -604,7 +604,7 @@ function settle(cams,images,level,p,levels,first) {
   if(m<120 || per.some(v=>v<15)) return null;
   const home=new Float64Array(3*m), w=new Float64Array(m).fill(1);
   track.ids.forEach((i,j)=>home.set(p.subarray(3*i,3*i+3),3*j));
-  const {cams:next,X}=adjust(cams,home.slice(),track,10);
+  const {cams:next,X}=adjust(cams,home.slice(),track,8);
   let S;
   for(let k=0;k<4;k++) {
     S=similarity(X,home,w);
@@ -618,8 +618,8 @@ function settle(cams,images,level,p,levels,first) {
 }
 
 /** One round's surface: the profile first, then each vertex's depth, and the smoothest surface that meets both. */
-function reshape(cams,images,level,p,rest,levels,stiffness,least) {
-  const mesh=levels[2], ring=neighbours(mesh), along=(a,b,n,i)=>
+function reshape(cams,images,level,p,rest,levels,fine,stiffness,least) {
+  const mesh=levels[fine], ring=neighbours(mesh), along=(a,b,n,i)=>
     (a[3*i]-b[3*i])*n[3*i]+(a[3*i+1]-b[3*i+1])*n[3*i+1]+(a[3*i+2]-b[3*i+2])*n[3*i+2];
   for(const c of cams) c.centre=centre(c);
   const outline=profile(cams,images,p,vertexNormals(p,mesh.triangles),[8,14,20][level],1.6,.75);
@@ -642,24 +642,25 @@ function reshape(cams,images,level,p,rest,levels,stiffness,least) {
  * supported (share of the surface with evidence), medianReprojectionPx (of the landmarks)}, or to null when the
  * photographs show too little or the answer is not one a face and a camera can give. */
 export async function refineFace(cage,control,images,progress=()=>{}) {
-  const levels=hierarchy(cage.triangles), rest=refineTo(levels,control,0,2);
-  let cams=cage.cams.map(camera), p=rest, weight;
-  for(const [round,[level,stiffness]] of ROUNDS.entries()) {
+  const levels=hierarchy(cage.triangles), rest=[control];
+  for(let k=1;k<=3;k++) rest.push(refineTo(levels,rest[k-1],k-1,k));
+  let cams=cage.cams.map(camera), fine=ROUNDS[0][1], p=rest[fine], weight;
+  for(const [round,[level,next,stiffness]] of ROUNDS.entries()) {
+    p=refineTo(levels,p,fine,next);fine=next;
     progress(round/ROUNDS.length);
     await pause();
-    const settled=settle(cams,images,level,p,levels,round===0);
+    const settled=settle(cams,images,level,p,levels,fine,round===0);
     if(!settled) {
       if(round<2) return null;
       break;                                         // too soft for the finest match: keep what the coarser ones found
     }
     cams=settled;
-    ({p,weight}=reshape(cams,images,level,p,rest,levels,stiffness,round===0?.6:.75));
+    ({p,weight}=reshape(cams,images,level,p,rest[fine],levels,fine,stiffness,round===0?.6:.75));
   }
-  p=refineTo(levels,p,2,3);
+  p=refineTo(levels,p,fine,3);
   // A match gone wrong must not pass for a face: the lens has to be one a camera can have, the surface near the
   // landmarks' own and the landmarks still about where the views show them.
-  const {width,height}=cage.cams[0].frame, long=Math.max(width,height), focal=cams[0].f/long;
-  const from=refineTo(levels,rest,2,3);
+  const {width,height}=cage.cams[0].frame, long=Math.max(width,height), focal=cams[0].f/long, from=rest[3];
   let furthest=0;
   for(let i=0;i<p.length;i+=3) furthest=Math.max(furthest,Math.hypot(p[i]-from[i],p[i+1]-from[i+1],p[i+2]-from[i+2]));
   const shift=landmarkShift(cage,cams,p,vertexNormals(p,levels[3].triangles));

@@ -13,7 +13,7 @@ import {parseArgs} from "node:util";
 import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
 
 const {values:o}=parseArgs({options:{site:{type:"string"},dir:{type:"string"},chrome:{type:"string",default:"google-chrome"},
-  limit:{type:"string",default:"90"}}});
+  limit:{type:"string",default:"90"},print:{type:"boolean",default:false}}});
 const site=resolve(o.site), dir=resolve(o.dir), work=mkdtempSync(join(tmpdir(),"facefit-")), limit=1000*Number(o.limit);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",
@@ -27,7 +27,8 @@ const server=createServer((req,res)=>{
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
 const home=`http://127.0.0.1:${server.address().port}/`;
-execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-c:v","mjpeg","-q:v","3","-an",join(work,"camera.mjpeg")]);
+// The pretend camera is a computer's: a landscape picture with the head and shoulders in the middle.
+execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-vf","crop=1080:1240,scale=-2:1080,pad=1920:1080:-1:-1:gray","-c:v","mjpeg","-q:v","3","-an",join(work,"camera.mjpeg")]);
 const chrome=spawn(o.chrome,["--headless=new","--no-sandbox","--no-first-run","--disable-gpu-sandbox","--enable-unsafe-swiftshader",
   "--window-size=1200,1000","--remote-debugging-port=0",`--user-data-dir=${join(work,"profile")}`,"--use-fake-ui-for-media-stream",
   "--use-fake-device-for-media-stream",`--use-file-for-fake-video-capture=${join(work,"camera.mjpeg")}`,"about:blank"],{stdio:"ignore"});
@@ -58,7 +59,10 @@ try {
     for(const end=Date.now()+ms;Date.now()<end;await sleep(100)) {const v=await ask(expression);if(v) return v;}
     throw Error("timed out: "+what);
   };
-  const shot=async name=>writeFileSync(join(dir,name),Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+  const shot=async name=>{
+    writeFileSync(join(dir,name),Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+    if(o.print) console.log("SHOT",name,(await send("Page.captureScreenshot",{format:"jpeg",quality:45})).data);
+  };
   for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
@@ -75,13 +79,19 @@ try {
         const {root}=await send("DOM.getDocument"), {nodeId}=await send("DOM.querySelector",{nodeId:root.nodeId,selector:"#sweepFile"});
         await send("DOM.setFileInputFiles",{nodeId,files:[join(dir,"video.mp4")]});
       }
-      let building=0;
-      const seen=await until(`(()=>{const $=id=>document.getElementById(id);
-        if(!$("review").hidden) return {done:$("details").textContent};
-        if(!$("sweepNotice").hidden) return {notice:$("sweepNotice").textContent};
-        return $("sweepSignal").textContent.includes("生成三维") ? (globalThis.__b??=Date.now(),null) : null;})()`,way+": "+await ask(`document.getElementById("sweepSignal").textContent`));
+      const look=`(()=>{const $=id=>document.getElementById(id), v=$("sweepVideo");
+        if($("sweepSignal").textContent.includes("生成三维")) globalThis.__b??=Date.now();
+        return {done:!$("review").hidden && $("details").textContent,notice:!$("sweepNotice").hidden && $("sweepNotice").textContent,
+          says:[$("sweepSignal").textContent,$("sweepHint").textContent,$("sweepCount").textContent,v.videoWidth+"x"+v.videoHeight].join(" | ")};})()`;
+      let seen,said="";const story=[];
+      for(const end=Date.now()+limit;Date.now()<end;await sleep(150)) {
+        seen=await ask(look);
+        if(seen.says!==said) story.push(((Date.now()-start)/1000).toFixed(1)+"s "+(said=seen.says));
+        if(seen.done || seen.notice) break;
+      }
+      if(!seen.done && !seen.notice) throw Error("timed out. It said:\n  "+story.slice(-25).join("\n  "));
       if(seen.notice) throw Error("the page said: "+seen.notice);
-      building=await ask("globalThis.__b||0");
+      const building=await ask("globalThis.__b||0");
       const total=Date.now()-start;
       await until(`!document.getElementById("back").disabled`,"the preview",30000);
       await sleep(600);await shot(`browser_${way}.png`);

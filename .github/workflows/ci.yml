@@ -95,7 +95,7 @@ jobs:
           python tools/build_browser.py --out dist
           python tools/face_video/render.py run --head wide --motion turn --seed 21 --seconds 11 --fps 12
       - name: From video to model in Chrome
-        run: node tools/face_video/browser_check.mjs --site dist --dir run
+        run: node tools/face_video/browser_check.mjs --site dist --dir run --print
       - name: How close it came
         run: python tools/face_video/score.py run/truth.npz run/browser_file.json run/browser_live.json --worst 1.0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

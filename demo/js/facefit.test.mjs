@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fitViews, interpolating, subdivide } from "../../web/facefit/fit_geometry.js";
 import { encodeFace } from "../../web/facefit/fit.js";
-import { bake } from "../../web/facefit/fit_texture.js";
+import { fuse } from "../../web/facefit/fit_texture.js";
 import { parseTwinGlb } from "../../plasticraft/api/static/js/twin_evidence.js";
 
 const model = JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
@@ -57,36 +57,15 @@ test("missing coverage, repeated views with invented yaw, and invalid landmarks 
   assert.throws(()=>fitViews(model,[broken,capture(0),capture(30)]),/关键点/);
 });
 
-test("UV fusion samples multiple views and keeps cosmetic fill out of the observed mask",async(t)=>{
-  // Substitute only browser JPEG decoding/encoding: red on one side, green
-  // centrally and blue on the opposite side of a known synthetic surface.
+test("UV fusion samples multiple views and keeps cosmetic fill out of the observed mask",()=>{
+  // One flat colour per camera: red on one side, green centrally and blue on the opposite side of a known surface.
   const frames=[capture(-60),capture(0),capture(60)];
-  frames.forEach((f,k)=>{ f.blob=k; });
-  const fit=fitViews(model,frames);
-  let result;
-  const context={
-    drawImage(image){this.camera=image.camera;},
-    getImageData(){
-      const data=new Uint8ClampedArray(64*64*4);
-      for(let i=this.camera;i<data.length;i+=4) data[i]=255;
-      return {data,width:64,height:64};
-    },
-    createImageData(w,h){return {data:new Uint8ClampedArray(4*w*h)};},
-    putImageData(image){result=image.data;},
-  };
-  const createElement=()=>({
-    getContext:()=>context,
-    toBlob:callback=>callback(new Blob([result],{type:"image/jpeg"})),
+  frames.forEach((f,k)=>{
+    const data=new Uint8ClampedArray(75*100*4);
+    for(let i=k;i<data.length;i+=4) data[i]=255;
+    f.crop={data,width:75,height:100,x0:0,y0:0,scale:.05};
   });
-  const previous={document:globalThis.document,createImageBitmap:globalThis.createImageBitmap};
-  t.after(()=>{
-    for (const [k,v] of Object.entries(previous)) {
-      if(v===undefined) delete globalThis[k]; else globalThis[k]=v;
-    }
-  });
-  globalThis.document={createElement};
-  globalThis.createImageBitmap=async camera=>({camera,width:1500,height:2000,close(){}});
-  const texture=await bake(fit,128,()=>{});
+  const texture=fuse(fitViews(model,frames),128), result=texture.pixels;
   assert.equal(texture.textureViews,3);
   assert.equal(texture.seen[0],0);
   assert.ok(result[0]+result[1]+result[2]>250,"border texel is filled without claiming observation");

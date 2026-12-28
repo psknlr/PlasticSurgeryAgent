@@ -1,0 +1,142 @@
+// The photographs' own evidence, on a face drawn here: the template with a different nose and jaw, a skin made of
+// noise, and landmarks that lie the way a network's do. No assets, no browser.
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {hierarchy,refineTo,apply,textureAt,flat,vertexNormals} from "../../web/facefit/surface.js";
+import {fitViews,interpolating,subdivide} from "../../web/facefit/fit_geometry.js";
+import {pyramid,refineFace} from "../../web/facefit/photometric.js";
+import {reconstruct} from "../../web/facefit/reconstruct.js";
+
+const model=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
+const levels=hierarchy(model.triangles);
+
+test("the sparse subdivision is the recursive one, positions and texture coordinates alike",()=>{
+  const slow=subdivide(subdivide(model)), fast=refineTo(levels,flat(model.positions),0,2), uv=textureAt(levels,model.uvs,2);
+  assert.deepEqual(Array.from(levels[2].triangles),slow.triangles.flat());
+  slow.positions.flat().forEach((x,i)=>assert.ok(Math.abs(x-fast[i])<1e-12));
+  slow.uvs.flat().forEach((x,i)=>assert.ok(Math.abs(x-uv[i])<1e-12));
+  assert.equal(hierarchy(model.triangles),levels,"built once for a topology");
+  const ones=apply(levels[1].smooth,new Float64Array(levels[0].n*3).fill(1));
+  assert.ok(ones.every(x=>Math.abs(x-1)<1e-12));
+});
+
+// Someone else: a longer nose, a wider jaw, one fuller cheek. Centimetres, like the template.
+const bumps=[[[0,-1.1,7.6],[0,.1,1],.55,1.5],[[5.2,-5,3],[1,0,.2],.6,2.2],[[-5.2,-5,3],[-1,0,.2],.6,2.2],[[4,-1,4.5],[.7,0,.7],.45,1.8]];
+const person=model.positions.map(p=>{
+  const out=p.slice();
+  for(const [c,way,size,radius] of bumps) {
+    const g=size*Math.exp(-c.reduce((s,x,k)=>s+(p[k]-x)**2,0)/(2*radius**2));
+    for(let k=0;k<3;k++) out[k]+=g*way[k];
+  }
+  return out;
+});
+const truth=refineTo(levels,flat(person),0,2), L2=levels[2];
+let seed=7;
+const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)+.5)/4294967296;
+const gauss=()=>Math.sqrt(-2*Math.log(random()))*Math.cos(2*Math.PI*random());
+const lattice=Float64Array.from({length:4096},random);
+const at=(x,y,z)=>lattice[((x*73^y*179^z*283)&4095)>>>0];
+function noise(x,y,z) {
+  const i=Math.floor(x),j=Math.floor(y),k=Math.floor(z),u=x-i,v=y-j,w=z-k;
+  let s=0;
+  for(let a=0;a<2;a++) for(let b=0;b<2;b++) for(let c=0;c<2;c++) s+=(a?u:1-u)*(b?v:1-v)*(c?w:1-w)*at(i+a+50,j+b+50,k+c+50);
+  return s;
+}
+const skin=(x,y,z)=>150+26*noise(1.3*x,1.3*y,1.3*z)+46*(noise(6*x,6*y,6*z)-.5)+30*(noise(13*x,13*y,13*z)-.5);
+
+const W=480,H=640,F=560;                              // a lens at 0.875 of the long side, not the fit's assumed 1.25
+function photograph(yaw,pitch,drawn=true) {
+  const [a,b]=[yaw,pitch].map(v=>v*Math.PI/180), view=[Math.sin(a)*Math.cos(b),Math.sin(b),Math.cos(a)*Math.cos(b)];
+  const right=[Math.cos(a),0,-Math.sin(a)], up=[view[1]*right[2]-view[2]*right[1],view[2]*right[0]-view[0]*right[2],view[0]*right[1]-view[1]*right[0]];
+  const dot=(u,p,i)=>u[0]*p[i]+u[1]*p[i+1]+u[2]*p[i+2], far=24;
+  const place=(p,i)=>{const d=far-dot(view,p,i);return [W/2+F*dot(right,p,i)/d,H/2-F*dot(up,p,i)/d,d];};
+  const data=new Uint8ClampedArray(4*W*H);
+  if(drawn) {
+    const depth=new Float64Array(W*H).fill(Infinity), t=L2.triangles;
+    for(let i=0;i<W*H;i++) data.set([60,80,110,255],4*i);
+    for(let q=0;q<t.length;q+=3) {
+      const [i,j,k]=[3*t[q],3*t[q+1],3*t[q+2]],A=place(truth,i),B=place(truth,j),C=place(truth,k);
+      const det=(B[0]-A[0])*(C[1]-A[1])-(C[0]-A[0])*(B[1]-A[1]);
+      if(det>=0) continue;
+      for(let y=Math.ceil(Math.min(A[1],B[1],C[1])-.5);y+.5<=Math.max(A[1],B[1],C[1]);y++)
+        for(let x=Math.ceil(Math.min(A[0],B[0],C[0])-.5);x+.5<=Math.max(A[0],B[0],C[0]);x++) {
+          const v=((x+.5-A[0])*(C[1]-A[1])-(y+.5-A[1])*(C[0]-A[0]))/det,w=((y+.5-A[1])*(B[0]-A[0])-(x+.5-A[0])*(B[1]-A[1]))/det,u=1-v-w;
+          if(u<0||v<0||w<0||x<0||y<0||x>=W||y>=H) continue;
+          const z=1/(u/A[2]+v/B[2]+w/C[2]);
+          if(z>=depth[y*W+x]) continue;
+          depth[y*W+x]=z;
+          const p=[0,1,2].map(m=>z*(u*truth[i+m]/A[2]+v*truth[j+m]/B[2]+w*truth[k+m]/C[2]));
+          const g=skin(...p)+1.5*gauss();
+          data.set([g*1.15,g*.9,g*.8,255],4*(y*W+x));
+        }
+    }
+  }
+  // The landmarks lean towards the average face and shake.
+  const landmarks=person.map((p,i)=>{
+    const m=p.map((x,k)=>.45*x+.55*model.positions[i][k]), [x,y]=place(m,0);
+    return {x:(x+.9*gauss())/W,y:(y+.9*gauss())/H};
+  });
+  return {role:"capture",yaw,pitch,width:W,height:H,landmarks,crop:{data,width:W,height:H,x0:0,y0:0,scale:1}};
+}
+const angles=[[0,0],[-14,1],[-28,0],[-42,-1],[-56,0],[14,0],[28,1],[42,0],[56,0],[0,-16],[0,16]];
+const frames=angles.map(a=>photograph(...a));
+
+// Mean distance to the true surface after the best similarity, along the surface normal, in template centimetres.
+function gap(p) {
+  const n=L2.n, x=p.slice(0,3*n), normal=vertexNormals(truth,L2.triangles);
+  let sum=0;
+  // Small similarity by least squares on the normal distances: 3 turns, 3 shifts, 1 scale, a few rounds.
+  for(let round=0;round<6;round++) {
+    const A=Array.from({length:7},()=>new Float64Array(8));
+    sum=0;
+    for(let i=0;i<3*n;i+=3) {
+      const [a,b,c]=[normal[i],normal[i+1],normal[i+2]],[u,v,w]=[x[i],x[i+1],x[i+2]];
+      const e=a*(truth[i]-u)+b*(truth[i+1]-v)+c*(truth[i+2]-w);sum+=Math.abs(e);
+      const row=[c*v-b*w,a*w-c*u,b*u-a*v,a,b,c,a*u+b*v+c*w];
+      for(let r=0;r<7;r++) {for(let s=0;s<7;s++) A[r][s]+=row[r]*row[s];A[r][7]+=row[r]*e;}
+    }
+    for(let k=0;k<7;k++) {const d=A[k][k];for(let j=k;j<8;j++) A[k][j]/=d;
+      for(let i=0;i<7;i++) if(i!==k) {const f=A[i][k];for(let j=k;j<8;j++) A[i][j]-=f*A[k][j];}}
+    const [rx,ry,rz,tx,ty,tz,s]=A.map(r=>r[7]);
+    for(let i=0;i<3*n;i+=3) {
+      const [u,v,w]=[x[i],x[i+1],x[i+2]];
+      x[i]+=ry*w-rz*v+tx+s*u;x[i+1]+=rz*u-rx*w+ty+s*v;x[i+2]+=rx*v-ry*u+tz+s*w;
+    }
+  }
+  return sum/n;
+}
+
+test("skin detail and profiles pull the surface from the landmarks' average face to this one, and find the lens",async()=>{
+  const cage=fitViews(model,frames), control=flat(interpolating(cage).positions);
+  const refined=await refineFace(cage,control,cage.cams.map(c=>pyramid(c.frame.crop)));
+  assert.ok(refined,"accepted");
+  const before=gap(refineTo(levels,control,0,3)), after=gap(refined.positions);
+  assert.ok(after<.5*before,`${after} against ${before}`);
+  assert.ok(Math.abs(refined.focal/(F/H)-1)<.05,String(refined.focal));
+  assert.ok(refined.supported>.5);
+  assert.equal(refined.cams.length,cage.cams.length);
+});
+
+test("blank skin gives no evidence: the landmark fit is returned as it was, never a guess dressed as a measurement",async()=>{
+  const plain=frames.map(f=>({...f,crop:{...f.crop,data:new Uint8ClampedArray(4*W*H).fill(140)}}));
+  const cage=fitViews(model,plain);
+  assert.equal(await refineFace(cage,flat(interpolating(cage).positions),cage.cams.map(c=>pyramid(c.frame.crop))),null);
+  const {stats,dense}=await reconstruct({model,weights:null,frames:plain,usePrior:false,size:64});
+  assert.equal(stats.refined,false);
+  assert.equal(dense.positions.length,28881);
+});
+
+test("one call reconstructs a face from its views and says what it rests on",async()=>{
+  const messages=[];
+  const {dense,texture,stats}=await reconstruct({model,weights:null,frames,usePrior:false,size:128},m=>messages.push(m));
+  assert.equal(stats.refined,true);
+  assert.equal(stats.views,frames.length);
+  assert.equal(dense.positions.length,28881);
+  assert.ok(dense.positions.flat().every(Number.isFinite));
+  assert.equal(texture.pixels.length,4*128*128);
+  assert.ok(texture.seen.some(Boolean));
+  assert.ok(messages.some(m=>/皮肤/.test(m)) && stats.milliseconds.total>0);
+  const again=await reconstruct({model,weights:null,usePrior:false,size:64,frames});
+  assert.deepEqual(again.dense.positions,dense.positions,"the same views give the same face");
+});

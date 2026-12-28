@@ -64,12 +64,45 @@ jobs:
           node-version: "22"
       - name: The browser apps' and the Worker's scripts parse
         run: |
-          for f in plasticraft/api/static/js/*.js plasticraft/api/static/guided/*.js web/facefit/*.js \
+          for f in plasticraft/api/static/js/*.js plasticraft/api/static/guided/*.js web/facefit/*.js tools/face_video/*.mjs \
                    tools/offline_viewer/*.js deploy/cloudflare/src/*.js; do
             node --check "$f"
           done
       - name: The 3D maths (head_math.js) and the Worker's gate (gate.js)
         run: node --test demo/js/*.test.mjs deploy/cloudflare/test/*.test.mjs
+
+  # The capture page as published, in the runner's own Chrome: a rendered video of the public head becomes a model by
+  # file and by a pretend camera, and the model is measured against the surface it was rendered from. Nobody's face.
+  capture-page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install the renderer's packages (hashed lockfile) and ffmpeg
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libgl1 libegl1 > /dev/null
+          pip install --require-hashes -r deploy/requirements-twin.txt
+      - name: Build the site and render a face video
+        run: |
+          python tools/build_browser.py --out dist
+          python tools/face_video/render.py run --head wide --motion turn --seed 21 --seconds 11 --fps 12
+      - name: From video to model in Chrome
+        run: node tools/face_video/browser_check.mjs --site dist --dir run
+      - name: How close it came
+        run: python tools/face_video/score.py run/truth.npz run/browser_file.json run/browser_live.json --worst 1.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: capture-page
+          path: run/browser_*.png
 
   container:
     runs-on: ubuntu-latest

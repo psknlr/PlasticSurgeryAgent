@@ -1,5 +1,6 @@
 // Conditional statistical shape model. Only cohorts of synthetic heads enter training.
-import {subdivide,interpolating,regularise} from "./fit_geometry.js?v=shape1";
+import {interpolating,regularise} from "./fit_geometry.js?v=video1";
+import {flat,unflat,hierarchy,refineTo,textureAt} from "./surface.js?v=video1";
 
 const count=468, schema="plasticraft.synthetic-shape.v1";
 const vector=v=>Array.isArray(v)&&v.length===count*3&&v.every(x=>Number.isFinite(x)&&Math.abs(x)<20);
@@ -41,7 +42,16 @@ export function sampleShape(canonical, m, seed=1) {
   return {...canonical,positions:regularise(canonical.positions,canonical.triangles,delta)};
 }
 
-export const denseSurface=cage=>subdivide(subdivide(subdivide(interpolating(cage))));
+// Three Loop subdivisions of the control cage that passes through the fitted points. The connectivity is worked out
+// once (surface.js), so a further surface of the same face costs three sparse matrix products.
+let uvs;
+export function denseSurface(cage) {
+  const levels=hierarchy(cage.triangles);
+  if(uvs?.source!==cage.uvs) uvs={source:cage.uvs,dense:pairs(textureAt(levels,cage.uvs,3)),triangles:triples(levels[3].triangles)};
+  return {positions:unflat(refineTo(levels,flat(interpolating(cage).positions),0,3)),triangles:uvs.triangles,uvs:uvs.dense};
+}
+const pairs=v=>Array.from({length:v.length/2},(_,i)=>[v[2*i],v[2*i+1]]);
+const triples=v=>Array.from({length:v.length/3},(_,i)=>[v[3*i],v[3*i+1],v[3*i+2]]);
 
 // Interpolating subdivision is linear. Reuse its action on the six displacement
 // fields, with one shared cache, so sliders never recompute the dense hierarchy.
@@ -51,8 +61,8 @@ export async function experiment(cage, dense, m) {
     const fields=[];
     for(const c of m.controls) {
       await new Promise(resolve=>setTimeout(resolve,0));
-      const delta=denseSurface({...cage,positions:points(m.directions[c.id])}).positions;
-      fields.push(Float32Array.from(delta.flat(),x=>x*c.gain));
+      const control=interpolating({...cage,positions:points(m.directions[c.id])}).positions;
+      fields.push(Float32Array.from(refineTo(hierarchy(cage.triangles),flat(control),0,3),x=>x*c.gain));
     }
     memo={model:m,fields};
   }

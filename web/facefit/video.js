@@ -1,0 +1,85 @@
+// Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
+// the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
+import {createSweep,schedule,between} from "./sweep.js?v=video1";
+import {cutFace} from "./crop.js?v=video1";
+
+export const LONGEST=300, LARGEST=2*1024**3;
+const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reject)=>{
+  const end=fn=>value=>{clearTimeout(timer);good.forEach(n=>target.removeEventListener(n,yes));bad.forEach(n=>target.removeEventListener(n,no));fn(value);};
+  const yes=end(resolve), no=end(()=>reject(Error("无法读取这段视频。请改用 MP4（H.264）或直接录制。")));
+  const timer=setTimeout(no,limit);
+  good.forEach(n=>target.addEventListener(n,yes));bad.forEach(n=>target.addEventListener(n,no));
+});
+
+/** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. */
+export function take(sweep,estimator,source,width,height,time) {
+  const seen=estimator.look(source,width,height);
+  const slot=sweep.offer({...seen,time});
+  if(slot) {
+    slot.crop=cutFace(source,seen.landmarks,width,height);
+    if(!slot.crop) sweep.drop(slot);
+    else Object.assign(slot,{width,height,role:"capture"});
+  }
+  return seen;
+}
+
+/** Read a video file. onLook(fraction, sweep state) runs after each frame; `stopped()` ends it early. */
+export async function readVideo(file,estimator,{onLook=()=>{},stopped=()=>false}={}) {
+  if(!file?.size || file.size>LARGEST) throw Error("请选择 2 GB 以内的视频。");
+  const player=document.createElement("video"), url=URL.createObjectURL(file);
+  Object.assign(player,{muted:true,playsInline:true,preload:"auto"});
+  player.setAttribute("playsinline","");
+  try {
+    const loaded=settled(player,["loadeddata"]);
+    player.src=url;player.load();
+    player.play?.()?.then(()=>player.pause(),()=>{});  // iPhones decode a first frame only once asked to play
+    await loaded;
+    player.pause();
+    if(!Number.isFinite(player.duration)) {          // recordings made by a browser do not state their length
+      const known=settled(player,["durationchange","seeked"]);
+      player.currentTime=1e7;await known;
+    }
+    const {duration,videoWidth:width,videoHeight:height}=player;
+    if(!(duration>=1 && Number.isFinite(duration))) throw Error("视频太短。请从正面开始，缓慢转向左右两侧。");
+    if(duration>LONGEST) throw Error("视频超过 5 分钟，请截取转头的部分。");
+    if(Math.min(width,height)<480) throw Error("视频短边至少需要 480 像素。");
+    const sweep=createSweep(), looks=[];
+    let times=schedule(duration), done=0, planned=times.length;
+    for(let pass=0;pass<3 && times.length;pass++) {
+      for(const t of times) {
+        if(stopped()) return null;
+        const there=settled(player,["seeked"]);
+        player.currentTime=Math.min(t,duration-.02);
+        await there;
+        const seen=take(sweep,estimator,player,width,height,1000*t);
+        looks.push({...seen,landmarks:null,time:1000*t});
+        onLook(Math.min(1,++done/planned),sweep.state());
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      times=between(looks).map(t=>t/1000);
+      planned+=times.length;
+    }
+    return sweep;
+  } finally {
+    player.removeAttribute("src");player.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Watch a live camera until every direction is in, `finished()` says enough, or the camera stops. */
+export async function watchCamera(video,estimator,{onLook,finished,live}) {
+  const sweep=createSweep();
+  while(live() && !finished()) {
+    if(video.readyState>=2 && video.videoWidth) {
+      const frame=await createImageBitmap(video), time=performance.now();  // hold still what is looked at
+      try {
+        if(!live()) break;
+        const seen=take(sweep,estimator,frame,frame.width,frame.height,time), state=sweep.state();
+        onLook(seen,state);
+        if(state.complete) return sweep;
+      } finally {frame.close();}
+    }
+    await new Promise(resolve=>setTimeout(resolve,12));
+  }
+  return finished() ? sweep : null;
+}

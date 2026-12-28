@@ -1,0 +1,148 @@
+// "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
+import {cameraDenied,openCamera,release} from "./camera.js?v=video1";
+import {phrases} from "./voice.js?v=video1";
+
+const HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
+const why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
+// Coverage is kept in the camera's frame. A person filming themselves turns the other way.
+const TURN={
+  user:{front:"front",right:"faceLeft",left:"faceRight",low:"faceUp",high:"faceDown"},
+  environment:{front:"front",right:"right",left:"left",low:"down",high:"up"},
+};
+const HOW={front:"先看着镜头，让整张脸入镜。",right:"慢慢转，转到只看得见一侧脸为止。",left:"再慢慢转到另一侧。",
+  low:"回到正面，稍微抬头露出鼻底。",high:"最后稍微低头。"};
+
+export function advice(state,facing) {
+  const key=TURN[facing==="environment"?"environment":"user"][state.next];
+  return state.next ? {key,title:phrases[key],tip:HOW[state.next]} : {key:"done",title:"角度已齐",tip:"正在开始建模。"};
+}
+
+const loadTools=async()=>{
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=video1"),import("./video.js?v=video1"),import("./fit.js?v=video1")]);
+  return {estimator:await createEstimator({moving:true}),video,buildFace};
+};
+
+/** The panel's controller. `page` supplies what it shares with the photograph modes: consent, voice, the preview. */
+export function createSweepPanel($,page,tools=loadTools) {
+  let phase="idle", token=0, facing="user", media=null, enough=false, ready=null, ok=false;
+  const text=(id,v)=>{$(id).textContent=v||"";};
+  const video=$("sweepVideo");
+  const load=()=>ready??=tools().catch(e=>{ready=null;throw e;});
+
+  function notice(message="") {$("sweepNotice").hidden=!message;text("sweepNotice",message);}
+  function gauge(state) {
+    const side=(id,v,full)=>{$(id).style.width=Math.round(100*Math.min(1,v/full))+"%";};
+    side("reachRight",state?.right||0,58);side("reachLeft",state?.left||0,58);
+    side("reachLow",-(state?.low||0),11);side("reachHigh",state?.high||0,11);
+    // The bars name the subject's own movement, as every instruction does.
+    text("sweepCount",state?.count ? "已选 "+state.count+" 个角度" : "");
+  }
+  function show(next) {
+    phase=next;
+    const live=phase==="live", busy=phase!=="idle";
+    page.busy(busy);
+    $("sweepRecord").hidden=live;$("sweepRecord").disabled=busy;
+    $("sweepImport").disabled=busy;$("sweepImport").hidden=live;
+    $("sweepFinish").hidden=!live;$("sweepFinish").disabled=!ok;
+    $("sweepStop").hidden=!busy || phase==="building";
+    $("sweepLens").disabled=busy;
+    $("sweepLens").setAttribute("aria-pressed",String(facing==="environment"));
+    text("sweepLensText",facing==="user" ? "前置自拍" : "后置由他人拍摄");
+    video.hidden=!live;$("sweepIdle").hidden=live;
+    $("sweepStage").classList.toggle("live",live);
+    if(!busy) {
+      text("sweepSignal","录一段转头视频，直接得到三维模型");
+      text("sweepHint",facing==="user" ? "固定手机，先看镜头，再慢慢向左、向右转头，最后抬头、低头。约 15 秒。" :
+        "请受拍者保持不动，由拍摄者拿着手机绕脸走半圈，再从高处和低处各拍一下。约 15 秒。");
+      gauge(null);
+    }
+  }
+  function off() {
+    release(media);media=null;
+    video.srcObject=null;video.classList.toggle("mirrored",false);
+  }
+  function stop() {token++;off();if(phase!=="idle") {page.voice.disable();show("idle");}}
+
+  async function build(sweep,buildFace,mine) {
+    const state=sweep.state();
+    if(!state.ready) throw Error(!state.count ? "没有找到清晰的人脸。请在光线均匀处重拍，让整张脸入镜。" :
+      !(Math.max(state.left,state.right)>=28) ? "转头角度不够。请从正面慢慢转向左右两侧，各至少 30°，再试一次。" :
+      "缺少"+(state.right<28?"左转":"右转")+"的画面。两侧都要转到，中间不要跳过。");
+    show("building");
+    text("sweepSignal","正在生成三维模型…");
+    const result=await buildFace(sweep.frames(),message=>{if(mine===token) text("sweepHint",message);},false);
+    if(mine!==token) return;
+    show("idle");
+    await page.present(result,"视频 · ");
+  }
+  // Every run owns a token. Stopping, leaving or hiding the page takes it away, and a late answer changes nothing.
+  async function run(work) {
+    if(phase!=="idle") return;
+    const mine=++token;
+    ok=enough=false;notice();
+    show("loading");
+    text("sweepSignal","正在准备识别组件…");text("sweepHint","首次使用需下载约 15 MB，之后会快很多。");
+    try {await work(mine);}
+    catch(e) {if(mine===token) {off();show("idle");notice(why(e));}}
+  }
+  const current=mine=>mine===token;
+
+  const record=()=>run(async mine=>{
+    const devices=navigator.mediaDevices;
+    if(!devices?.getUserMedia || !isSecureContext) throw Error("当前浏览器不支持相机。请使用 HTTPS 并允许相机权限，或导入视频。");
+    const loading=load();loading.catch(()=>{});
+    let camera;
+    try {camera=await openCamera(devices,facing,{active:()=>current(mine),size:HD});}
+    catch(e) {throw Error(cameraDenied(e) ? "相机访问被拒绝，请允许相机权限或导入视频。" : "无法打开相机。请检查设备，或导入视频。");}
+    if(!camera) return;
+    if(!current(mine)) {release(camera.media);return;}
+    media=camera.media;
+    camera.track.onended=()=>{if(current(mine)) {stop();notice("相机已断开，请重新录制。");}};
+    if(camera.camera.facing) facing=camera.camera.facing;
+    video.srcObject=media;video.classList.toggle("mirrored",facing==="user");
+    await video.play();
+    const {estimator,video:reader,buildFace}=await loading;
+    if(!current(mine)) return;
+    show("live");
+    const sweep=await reader.watchCamera(video,estimator,{live:()=>current(mine),finished:()=>enough,onLook(seen,state) {
+      ok=state.ready;$("sweepFinish").disabled=!ok;
+      gauge(state);
+      const next=advice(state,facing), lost=!seen.ok && seen.reasons?.[0];
+      text("sweepSignal",lost || next.title);
+      text("sweepHint",lost ? "" : next.tip);
+      page.voice.cue(lost ? page.cueFor(seen) : next.key);
+    }});
+    if(!sweep || !current(mine)) return;
+    off();
+    await build(sweep,buildFace,mine);
+  });
+
+  const read=file=>run(async mine=>{
+    const {estimator,video:reader,buildFace}=await load();
+    if(!current(mine)) return;
+    show("reading");
+    text("sweepSignal","正在从视频中挑选清晰的角度…");
+    const sweep=await reader.readVideo(file,estimator,{stopped:()=>!current(mine),onLook(done,state) {
+      if(!current(mine)) return;
+      gauge(state);text("sweepHint","已看完 "+Math.round(100*done)+"%");
+    }});
+    if(!sweep || !current(mine)) return;
+    await build(sweep,buildFace,mine);
+  });
+
+  $("sweepRecord").onclick=()=>page.authorize(()=>{if(!page.voice.on()) page.voice.toggle();record();},"允许使用相机");
+  $("sweepImport").onclick=()=>page.authorize(()=>$("sweepFile").click(),"选择视频");
+  $("sweepFile").onchange=()=>{
+    const [file]=$("sweepFile").files;
+    $("sweepFile").value="";
+    if(file && page.consented()) read(file);
+  };
+  $("sweepFinish").onclick=()=>{enough=true;$("sweepFinish").disabled=true;};
+  $("sweepStop").onclick=stop;
+  $("sweepLens").onclick=()=>{facing=facing==="user"?"environment":"user";show("idle");};
+  show("idle");
+  // Leaving the page ends filming; reading a file and building carry on.
+  return {hide(){if(phase==="live" || phase==="loading" && media) stop();},
+    stop,active:()=>phase!=="idle",
+    close(){stop();ready?.then(({estimator})=>estimator.close(),()=>{});ready=null;}};
+}

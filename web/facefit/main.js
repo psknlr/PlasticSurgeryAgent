@@ -1,6 +1,7 @@
 // Browser-only capture. JPEG pixels and result blobs stay in memory on this tab.
-import { createVoice, instruction, phrases } from "./voice.js";
-import { cameraDenied, openCamera, release } from "./camera.js";
+import { createVoice, instruction, phrases, poseCue } from "./voice.js?v=video1";
+import { cameraDenied, openCamera, release } from "./camera.js?v=video1";
+import { createSweepPanel } from "./sweep_panel.js?v=video1";
 
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value || ""; };
@@ -156,7 +157,7 @@ async function demoPhoto(row,min) {
   } finally { bitmap.close(); canvas.width=canvas.height=0; }
 }
 
-export function main(createSession) {
+export function main(createSession, sweepTools) {
   let app=createSession("quick"), state=app.state(), index=0, mesh=null;
   let sampleMode=false, consent=false, waiting=false, busy=false, cancel=false, selected=false, sessionOpen=true;
   let epoch=0, stream=null, timer, history=[], cooldown=0, last=null, result=null, dispose=null;
@@ -164,12 +165,14 @@ export function main(createSession) {
   let automatic=true, misses=0;
   // Whether the detector has answered in this session: its first load takes a moment, later frames do not.
   let seen=false;
+  // The page opens on the video tab; the two photograph modes keep their session underneath it.
+  let filming=true, sweepBusy=false;
   const video=$("video"), dialog=$("confirm");
   let preference="user", camera=null, changing=false;
   const shotCameras=new Map();
   const pinned=()=>state.mode==="full" ? shotCameras.values().next().value : null;
   const lensName=side=>side==="user" ? "前置" : side==="environment" ? "后置" : "系统";
-  const locked=()=>busy || waiting || dialog.open;
+  const locked=()=>busy || waiting || sweepBusy || dialog.open;
   const active=()=>state.targets[index];
   const minSide=()=>state.mode === "quick" ? 540 : 960;
   const saved=()=>state.shots[active().id];
@@ -206,7 +209,7 @@ export function main(createSession) {
 
   function authorize(action,label) {
     if (consent) { action(); return; }
-    ask("使用面部照片前","照片和模型仅在本页处理，不上传到服务器。刷新或关闭页面会清空进度，请及时保存需要的结果。",label,action,true);
+    ask("使用面部照片前","照片、视频和模型仅在本页处理，不上传到服务器，也不保存录像。刷新或关闭页面会清空进度，请及时保存需要的结果。",label,action,true);
   }
 
   function notice(value="",good=false) {
@@ -225,13 +228,20 @@ export function main(createSession) {
 
   function back() {
     dispose?.(); dispose=null;
-    $("model").replaceChildren(); $("review").hidden=true; $("captureArea").hidden=false; $("tabs").hidden=false;
-    drawTarget(mesh,active());
+    $("model").replaceChildren(); $("review").hidden=true; $("tabs").hidden=false;
+    $("captureArea").hidden=filming; $("sweepArea").hidden=!filming;
+    if (!filming) drawTarget(mesh,active());
   }
 
   function invalidate() {
     result=null; clearLink("save"); clearLink("saveZip"); $("saveZip").hidden=true;
     progress();
+  }
+
+  // To and from the video tab nothing is cleared: photographs already taken wait in their own tab.
+  function film(on) {
+    if (locked() || filming===on) return;
+    filming=on; stop(); back(); render();
   }
 
   function switchMode(mode) {
@@ -257,7 +267,9 @@ export function main(createSession) {
       $(id).setAttribute("aria-pressed",String(selectedLens===lens));
       $(id).disabled=disabled || sampleMode || !!pin;
     }
-    for (const id of ["quick","full","import","remove"]) $(id).disabled=disabled;
+    $("sweep").disabled=disabled || sweepBusy;
+    for (const id of ["quick","full","import","remove"]) $(id).disabled=disabled || sweepBusy;
+    $("reset").hidden=filming;
     $("reset").disabled=disabled || (!consent && !sampleMode && !Object.keys(state.shots).length);
     $("voice").hidden=sampleMode;
     $("sample").disabled=disabled;
@@ -337,12 +349,13 @@ export function main(createSession) {
 
   function render() {
     const t=active(), count=Object.keys(state.shots).length, quick=state.mode==="quick";
-    $("quick").setAttribute("aria-pressed",String(quick));
-    $("full").setAttribute("aria-pressed",String(!quick));
+    $("sweep").setAttribute("aria-pressed",String(filming));
+    $("quick").setAttribute("aria-pressed",String(!filming && quick));
+    $("full").setAttribute("aria-pressed",String(!filming && !quick));
     text("count",count+" / "+state.targets.length+" 张");
     $("bar").style.width=100*count/state.targets.length+"%";
     $("workstation").hidden=quick;
-    text("modeGuide",quick ? "固定手机，按自己的左右方向转脸。绿框出现时保持不动。" : "头部、标定卡与检验条保持不动，由拍摄者移动相机。");
+    text("modeGuide",filming ? "录一段转头视频，或导入已有视频，自动选帧并建模。" : quick ? "固定手机，按自己的左右方向转脸。绿框出现时保持不动。" : "头部、标定卡与检验条保持不动，由拍摄者移动相机。");
     text("order",quick ? "先拍正面，再向自己的左、右两侧各转脸约 30°，至少 3 张。可继续补拍至 9 张。" :
       "头部、标定卡与检验条保持不动，移动相机。低位从 1 到 12，平视反向，高位再从 1 到 12。另拍 3 张核验照。");
     text("poseTitle",quick ? "面部朝向" : "相机方位");
@@ -403,7 +416,7 @@ export function main(createSession) {
     if (!still.hidden) still.src=URL.createObjectURL(saved().blob);
     video.hidden=!stream;
     $("head").hidden=!!stream || !still.hidden;
-    if (!$("head").hidden) drawTarget(mesh,t);
+    if (!filming && !$("head").hidden) drawTarget(mesh,t);
     $("stage").classList.toggle("live",!!stream);
     text("mode",stream ? (camera?.facing==="user" ? "前置 · 镜像预览" : lensName(camera?.facing)+"相机") : saved() ? "本机照片" : "角度示意");
     text("pixel",stream ? video.videoWidth+" × "+video.videoHeight : saved() ? saved().width+" × "+saved().height : "");
@@ -598,6 +611,27 @@ export function main(createSession) {
     }
   }
 
+  // The one preview, for a set of photographs and for a video.
+  async function present({glb,stats},origin="") {
+    if (!sessionOpen) return;
+    clearLink("save");
+    $("save").href=URL.createObjectURL(glb);
+    text("details",origin+stats.views+(filming ? " 个角度 · " : " 张拟合照 · ")+
+      (stats.refined ? "已按皮肤细节校正，"+Math.round(100*stats.supported)+"% 的表面有多角度依据" :
+        "仅按面部特征点拟合，形状较粗略，建议补充角度后重建")+
+      (stats.usedPrior?" · 已应用统计先验":stats.priorRequested?" · 统计先验未采用":"")+(stats.experiment?"":" · 形变模型未加载"));
+    $("tabs").hidden=true; $("captureArea").hidden=$("sweepArea").hidden=true; $("review").hidden=false;
+    $("review").scrollIntoView?.({block:"start"});
+    $("modelError").hidden=true; $("back").disabled=true;
+    try {
+      const {showModel}=await import("./viewer.js?v=video1");
+      dispose=await showModel($("model"),glb,stats);
+    } catch {
+      text("modelError","无法在本机渲染。请使用支持 WebGL 2 的浏览器，或下载 GLB 查看。");
+      $("modelError").hidden=false;
+    } finally { $("back").disabled=false; }
+  }
+
   async function build(archive=false) {
     if (locked() || (archive ? !state.exportReady : !state.ready)) return;
     stop(); busy=true; controls(); notice();
@@ -614,22 +648,8 @@ export function main(createSession) {
         if (!result) {
           result=await app.build(progress,$("usePrior").checked);
           if (!sessionOpen) return;
-          $("save").href=URL.createObjectURL(result.glb);
         }
-        const {glb,stats}=result;
-        text("details",(sampleMode ? "公开头模 · 缩略图体验 · " : "")+stats.views+" 张拟合照 · "+stats.vertices.toLocaleString("zh-CN")+" 个顶点 · "+stats.triangles.toLocaleString("zh-CN")+" 个三角面"+
-          (stats.usedPrior?" · 已应用统计先验":stats.priorRequested?" · 已回退到原拟合":" · 原拟合")+
-          (stats.experiment?"":" · 形变模型未加载"));
-        $("tabs").hidden=true; $("captureArea").hidden=true; $("review").hidden=false;
-        $("review").scrollIntoView({block:"start"});
-        $("modelError").hidden=true; $("back").disabled=true;
-        try {
-          const {showModel}=await import("./viewer.js?v=shape1");
-          dispose=await showModel($("model"),glb,stats);
-        } catch {
-          text("modelError","无法在本机渲染。请使用支持 WebGL 2 的浏览器，或下载 GLB 查看。");
-          $("modelError").hidden=false;
-        } finally { $("back").disabled=false; }
+        await present(result,sampleMode ? "公开头模 · 缩略图体验 · " : "");
         progress();
       }
     } catch(e) { progress(error(e)); }
@@ -657,8 +677,9 @@ export function main(createSession) {
     } finally { busy=false; controls(); }
   }
   $("sample").onclick=sample;
-  $("quick").onclick=()=>{ if (state.mode!=="quick") switchMode("quick"); };
-  $("full").onclick=()=>{ if (state.mode!=="full") switchMode("full"); };
+  $("sweep").onclick=()=>film(true);
+  $("quick").onclick=()=>{ film(false); if (state.mode!=="quick") switchMode("quick"); };
+  $("full").onclick=()=>{ film(false); if (state.mode!=="full") switchMode("full"); };
   $("reset").onclick=()=>switchMode(state.mode);
   $("capture").onclick=()=>{
     if (!stream) authorize(start,"允许使用相机");
@@ -693,28 +714,31 @@ export function main(createSession) {
   $("usePrior").onchange=()=>{invalidate();controls();};
   $("build").onclick=()=>build();
   $("archive").onclick=()=>build(true);
-  $("back").onclick=()=>{ back(); $("captureArea").scrollIntoView({block:"start"}); };
+  $("back").onclick=()=>{ back(); $(filming ? "sweepArea" : "captureArea").scrollIntoView({block:"start"}); };
   document.addEventListener("visibilitychange",()=>{
     if (!document.hidden) return;
     voice.disable();
     if (stream || waiting) stop();
+    sweeper.hide();
   });
   window.addEventListener("pagehide",()=>{
-    sessionOpen=false; voice.disable(); stop(); dispose?.(); invalidate(); app.close();
+    sessionOpen=false; voice.disable(); stop(); sweeper.close(); dispose?.(); invalidate(); app.close();
     if ($("still").hasAttribute("src")) URL.revokeObjectURL($("still").src);
   });
   window.addEventListener("pageshow",e=>{ if (e.persisted) location.reload(); });
   video.onloadeddata=controls;
   video.onresize=()=>{ if (stream) {text("pixel",video.videoWidth+" × "+video.videoHeight);box();} };
-  new ResizeObserver(()=>{ box(); if (!$("head").hidden) drawTarget(mesh,active()); }).observe($("stage"));
+  new ResizeObserver(()=>{ box(); if (!filming && !$("head").hidden) drawTarget(mesh,active()); }).observe($("stage"));
+  const sweeper=createSweepPanel($,{authorize,present,voice,consented:()=>consent,cueFor:seen=>poseCue(seen,false,true),
+    busy:on=>{ if (sweepBusy!==on) { sweepBusy=on; controls(); } }},sweepTools);
   $("boot").hidden=true; $("studio").hidden=false;
   render();
   fetch(new URL("./canonical_face.json",import.meta.url),{mode:"same-origin",redirect:"error"})
-    .then(r=>r.json()).then(m=>{ mesh=m; drawTarget(mesh,active()); }).catch(()=>{});
+    .then(r=>r.json()).then(m=>{ mesh=m; if (!filming) drawTarget(mesh,active()); }).catch(()=>{});
 }
 
 if (typeof document!=="undefined") {
-  import("./backend.js?v=shape1").then(({createSession})=>main(createSession)).catch(()=>{
+  import("./backend.js?v=video1").then(({createSession})=>main(createSession)).catch(()=>{
     $("studio").hidden=true; $("boot").hidden=false;
     text("boot","无法加载采集工具。请用新版浏览器刷新重试，也可先查看示例回放与拍摄指南。");
   });

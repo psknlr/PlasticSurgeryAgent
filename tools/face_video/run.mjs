@@ -1,0 +1,69 @@
+// Run the page's own reconstruction on a rendered video, in Node.
+//   node tools/face_video/run.mjs DIR [--stills N] [--fps-look 7] [--root REPO]
+// DIR holds video.mp4, truth.json (render.py) and landmarks.json (detect.py). Frames are picked by the page's
+// sweep.js, or, with --stills, are the N photographs its guided mode would take. Writes DIR/<method>.json (the mesh)
+// and DIR/<method>.png (its texture) and prints what it cost. ffmpeg only decodes the frames that are used.
+import {readFileSync,writeFileSync} from "node:fs";
+import {execFileSync} from "node:child_process";
+import {parseArgs} from "node:util";
+import {estimatePose,prepareModel,quality} from "../../web/facefit/pose.js";
+import {createSweep} from "../../web/facefit/sweep.js";
+import {targets} from "../../web/facefit/policy.js";
+import {faceWindow} from "../../web/facefit/crop.js";
+import {reconstruct} from "../../web/facefit/reconstruct.js";
+
+const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},look:{type:"string",default:"7"}}});
+const read=p=>JSON.parse(readFileSync(p,"utf8"));
+const model=read(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url));
+const weights=read(new URL("../../web/facefit/shape_prior.json",import.meta.url));
+const lm=read(dir+"/landmarks.json"), {width:W,height:H,fps}=lm, prepared=prepareModel(model);
+
+function decode(ids) {
+  const sorted=[...new Set(ids)].sort((a,b)=>a-b);
+  const raw=execFileSync("ffmpeg",["-loglevel","error","-i",dir+"/video.mp4","-vf",
+    `select='${sorted.map(i=>`eq(n\\,${i})`).join("+")}'`,"-fps_mode","passthrough","-f","rawvideo","-pix_fmt","rgba","-"],{maxBuffer:2**32});
+  return i=>raw.subarray(4*W*H*sorted.indexOf(i),4*W*H*(sorted.indexOf(i)+1));
+}
+function cut(rgba,box) {
+  const w=box.x1-box.x0,h=box.y1-box.y0,data=new Uint8Array(4*w*h);
+  for(let y=0;y<h;y++) data.set(rgba.subarray(4*((box.y0+y)*W+box.x0),4*((box.y0+y)*W+box.x1)),4*y*w);
+  return {data,width:w,height:h,x0:box.x0,y0:box.y0,scale:1};
+}
+const views=lm.frames.map((f,i)=>{
+  if(!f) return null;
+  const landmarks=f.map(([x,y])=>({x,y})), pose=estimatePose(prepared,landmarks,W,H);
+  return pose && {i,time:1000*i/fps,...pose,landmarks,width:W,height:H,role:"capture"};
+}).filter(Boolean);
+let picked;
+if(o.stills) {
+  picked=[];
+  for(const t of targets("quick").slice(0,Number(o.stills))) {
+    const far=v=>Math.hypot(v.yaw-t.yaw,v.pitch-t.pitch);
+    const best=views.filter(v=>Math.abs(v.yaw-t.yaw)<=t.tol_yaw && Math.abs(v.pitch-t.pitch)<=t.tol_pitch && !picked.includes(v))
+      .sort((a,b)=>far(a)-far(b))[0];
+    if(best) picked.push(best);
+  }
+} else {
+  const every=Math.max(1,Math.round(fps/Number(o.look))), looks=views.filter(v=>v.i%every===0), get=decode(looks.map(v=>v.i));
+  const sweep=createSweep(), W0=240,H0=288;
+  for(const v of looks) {
+    // The page's own sharpness measure, on its 240 x 288 tile (nearest samples here, the canvas's filter there).
+    const rgba=get(v.i),x=v.landmarks.slice(0,468).map(p=>p.x*W),y=v.landmarks.slice(0,468).map(p=>p.y*H);
+    const l=Math.min(...x),t=Math.min(...y),w=Math.max(...x)-l,h=Math.max(...y)-t,tile=new Uint8Array(4*W0*H0);
+    for(let r=0;r<H0;r++) for(let c=0;c<W0;c++) {
+      const s=4*(Math.floor(t+(r+.5)*h/H0)*W+Math.floor(l+(c+.5)*w/W0));
+      tile.set(rgba.subarray(s,s+4),4*(r*W0+c));
+    }
+    sweep.offer({...v,sharpness:quality(tile).detail});
+  }
+  picked=sweep.frames();
+  console.log(JSON.stringify({looks:looks.length,kept:picked.length,...sweep.state()}));
+}
+const get=decode(picked.map(v=>v.i));
+const frames=picked.map(v=>({...v,crop:cut(get(v.i),faceWindow(v.landmarks,W,H,Infinity))}));
+const {dense,texture,stats}=await reconstruct({model,weights,frames,usePrior:false});
+const name=o.stills?"stills"+o.stills:"video";
+writeFileSync(`${dir}/${name}.json`,JSON.stringify({positions:dense.positions,triangles:dense.triangles}));
+execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s","1024x1024","-i","-",`${dir}/${name}.png`],{input:Buffer.from(texture.pixels)});
+delete stats.experiment;
+console.log(JSON.stringify({run:name,frames:picked.length,...stats,trueFocal:read(dir+"/truth.json").focal/H}));

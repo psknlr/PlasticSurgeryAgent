@@ -45,6 +45,8 @@ CODE = (
     "main.js", "pixels.js", "policy.js", "pose.js", "viewer.js", "sample.html", "sample.js",
     "style.css", "credits.txt", "voice.js", "voice_clips.js",
     "shape.js", "shape_prior.json", "generator.html", "generator.js",
+    "surface.js", "photometric.js", "crop.js", "reconstruct.js", "reconstruct_worker.js",
+    "sweep.js", "video.js", "sweep_panel.js",
 )
 ASSETS = {
     "face_landmarker.task", "guide.pdf", "sample.glb", "sample-views.json", "vision_bundle.mjs",

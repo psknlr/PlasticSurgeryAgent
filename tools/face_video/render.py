@@ -104,17 +104,21 @@ def path(motion: str, count: int, rng, aim):
 STATE = {}
 
 
-def setup(variant, motion, focal, seed, k1):
+def setup(variant, motion, focal, seed, k1, move, dim, clutter):
     V, F, uv, tip = load_head(variant)
     tex = lambda name: cv2.imread(str(HEAD / name)).astype(np.float32) / 255
     rng = np.random.default_rng(seed + 999)
     wall = cv2.resize(rng.random((18, 12, 3)).astype(np.float32), (W, H), interpolation=cv2.INTER_CUBIC)
+    if clutter:  # a shelf's worth of hard edges behind the head, some of them the colour of skin
+        for _ in range(260):
+            x, y, w, h = rng.integers([0, 0, 15, 15], [W, H, 220, 160])
+            wall[y:y + h, x:x + w] = rng.choice([rng.random(3) * 3 - 1, [.1, .6, 1.4]])
     N = normals(V, F)
     e1, e2 = V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]
     d1, d2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
     det = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
     det = np.where(abs(det) < 1e-12, 1e-12, det)[:, None]
-    STATE.update(V=V, F=F, uv=uv, N=N, T=(e1 * d2[:, 1:] - e2 * d1[:, 1:]) / det, motion=motion,
+    STATE.update(V=V, tip=tip, move=move, dim=dim, F=F, uv=uv, N=N, T=(e1 * d2[:, 1:] - e2 * d1[:, 1:]) / det, motion=motion,
                  color=isp.srgb_to_linear(tex("Map-COL.jpg") * np.array(TONE[variant], np.float32)),
                  bump=tex("Infinite-Level_02_Tangent_SmoothUV.jpg")[..., ::-1] * 2 - 1,
                  spec=tex("Map-SPEC.jpg")[..., 0], wall=.3 + .12 * np.clip(wall, 0, 1),
@@ -124,8 +128,12 @@ def setup(variant, motion, focal, seed, k1):
 
 def frame(job):
     k, (R, t), speed = job
-    s, cam = STATE, STATE["cam"]
-    xy, z = cam.project(R, t, s["V"])
+    s, cam, V = STATE, STATE["cam"], STATE["V"]
+    if s["move"]:  # lips and jaw that do not keep still
+        d = V - s["tip"]
+        jaw = np.exp(-((d - [0, -55, -20]) ** 2 / [30 ** 2, 24 ** 2, 40 ** 2]).sum(1))
+        V = V + s["move"] * jaw[:, None] * [.3 * np.sin(k / 5.1), -abs(np.sin(k / 7.3)), .2 * np.sin(k / 3.7)]
+    xy, z = cam.project(R, t, V)
     ras = rasterize(xy, z, s["F"], W, H, cull=-1)
     img = s["wall"].copy()
     ys, xs = np.nonzero(ras.mask)
@@ -168,7 +176,7 @@ def frame(job):
         img = cv2.filter2D(img, -1, isp.motion_kernel(length, float(np.arctan2(speed[1], speed[0]))),
                            borderType=cv2.BORDER_REFLECT)
     img = img * 2 ** (.10 * np.sin(k / 17 + s["seed"]))
-    img += rng.normal(0, 1, img.shape).astype(np.float32) * np.sqrt(.014 ** 2 * np.clip(img, 0, None) + .004 ** 2)
+    img += s["dim"] * rng.normal(0, 1, img.shape).astype(np.float32) * np.sqrt(.014 ** 2 * np.clip(img, 0, None) + .004 ** 2)
     return np.clip(isp.linear_to_srgb(img) * 255 + .5, 0, 255).astype(np.uint8).tobytes()
 
 
@@ -181,6 +189,9 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--focal", type=float, default=1420, help="pixels; a phone's video is roughly 1200 to 1700 here")
     p.add_argument("--k1", type=float, default=-.02)
+    p.add_argument("--move", type=float, default=0, help="millimetres the lips and jaw move meanwhile")
+    p.add_argument("--dim", type=float, default=1, help="sensor noise, times the default: 3 is a dim room")
+    p.add_argument("--clutter", action="store_true", help="hard edges behind the head")
     p.add_argument("--seconds", type=float, default=13)
     p.add_argument("--fps", type=int, default=15)
     p.add_argument("--jobs", type=int, default=4)
@@ -197,7 +208,7 @@ def main() -> None:
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(a.fps),
          "-i", "-", "-c:v", "libx264", "-preset", "medium", "-b:v", f"{a.fps * 0.4:.1f}M", "-g", str(a.fps),
          "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(a.out / "video.mp4")], stdin=subprocess.PIPE)
-    with ProcessPoolExecutor(a.jobs, initializer=setup, initargs=(a.head, a.motion, a.focal, a.seed, a.k1)) as pool:
+    with ProcessPoolExecutor(a.jobs, initializer=setup, initargs=(a.head, a.motion, a.focal, a.seed, a.k1, a.move, a.dim, a.clutter)) as pool:
         for data in pool.map(frame, [(k, poses[k], speeds[k]) for k in range(count)]):
             encoder.stdin.write(data)
     encoder.stdin.close()
@@ -205,7 +216,7 @@ def main() -> None:
         raise SystemExit("ffmpeg failed")
     np.savez_compressed(a.out / "truth.npz", vertices=V.astype("<f4"), triangles=F.astype("<i4"), tip=tip)
     (a.out / "truth.json").write_text(json.dumps({
-        "head": a.head, "motion": a.motion, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
+        "head": a.head, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
         "focal": a.focal, "k1": a.k1, "yaw": yaw.round(3).tolist(), "pitch": pitch.round(3).tolist(),
         "frames": [{"R": R.round(8).tolist(), "t": t.round(5).tolist()} for R, t in poses]}))
     print(a.out, count, "frames")

@@ -241,7 +241,7 @@ export function main(createSession, sweepTools) {
   // To and from the video tab nothing is cleared: photographs already taken wait in their own tab.
   function film(on) {
     if (locked() || filming===on) return;
-    filming=on; stop(); back(); render();
+    filming=on; voice.disable(); stop(); back(); render();
   }
 
   function switchMode(mode) {

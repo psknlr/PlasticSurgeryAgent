@@ -27,7 +27,9 @@ export function createSweepPanel($,page,tools=loadTools) {
   let phase="idle", token=0, facing="user", media=null, enough=false, ready=null, ok=false;
   const text=(id,v)=>{$(id).textContent=v||"";};
   const video=$("sweepVideo");
-  const load=()=>ready??=tools().catch(e=>{ready=null;throw e;});
+  const load=()=>ready??=tools().catch(()=>{
+    ready=null;throw Error("无法加载本机识别组件。请确认网络畅通，使用新版 Chrome、Safari 或 Edge 后重试。");
+  });
 
   function notice(message="") {$("sweepNotice").hidden=!message;text("sweepNotice",message);}
   function gauge(state) {

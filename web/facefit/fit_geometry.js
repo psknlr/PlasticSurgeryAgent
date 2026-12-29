@@ -115,9 +115,10 @@ function optimise(cam, vertices, N, anchors, steps) {
   cam.pitch=Math.atan2(centre[1],Math.hypot(centre[0],centre[2]))*180/Math.PI;
 }
 
+const usable=x=>x.error < .7 && Math.abs(x.angle)<96 && Math.abs(x.pitch)<52;
 function distributed(views) {
   const selected=[];
-  for (const v of views.filter(x => x.error < .7 && Math.abs(x.angle)<96 && Math.abs(x.pitch)<52)
+  for (const v of views.filter(usable)
     .sort((a,b)=>a.error-b.error)) {
     if (!selected.some(a=>Math.hypot(a.angle-v.angle,a.pitch-v.pitch)<4)) selected.push(v);
   }
@@ -209,6 +210,7 @@ export function fitViews(model,frames,prior=null) {
   const neighbours=base.map(()=>new Set());
   for(const tri of triangles) for(const i of tri) for(const j of tri) if (i!==j) neighbours[i].add(j);
   let p=base, cams=frames.filter(x=>x.role==="capture").map(x=>camera(x,base));
+  const everyone=cams;
   if (cams.length < 3) throw Error("至少需要三张拟合照片，另拍的核验照不会用于建模。");
   for (let round=0;round<5;round++) {
     const N=normals(p,triangles);
@@ -228,6 +230,13 @@ export function fitViews(model,frames,prior=null) {
       });
       p=regularise(base,triangles,prior?total:step);
     }
+  }
+  // The landmarks' shape came from views at least 4 degrees apart, so that a head held still does not count for more
+  // than a head seen once. The views between them are placed on that shape, for the matching of the skin that follows.
+  const kept=new Set(cams), last=normals(p,triangles);
+  for (const c of everyone) if (!kept.has(c)) {
+    try {optimise(c,p,last,anchors,8);} catch {continue;}
+    if (usable(c)) cams.push(c);
   }
   // In-sample residual on the cage in original image pixels, not an accuracy
   // estimate for the dense, smoothed geometry or any held-out cameras.

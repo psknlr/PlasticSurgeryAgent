@@ -3,7 +3,7 @@
 // spread directions, every pixel is tried at a range of depths about a plain head; at the right one, the neighbouring
 // pictures look the same there. Depths that a second direction confirms are kept as points with a normal and a colour.
 import {lens,place,depthMap} from "./hair.js?v=sides1";
-import {head,finder,ease,skin} from "./head.js?v=sides1";
+import {head,finder,ease,mix,skin} from "./head.js?v=sides1";
 import {follow,neighbours,vertexNormals} from "./surface.js?v=sides1";
 
 const OFF=.07;                                         // how far in cast from the face something may be and still be skin
@@ -293,6 +293,24 @@ const bent=(e,mid,B,u,out)=>{
   }
 };
 
+/** Keeps an ear from being pressed flat or drawn long: in no direction may it be smaller or larger than the generic one
+ * beyond what people's ears are. B: the bend, changed in place. */
+export function keepFull(B,least=.68,most=1.5) {
+  const A=[0,1,2].map(r=>[B[M*r],B[M*r+1],B[M*r+2]]), S=[0,1,2].map(i=>[0,1,2].map(j=>A[0][i]*A[0][j]+A[1][i]*A[1][j]+A[2][i]*A[2][j])), V=[[1,0,0],[0,1,0],[0,0,1]];
+  for(let sweep=0;sweep<12;sweep++) for(const [i,j] of [[0,1],[0,2],[1,2]]) {           // Jacobi's rotations
+    if(Math.abs(S[i][j])<1e-12) continue;
+    const f=.5*Math.atan2(2*S[i][j],S[i][i]-S[j][j]),c=Math.cos(f),s=Math.sin(f);
+    for(let k=0;k<3;k++) {const a=S[k][i],b=S[k][j];S[k][i]=c*a+s*b;S[k][j]=c*b-s*a;}
+    for(let k=0;k<3;k++) {const a=S[i][k],b=S[j][k];S[i][k]=c*a+s*b;S[j][k]=c*b-s*a;}
+    for(let k=0;k<3;k++) {const a=V[k][i],b=V[k][j];V[k][i]=c*a+s*b;V[k][j]=c*b-s*a;}
+  }
+  const size=[0,1,2].map(i=>Math.sqrt(Math.max(1e-9,S[i][i])));
+  const to=size.map(v=>Math.max(least,Math.min(most,v))/v);
+  if(to.every(v=>v===1)) return;
+  const W=[0,1,2].map(i=>[0,1,2].map(j=>V[i][0]*to[0]*V[j][0]+V[i][1]*to[1]*V[j][1]+V[i][2]*to[2]*V[j][2]));
+  for(let r=0;r<3;r++) for(let c=0;c<3;c++) B[M*r+c]=A[r][0]*W[0][c]+A[r][1]*W[1][c]+A[r][2]*W[2][c];
+}
+
 /** Bends a joined plain head to the points found beside the face. bust: makeBust's, with a face; cloud: merge's; u: a
  * centimetre. Resolves to {positions, seen: how surely each corner was found (0 to 1), ears: whether each was}. */
 export function bend(bust,cloud,u,haired=false) {
@@ -379,6 +397,7 @@ export function bend(bust,cloud,u,haired=false) {
         }
         const step=solve(H,g,n1);
         for(let r=0;r<3;r++) for(let c=0;c<m1;c++) B[M*r+c]+=step[m1*r+c];
+        if(it>8) keepFull(B);
         put();
       }
       for(let a=0;a<half;a++) {
@@ -431,6 +450,70 @@ export function bend(bust,cloud,u,haired=false) {
   return {positions:Float32Array.from(out),seen,ears};
 }
 
+/** The colours of the ears, the neck and the sides of the head as the views show them, on the finished head: a flat array
+ * [r,g,b,sure] by corner, 0 to 1. Each view is first brought to the light of the face's own texture, `tone(landmark)`;
+ * what hair, a collar or the face covers is left out. `solids`: [{positions,triangles}] that may hide the skin. */
+export function colourBeside(views,bust,face,solids,tone,u) {
+  const {positions:p,normals:N,all}=bust, n=p.length/3, sum=new Float64Array(5*n), at=[0,0,0], c2=[0,0], looks=[];
+  const fN=vertexNormals(face.positions,face.triangles);
+  for(const v of views) {
+    if(Math.abs(v.pitch)>32) continue;
+    const c=lens(v),{data,width:w,height:h}=v.picture, eye=[0,1,2].map(a=>c.d*c.view[a]-c.tx*c.right[a]-c.ty*c.up[a]);
+    const depth=[{positions:p,triangles:all},face,...solids].map(m=>depthMap(c,m.positions,m.triangles,w,h,1).data), own=depth[0].slice();
+    for(const d of depth.slice(1)) for(let i=0;i<own.length;i++) if(d[i]<own[i]) own[i]=d[i];
+    const cosAt=(q,m,i)=>{const x=eye[0]-q[3*i],y=eye[1]-q[3*i+1],z=eye[2]-q[3*i+2];return (x*m[3*i]+y*m[3*i+1]+z*m[3*i+2])/Math.hypot(x,y,z);};
+    const rates=[[],[],[]];
+    for(let i=0;i<468;i++) {
+      if(cosAt(face.positions,fN,i)<.45) continue;
+      place(c,face.positions[3*i],face.positions[3*i+1],face.positions[3*i+2],at);
+      const x=Math.round(at[0]),y=Math.round(at[1]);if(x<1||y<1||x>=w-1||y>=h-1||v.mask[y*w+x]>40||at[2]>own[y*w+x]+.3*u) continue;
+      const k=4*(y*w+x),t=tone(i);for(let r=0;r<3;r++) rates[r].push((t[r]*255+4)/(data[k+r]+4));
+    }
+    if(rates[0].length<40) continue;
+    const gain=rates.map(l=>l.sort((a,b)=>a-b)[l.length>>1]), usualCast=usual(v.picture,i=>depth[1][i]<Infinity && depth[1][i]<=depth[0][i]+.3*u && v.mask[i]<40);
+    looks.push({v,c,own,gain,cosAt,usualCast,data,w,h});
+  }
+  if(looks.length<5) return null;
+  // Twice: the second time what differs much from the rest (a strand, a glint, a shadow that wandered) counts for little.
+  const mean=new Float32Array(4*n);
+  for(let round=0;round<2;round++) {
+    sum.fill(0);
+    for(const {v,c,own,gain,cosAt,usualCast,data,w,h} of looks) for(let i=0;i<n;i++) {
+      if(bust.under[i] && bust.drop[i]) continue;
+      const cos=cosAt(p,N,i);if(cos<.3) continue;
+      place(c,p[3*i],p[3*i+1],p[3*i+2],at);
+      const x=Math.floor(at[0]),y=Math.floor(at[1]);if(x<5||y<5||x>=w-6||y>=h-6) continue;
+      const o=y*w+x, ear=i>=bust.first;
+      if(own[o-5]===Infinity || own[o+5]===Infinity || own[o-4*w]===Infinity || own[o+4*w]===Infinity) continue;      // the background shines in
+      if(at[2]>Math.max(own[o],own[o+1],own[o+w],own[o+w+1])+(ear ? .12 : .3)*u) continue;
+      if(Math.max(v.mask[o],v.mask[o-2],v.mask[o+2],v.mask[o-2*w],v.mask[o+2*w])>(ear ? 110 : 70)) continue;
+      if(usualCast && cast(data,4*o,c2)>60 && Math.hypot(c2[0]-usualCast[0],c2[1]-usualCast[1])>OFF) continue;
+      const fx=at[0]-x,fy=at[1]-y,e=[0,1,2].map(r=>gain[r]*((1-fy)*((1-fx)*data[4*o+r]+fx*data[4*o+4+r])+fy*((1-fx)*data[4*(o+w)+r]+fx*data[4*(o+w)+4+r]))/255);
+      let g=cos**3;
+      if(round) {const d=Math.hypot(e[0]-mean[4*i],e[1]-mean[4*i+1],e[2]-mean[4*i+2]);g/=1+(d/.09)**2;}
+      for(let r=0;r<3;r++) sum[5*i+r]+=g*e[r];sum[5*i+3]+=g;sum[5*i+4]++;
+    }
+    for(let i=0;i<n;i++) {const m=sum[5*i+3];for(let r=0;r<3;r++) mean[4*i+r]=m ? sum[5*i+r]/m : 0;mean[4*i+3]=sum[5*i+4]>1 ? ease(.05,.7,m) : 0;}
+  }
+  return mean;
+}
+/** Lets the colours that were seen run on over a surface to where none were: how far they are from the `plain` ones is
+ * carried on from corner to corner and fades slowly. ring: surface.js's; seen: [r,g,b,sure] by corner. */
+export function runOn(seen,plain,ring,rounds=260) {
+  const n=ring.start.length-1, rate=(i,r)=>Math.max(.3,Math.min(3,(seen[4*i+r]+.02)/(plain[3*i+r]+.02)));
+  const known=Float32Array.from({length:3*n},(_,k)=>seen[4*(k/3|0)+3]>0 ? rate(k/3|0,k%3) : 1);let c=known.slice();
+  for(let round=0;round<rounds;round++) {
+    const next=c.slice();
+    for(let i=0;i<n;i++) {
+      const w=6*seen[4*i+3];
+      for(let r=0;r<3;r++) {let m=0;for(let a=ring.start[i];a<ring.start[i+1];a++) m+=ring.weight[a]*c[3*ring.index[a]+r];
+        next[3*i+r]=(w*known[3*i+r]+m+.004)/(w+1.004);}
+    }
+    c=next;
+  }
+  return c.map((v,k)=>{const i=k/3|0,w=seen[4*i+3];return Math.min(1,mix(v*(plain[k]+.02)-.02,seen[4*i+k%3],.8*w));});
+}
+
 /** What wholeHead asks for: bends its joined plain head to what the views show. Returns null when they show nothing.
  * Resolves to {positions, seen, measured: {left, right (the person's own), neck: the share of its front and sides}}. */
 export function measureSides(views,haired) {
@@ -444,5 +527,21 @@ export function measureSides(views,haired) {
     let all=0,found=0;
     for(let i=0;i<bust.first;i++) if(!bust.under[i] && p[3*i+1]<-5 && p[3*i+1]>-14 && n[3*i+2]>-.3) {all++;found+=seen[i];}
     return {positions,seen,measured:{left,right,neck:Math.round(100*found/all)/100}};
+  };
+}
+
+/** What wholeHead asks for next: paints its head with the views' own colours, in place. */
+export function colourSides(views) {
+  return (bust,face,solids,tone,u)=>{
+    if(views.length<8) return;
+    const seen=colourBeside(views,bust,face,solids,tone,u);if(!seen) return;
+    const n=bust.positions.length/3,{first,cover,dye,colors,seen:shaped}=bust, plain=Float32Array.from(colors);
+    for(let i=0;i<n;i++) if(cover[i]>0) {                 // the skin under the dye is not known, and asks nobody
+      const w=Math.min(.98,cover[i]);for(let r=0;r<3;r++) plain[3*i+r]=Math.max(0,(colors[3*i+r]-.72*w*dye[3*i+r])/(1-w));}
+    // An ear whose shape was not found is not where the pictures show one.
+    for(let i=first;i<n;i++) if(!(shaped[i]>0)) seen[4*i+3]=0;
+    for(let i=0;i<n;i++) if(cover[i]) cover[i]*=1-ease(.1,.6,seen[4*i+3]);   // bare skin was seen there
+    const done=runOn(seen,plain,neighbours({triangles:bust.all,n}));
+    for(let i=0;i<n;i++) for(let r=0;r<3;r++) colors[3*i+r]=done[3*i+r]*(1-cover[i])+.72*cover[i]*dye[3*i+r];
   };
 }

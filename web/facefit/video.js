@@ -14,7 +14,7 @@ const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reje
 /** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. */
 export function take(sweep,estimator,source,width,height,time,tall) {
   const seen=estimator.look(source,width,height);
-  const slot=sweep.offer({...seen,time});
+  const slot=sweep.offer({...seen,time,width,height});
   if(slot) {
     slot.crop=cutFace(source,seen.landmarks,width,height,tall);
     if(!slot.crop) sweep.drop(slot);

@@ -171,6 +171,16 @@ export function edgeOf(triangles) {
   for(const [key,c] of count) if(c===1) {out.add(Math.floor(key/n));out.add(key%n);}
   return [...out];
 }
+// The same for a mesh whose corners are doubled where its picture changes: they are told apart by place alone.
+const alike=p=>{
+  const name=new Map(), one=new Uint32Array(p.length/3);
+  for(let i=0;i<one.length;i++) {const k=p[3*i]+","+p[3*i+1]+","+p[3*i+2];if(!name.has(k)) name.set(k,i);one[i]=name.get(k);}
+  return one;
+};
+const openEdge=(p,triangles)=>{
+  const one=alike(p), edge=new Set(edgeOf(Uint32Array.from(triangles,i=>one[i])));
+  return {has:i=>edge.has(one[i])};
+};
 /** Finds the nearest of some points quickly: a search in boxes. Returns f(x,y,z) => index, with f.d the distance. */
 export function finder(p,ids,cell) {
   const key=(a,b,c)=>((a+512)*1024+b+512)*1024+c+512, bins=new Map(), at=v=>Math.floor(v/cell);
@@ -198,7 +208,7 @@ export function edgeFade(positions,triangles,width) {
 
 const BAND=1.5, UNDER=.03, REACH=6;                   // overlap with the face, its depth there, how far it is bent to fit
 /** Bends the head so that it runs on from the face, and stays under the person's own hair. */
-function join(p,t,first,scalps,u,face,hair) {
+function join(p,t,first,scalps,deep,u,face,hair) {
   const n=p.length/3, rest=Float64Array.from(p), aim=rest.slice(), weight=new Float64Array(n), drop=new Uint8Array(n), under=new Uint8Array(n);
   const v=face.positions, many=v.length/3, skinN=vertexNormals(v,face.triangles), edge=edgeOf(face.triangles);
   const toEdge=finder(v,edge,u);
@@ -219,11 +229,12 @@ function join(p,t,first,scalps,u,face,hair) {
   }
   const cover=new Float32Array(n), dye=new Float32Array(3*n);
   if(hair) {
-    const h=hair.positions, toHair=finder(h,Array.from({length:h.length/3},(_,j)=>j),1.5*u);
+    const h=hair.positions, rim=openEdge(h,hair.triangles), toHair=finder(h,Array.from({length:h.length/3},(_,j)=>j),1.5*u);
     for(let i=0;i<n;i++) if(!drop[i]) {
-      const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], j=toHair(x,y,z,2), near=toHair.near(x,y,z), d=toHair.d;
+      const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], j=toHair(x,y,z,3), near=j<0 ? [] : [...toHair.near(x,y,z),j], d=toHair.d;
       if(!near.length) continue;
-      cover[i]=ease(1.35,.35,d/u)*scalps[i];
+      // Well inside the hairline all of it, since even thick hair has gaps; past the hair's edge hardly any.
+      cover[i]=Math.max(ease(1.35,.35,d/u)*(rim.has(j) ? ease(.9,.25,d/u) : 1),i<first ? deep[i]*ease(4.5,2,d/u) : 0)*scalps[i];
       let s=0;
       for(const q of near) {const w=Math.exp(-((h[3*q]-p[3*i])**2+(h[3*q+1]-p[3*i+1])**2+(h[3*q+2]-p[3*i+2])**2)/(u*u));
         s+=w;for(let k=0;k<3;k++) dye[3*i+k]+=w*hair.colors[3*q+k];}
@@ -319,7 +330,8 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
   }
   let joined=null, keep=t;
   if(face) {
-    joined=join(moved,t,first,scalped.map((v,i)=>ease(-1.7,-.2,p[3*i+1]-along(HAIRLINE,degrees(p[3*i],p[3*i+2])))),warp.size,face,hair);
+    joined=join(moved,t,first,scalped.map((v,i)=>ease(-1.7,-.2,p[3*i+1]-along(HAIRLINE,degrees(p[3*i],p[3*i+2])))),
+      scalped.map((_,i)=>ease(1.2,3,inside(p[3*i],p[3*i+1],p[3*i+2]))),warp.size,face,hair);
     moved=Float32Array.from(joined.bent);
     const {drop}=joined;
     keep=[];
@@ -360,15 +372,12 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
       colors[3*i+k]=mix(fold*c[k],own ? .72*joined.dye[3*i+k] : 0,own);
     }
   }
-  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
+  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
 }
 /** Lets the hair's edge run down onto the skin, where skin is near, so that it does not end in a lip above it.
  * `hair`: {positions,normals,triangles}; the skins: [{positions,normals}]. Changes the hair in place. */
 export function tuck(hair,skins,u) {
-  const {positions:p,triangles:t}=hair, n=p.length/3, name=new Map(), one=new Uint32Array(n);
-  for(let i=0;i<n;i++) {                                // corners that only their place in the picture tells apart
-    const k=p[3*i]+","+p[3*i+1]+","+p[3*i+2];if(!name.has(k)) name.set(k,i);one[i]=name.get(k);
-  }
+  const {positions:p,triangles:t}=hair, n=p.length/3, one=alike(p);
   const whole=Uint32Array.from(t,i=>one[i]), toEdge=finder(p,edgeOf(whole),u);
   const at=[],up=[];
   for(const s of skins) for(let i=0;i<s.positions.length;i++) {at.push(s.positions[i]);up.push(s.normals[i]);}
@@ -397,12 +406,12 @@ export const toneOf=(pixels,size,uvs)=>i=>{
 };
 /** The whole head round a fitted face, for the file. model: the template's points, flat; positions, uvs, triangles: the
  * face's, flat; texture: {pixels,size}; hair: growHair's result or null, whose edge is let down onto the skin. */
-export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null}) {
+export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null,colour=null}) {
   const warp=fitHead(model,positions), tone=toneOf(pixels,size,uvs);
   let own=null;
   if(hair) {
     const {pixels:a,width:w,height:h}=hair.atlas;
-    own={positions:hair.positions,normals:hair.normals,colors:Float32Array.from({length:hair.positions.length},(_,i)=>{
+    own={positions:hair.positions,normals:hair.normals,triangles:hair.triangles,colors:Float32Array.from({length:hair.positions.length},(_,i)=>{
       const j=i/3|0;return a[4*(Math.min(h-1,Math.floor(hair.uvs[2*j+1]*h))*w+Math.min(w-1,Math.floor(hair.uvs[2*j]*w)))+i%3]/255;})};
   }
   const bust=makeBust(model,warp,tone,{face:{positions,triangles},hair:own}), grain=skinGrain(pixels,size,uvs,positions);
@@ -410,6 +419,8 @@ export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},h
   try {sides=measure?.(bust,{positions,triangles},warp.size)||null;} catch { /* The plain head stands without it. */ }
   if(sides) {bust.positions=sides.positions;bust.normals=facing(sides.positions,bust.all);}
   bust.seen=sides ? sides.seen : new Float32Array(bust.positions.length/3);
+  // And the colours that the views show there; where they show none, those beside run on.
+  if(colour) try {colour(bust,{positions,triangles},hair ? [hair] : [],tone,warp.size);} catch { /* The plain tones stand. */ }
   if(hair) tuck(hair,[bust,{positions,normals:vertexNormals(positions,triangles)}],warp.size);
   return {...compact(bust,grain.span),grain,measured:sides?.measured||{left:false,right:false,neck:0}};
 }

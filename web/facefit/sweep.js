@@ -2,6 +2,7 @@
 // times over and some of it smeared; the reconstruction wants each direction once, sharp. Frames are offered as they
 // come, from a file or a live camera, and only the few being kept exist in memory.
 import {separation} from "./policy.js?v=sides1";
+import {watchEyes} from "./eyes.js?v=sides1";
 
 // `apart`: degrees between two kept views; `most`: how many are kept; `every`, `looks`, `extra`: how finely a file is
 // searched for them (seconds between looks, the first pass's limit, the second's); `tall`: the largest face crop.
@@ -16,11 +17,12 @@ const PATIENCE=2500;                                  // ms of filming that adds
 const SIDES=45, STUCK=10000;
 const usable=s=>s?.ok!==false && [s?.yaw,s?.pitch,s?.roll,s?.sharpness].every(Number.isFinite) &&
   Math.abs(s.yaw)<=84 && Math.abs(s.pitch)<=40 && Math.abs(s.roll)<=28;
-// The sharpness of the face crop, less what the head turned since the last look (a turning head is a smeared one).
-const worth=s=>s.sharpness/(1+(s.speed||0)/40);
+// The sharpness of the face crop, less what the head turned since the last look (a turning head is a smeared one), and less for eyes
+// that are shut or look aside: a view with open, steady eyes from nearly the same place is the better one.
+const worth=s=>s.sharpness/(1+(s.speed||0)/40)*(1-.6*(s.fault||0));
 
 export function createSweep({apart,most}=FAST) {
-  const kept=[];
+  const kept=[], eyes=watchEyes();
   let last=null, offered=0, grown=0, now=0, widest=[0,0,0,0], wider=0;
   /** Consider a view {yaw,pitch,roll,sharpness,time (ms)}: returns null, or a slot to fill with its pixels. */
   function offer(view) {
@@ -30,7 +32,7 @@ export function createSweep({apart,most}=FAST) {
     const gap=last ? Math.abs(view.time-last.time) : 0;
     const speed=gap>0 && gap<600 ? 1000*separation(view,last)/gap : 0;
     last={yaw:view.yaw,pitch:view.pitch,time:view.time};
-    const candidate={...view,speed};
+    const candidate={...view,speed,fault:view.landmarks ? eyes(view) : 0};
     const near=kept.filter(k=>separation(k,view)<apart);
     if(near.length>1) return null;                    // between two that are kept already
     if(near.length===1) {
@@ -38,8 +40,8 @@ export function createSweep({apart,most}=FAST) {
       kept.splice(kept.indexOf(near[0]),1);
     } else if(kept.length>=most) {
       // Full: give up the most crowded view, unless the newcomer is the crowded one. The ring at eye level carries the
-      // shape, so a view from well above or below gives way sooner.
-      const crowd=v=>Math.min(...kept.filter(k=>k!==v).map(k=>separation(k,v)))*(Math.abs(v.pitch)>14?.4:1);
+      // shape, so a view from well above or below gives way sooner, and so does one that caught a blink.
+      const crowd=v=>Math.min(...kept.filter(k=>k!==v).map(k=>separation(k,v)))*(Math.abs(v.pitch)>14?.4:1)*(1-.6*(v.fault||0));
       const tight=kept.reduce((a,b)=>crowd(a)<crowd(b)?a:b);
       if(crowd(candidate)<=crowd(tight)) return null;
       kept.splice(kept.indexOf(tight),1);

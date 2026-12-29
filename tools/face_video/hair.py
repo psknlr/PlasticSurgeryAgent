@@ -14,6 +14,7 @@ from scipy.spatial import cKDTree
 STYLES = {
     "crop": dict(length=16, lift=.8, fall=.02, comb=.5, curl=.05, count=52000, color=(.012, .018, .032)),
     "short": dict(length=42, lift=.9, fall=.05, comb=.35, curl=.10, count=42000, color=(.012, .018, .032)),
+    "fringe": dict(length=68, lift=.7, fall=.10, comb=.5, curl=.06, count=46000, color=(.010, .014, .022)),
     "bob": dict(length=185, lift=.55, fall=.30, comb=.45, curl=.05, count=30000, color=(.020, .042, .085)),
     "long": dict(length=330, lift=.45, fall=.32, comb=.45, curl=.06, count=24000, color=(.055, .12, .22)),
     "curly": dict(length=95, lift=1.2, fall=.03, comb=.05, curl=.75, count=36000, color=(.008, .010, .016)),
@@ -47,13 +48,16 @@ def grow(style, V, F, N, tip, seed=0):
     tree = cKDTree(V)
     side = np.sign(p[:, 0] - tip[0] + rng.normal(0, 3, len(p)))[:, None]
     away = side * [.8, 0, 0] + [0, 0, -.9] if style in ("bob", "long") else np.tile([0., .25, -.9], (len(p), 1))
+    if style == "fringe":                                    # the front is combed down over the forehead, to the brows
+        front = (p[:, 2] - tip[2] > -100) & (np.abs(p[:, 0] - tip[0]) < 62)
+        away = np.where(front[:, None], [0., -.45, .75], away)
     steps = round(s["length"] / STEP)
     keep = rng.uniform(.82, 1, len(p)) * steps
     turn, phase = rng.normal(0, 1, (len(p), 3)), rng.uniform(0, 6.3, len(p))
     turn /= np.linalg.norm(turn, axis=1, keepdims=True)
     way = s["lift"] * n + s["comb"] * away
     way /= np.linalg.norm(way, axis=1, keepdims=True)
-    room = 2 + rng.uniform(0, 1, len(p)) ** .6 * {"crop": 4, "short": 10, "bob": 20, "long": 17, "curly": 40}[style]
+    room = 2 + rng.uniform(0, 1, len(p)) ** .6 * {"crop": 4, "short": 10, "fringe": 7, "bob": 20, "long": 17, "curly": 40}[style]
     out = [p]
     for k in range(1, steps):
         t = k / steps

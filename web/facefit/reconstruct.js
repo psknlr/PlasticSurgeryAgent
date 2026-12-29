@@ -7,7 +7,7 @@ import {flat,unflat,hierarchy} from "./surface.js?v=sides1";
 import {fuse} from "./fit_texture.js?v=sides1";
 import {growHair} from "./hair.js?v=sides1";
 import {wholeHead} from "./head.js?v=sides1";
-import {measureSides} from "./sides.js?v=sides1";
+import {measureSides,colourSides} from "./sides.js?v=sides1";
 
 /** frames: [{yaw,pitch,width,height,landmarks,role,crop:{data,width,height,x0,y0,scale}, head?:{picture,mask}}]; the
  * views with a head window and its hair mask (hair.js) also give the hair, or null when there is none to show. */
@@ -54,7 +54,7 @@ export async function reconstruct({model,weights,frames,usePrior,size=1024},prog
   progress("正在测量耳朵和颈部…");
   // Ears and neck as the views show them, on a stand-in for the rest: the face stands without it.
   try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),
-    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair)});} catch {head=null;}
+    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair),colour:colourSides(beside)});} catch {head=null;}
   stats.head=head?.measured ?? null;
   times.head=clock()-t;t=clock();
   if(weights) {

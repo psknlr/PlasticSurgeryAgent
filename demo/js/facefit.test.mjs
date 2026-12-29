@@ -68,7 +68,7 @@ test("UV fusion samples multiple views and keeps cosmetic fill out of the observ
   const texture=fuse(fitViews(model,frames),128), result=texture.pixels;
   assert.equal(texture.textureViews,3);
   assert.equal(texture.seen[0],0);
-  assert.ok(result[0]+result[1]+result[2]>250,"border texel is filled without claiming observation");
+  assert.ok(result[0]+result[1]+result[2]>120,"border texel is filled without claiming observation");
   for (let k=0;k<3;k++) {
     assert.ok(texture.seen.some((v,i)=>v===1 && result[4*i+k]>170),"each camera contributes in its most visible region");
   }

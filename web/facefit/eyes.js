@@ -3,6 +3,8 @@ const limit=v=>Math.max(0,Math.min(1,v));
 const gap=(a,b,w,h)=>Math.hypot((a.x-b.x)*w,(a.y-b.y)*h);
 const EYES=[[33,133,159,145,468],[362,263,386,374,473]];   // corners as they lie in the picture, lids, iris
 
+const NARROW=.018;                                    // eyes that are never wider than this are shut all along: nothing to compare
+
 /** How open the eyes are, as a share of the face's height, and where the irises stand between the corners (0 to 1) and
  * above the line through them (in eye widths). null without the iris landmarks. */
 export function eyesOf(landmarks,width,height) {
@@ -34,7 +36,7 @@ export function eyeFaults(views) {
   }
   const over=at(ready.map(({e})=>e.over),.5);
   return seen.map((e,i)=>{
-    if(!e || !(usual>0)) return 0;
+    if(!e || !(usual>NARROW)) return 0;
     const shut=limit((.82-e.open/usual)/.35), near=Math.abs(views[i].yaw)<40;
     const away=near ? limit((Math.hypot(e.along-mid-slope*views[i].yaw,e.over-over)-.035)/.07) : 0;
     return Math.max(shut,away);
@@ -59,7 +61,7 @@ export function watchEyes(memory=240) {
     const e=eyesOf(view.landmarks,view.width||3,view.height||4);
     if(!e || !(Math.abs(view.yaw)<40)) return 0;
     let fault=0;
-    if(past.length>=12) {
+    if(past.length>=12 && usual>NARROW) {
       const shut=limit((.82-e.open/usual)/.35), away=limit((Math.hypot(e.along-mid-slope*view.yaw,e.over-level)-.035)/.07);
       fault=Math.max(shut,away);
     }

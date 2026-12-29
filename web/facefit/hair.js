@@ -304,6 +304,19 @@ export function cutAlong(mesh,level) {
   }
   return {p:Float32Array.from(p),t:Uint32Array.from(t),from};
 }
+// A gap that hair surrounds is a glint or a mask's mistake where it is small, and where no view looked, as on a crown that
+// was never filmed, it is no gap at all. A bald patch that was seen stays one.
+function patched(level,{start,index},looks,p) {
+  const done=new Uint8Array(level.length);
+  for(let i=0;i<level.length;i++) if(!(level[i]>0) && !done[i]) {
+    const patch=[i];done[i]=1;let seen=0,high=0;
+    for(let q=0;q<patch.length;q++) {
+      const v=patch[q];if(looks[v]>.6) seen++;if(p[3*v+1]>6) high++;
+      for(let a=start[v];a<start[v+1];a++) {const j=index[a];if(!done[j] && !(level[j]>0)) {done[j]=1;patch.push(j);}}
+    }
+    if(patch.length<110 || high>.9*patch.length && seen<.35*patch.length) for(const v of patch) level[v]=.25;
+  }
+}
 // Strips and tongues narrower than twice `wide` corners are errors along an outline, not hair: they are taken off.
 function opened(level,{start,index},wide) {
   const n=level.length, walk=(front,depth)=>{
@@ -599,7 +612,8 @@ export function growHair(face,views) {
     for(let i=0;i<n;i++) {let s=2*level[i],m=2;for(let a=ring.start[i];a<ring.start[i+1];a++) {s+=level[ring.index[a]];m++;}next[i]=s/m;}
     level=next;
   }
-  opened(level,ring,3);
+  patched(level,ring,looks,mesh.p);
+  opened(level,ring,2);
   let shell=cutAlong(mesh,level);
   const {from:outer}=shell;
   shell=largest(shell);shell.from=shell.from.map(i=>outer[i]);

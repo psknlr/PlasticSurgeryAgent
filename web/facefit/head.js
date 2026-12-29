@@ -227,14 +227,15 @@ function join(p,t,first,scalps,deep,u,face,hair) {
       weight[i]=1;nearFace[i]=f;
     } else weight[i]=.5*ease(.35*REACH,REACH,away[i])**2;
   }
-  const cover=new Float32Array(n), dye=new Float32Array(3*n);
+  const cover=new Float32Array(n), gap=new Float32Array(n).fill(99), dye=new Float32Array(3*n);
   if(hair) {
     const h=hair.positions, rim=openEdge(h,hair.triangles), toHair=finder(h,Array.from({length:h.length/3},(_,j)=>j),1.5*u);
     for(let i=0;i<n;i++) if(!drop[i]) {
-      const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], j=toHair(x,y,z,3), near=j<0 ? [] : [...toHair.near(x,y,z),j], d=toHair.d;
+      const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], j=toHair(x,y,z,7), near=j<0 ? [] : [...toHair.near(x,y,z),j], d=toHair.d;
       if(!near.length) continue;
+      gap[i]=d/u;
       // Well inside the hairline all of it, since even thick hair has gaps; past the hair's edge hardly any.
-      cover[i]=Math.max(ease(1.35,.35,d/u)*(rim.has(j) ? ease(.9,.25,d/u) : 1),i<first ? deep[i]*ease(4.5,2,d/u) : 0)*scalps[i];
+      cover[i]=Math.max(ease(1.35,.35,d/u)*(rim.has(j) ? ease(.9,.25,d/u) : 1),i<first ? deep[i]*ease(10,6,d/u) : 0)*scalps[i];
       let s=0;
       for(const q of near) {const w=Math.exp(-((h[3*q]-p[3*i])**2+(h[3*q+1]-p[3*i+1])**2+(h[3*q+2]-p[3*i+2])**2)/(u*u));
         s+=w;for(let k=0;k<3;k++) dye[3*i+k]+=w*hair.colors[3*q+k];}
@@ -264,7 +265,7 @@ function join(p,t,first,scalps,deep,u,face,hair) {
   for(let i=0;i<bent.length;i++) bent[i]+=rest[i];
   // Where it lies under the face it has to stay there, whatever its neighbours want.
   for(let i=0;i<n;i++) if(nearFace[i]>=0) for(let k=0;k<3;k++) bent[3*i+k]=.15*bent[3*i+k]+.85*aim[3*i+k];
-  return {bent,drop,away,cover,dye,under};
+  return {bent,drop,away,cover,dye,gap,under};
 }
 
 const TILE=128, LEVEL=250;                              // the grain picture's width, and the grey that changes nothing: bright skin must fit under it
@@ -330,7 +331,7 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
   }
   let joined=null, keep=t, deep=null;
   if(face) {
-    deep=scalped.map((_,i)=>ease(1.2,3,inside(p[3*i],p[3*i+1],p[3*i+2]))*ease(5.5,7.5,p[3*i+1]));
+    deep=scalped.map((_,i)=>ease(1.2,3,inside(p[3*i],p[3*i+1],p[3*i+2]))*Math.max(ease(5.5,7.5,p[3*i+1]),ease(-8,-10,p[3*i+2])));
     joined=join(moved,t,first,scalped.map((v,i)=>ease(-1.7,-.2,p[3*i+1]-along(HAIRLINE,degrees(p[3*i],p[3*i+2])))), deep,warp.size,face,hair);
     moved=Float32Array.from(joined.bent);
     const {drop}=joined;
@@ -372,7 +373,7 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
       colors[3*i+k]=mix(fold*c[k],own ? .72*joined.dye[3*i+k] : 0,own);
     }
   }
-  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,deep,bare,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
+  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,gap:joined?.gap,deep,bare,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
 }
 /** Lets the hair's edge run down onto the skin, where skin is near, so that it does not end in a lip above it.
  * `hair`: {positions,normals,triangles}; the skins: [{positions,normals}]. Changes the hair in place. */

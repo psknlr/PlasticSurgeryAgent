@@ -48,6 +48,8 @@ nav a{font-size:14px;font-weight:520;gap:6px}
 .camera{position:sticky;top:12px;padding:10px;min-width:0}
 .lensBar,.lenses{display:flex;align-items:center;gap:6px}
 .sweep .lensBar{flex-wrap:wrap}
+.sweep .lenses{max-width:100%;flex-wrap:wrap}
+@media(max-width:540px){.sweep .lenses{width:100%;display:grid;grid-template-columns:1fr 1fr}}
 .lensBar{justify-content:space-between;padding:0 4px 9px 9px;font-size:13px;color:#42665e}
 .lenses{gap:3px;background:#edf3f0;padding:3px;border-radius:12px;flex-shrink:0}
 .lenses button{background:transparent;color:#43645d;border:1px solid transparent;min-height:40px;font-size:14px;padding:7px 13px;gap:5px;border-radius:10px}

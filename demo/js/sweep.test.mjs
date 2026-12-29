@@ -2,7 +2,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createSweep,coverage,schedule,between,FAST,DENSE,FINEST} from "../../web/facefit/sweep.js";
+import {adaptivePlan,fillGaps,supported,createSweep,coverage,schedule,between,FAST,DENSE,FINEST} from "../../web/facefit/sweep.js";
 import {separation} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {createSweepPanel,advice} from "../../web/facefit/sweep_panel.js";
@@ -284,4 +284,97 @@ test("hair masks go to some thirty even views; without the model the face goes o
   assert.ok(all.every(f=>!("picture" in f)) && closed===1);
   assert.ok((await findHair(frames(ENOUGH-1),()=>{},()=>assert.fail("not worth loading"))).every(f=>!f.head));
   assert.ok((await findHair(frames(40),()=>{},async()=>{throw Error();})).every(f=>!f.head && !f.picture));
+});
+
+const budgets=[adaptivePlan({deviceMemory:4},true),adaptivePlan({},false),
+  adaptivePlan({deviceMemory:8,hardwareConcurrency:8},true)];
+
+test("adaptive opt-in leaves the existing plans selectable",async t=>{
+  const {el,log,choose}=panel(t);
+  el.sweepAuto.onclick();choose({size:1e6});await flush();
+  assert.equal(log.plan.adaptive,true);
+  assert.equal(el.sweepAuto.attrs["aria-pressed"],"true");
+  el.sweepDense.onclick();choose({size:1e6});await flush();
+  assert.deepEqual(log.plan,DENSE);
+  assert.equal(el.sweepAuto.attrs["aria-pressed"],"false");
+});
+
+test("adaptive plans respect capability hints, keep both profiles and tilts and can stop short of the cap",()=>{
+  assert.deepEqual(budgets.map(b=>b.most),[40,56,81]);
+  assert.equal(adaptivePlan({hardwareConcurrency:4,deviceMemory:8},true).most,40);
+  assert.equal(adaptivePlan({},true).most,56);
+  let early=false;
+  for(const plan of budgets) {
+    const sweep=createSweep(plan);
+    for(const v of turn(18)) {
+      sweep.offer(v);
+      assert.ok(sweep.state().count<=plan.most);
+      if(sweep.state().complete) break;
+    }
+    assert.ok(sweep.state().strong,JSON.stringify(sweep.state()));
+    if(sweep.state().count<plan.most) early=true;
+    assert.ok(supported(sweep.frames()));
+    assert.deepEqual(fillGaps(turn(18),sweep.frames(),plan),[]);
+    assert.ok(schedule(300,plan).length<=plan.looks);
+  }
+  assert.ok(early);
+});
+
+test("a long front-heavy capture cannot crowd out late profiles or claim a missing side",()=>{
+  for(const plan of budgets) {
+    const s=createSweep(plan);
+    for(let i=0;i<450;i++) s.offer(view(32*Math.sin(i),16*Math.cos(i*.11),10,i*100));
+    assert.equal(s.state().complete,false);
+    for(const v of turn(15)) s.offer({...v,time:v.time+45000});
+    assert.ok(s.state().strong,JSON.stringify(s.state()));
+    const angles=s.frames().filter(v=>Math.abs(v.pitch)<=18).map(v=>v.yaw);
+    assert.ok(angles.some(a=>a<=-63) && angles.some(a=>a>=63));
+    assert.ok(s.frames().length<=plan.most);
+    for(let i=0;i<200;i++) s.offer(view(0,0,20,61000+i*90));
+    assert.ok(s.state().ready && s.state().complete);
+    const partial=createSweep(plan);
+    for(const v of turn(15)) if(v.yaw<20) partial.offer(v);
+    partial.offer(view(0,0,10,80000));
+    assert.ok(!partial.state().ready && !partial.state().complete);
+  }
+});
+
+test("invalid crops roll back same-direction replacements and do not erase coverage",()=>{
+  const s=createSweep(budgets[1]);
+  for(const v of [0,20,40,60,-20,-40,-60]) s.offer(view(v,0,6));
+  const before=s.frames(),state=s.state();
+  assert.equal(s.offer(view(21,0,1)),null);
+  assert.equal(s.offer(view(19,0,10,NaN)),null);
+  assert.equal(s.offer(view(19,0,10,0,{ok:false})),null);
+  for(const v of [0,20,40]) {
+    const slot=s.offer(view(v,0,15));
+    assert.ok(slot);s.drop(slot);
+    assert.deepEqual(s.frames(),before);assert.deepEqual(s.state(),state);
+  }
+  const marks=Array.from({length:478},()=>({x:.5,y:.5}));
+  take(s,{look:()=>({...view(20,0,20),landmarks:marks})},{},640,480,0);
+  assert.deepEqual(s.frames(),before);
+  assert.equal(s.offer(view(17.5,0,22)),null,"would break the only bridge to 40");
+});
+
+test("file revisits target unobserved arcs even when storage filled early",()=>{
+  const p=budgets[0],s=createSweep(p);
+  for(let i=0;i<400;i++) s.offer(view(30*Math.sin(i),16*Math.cos(i*.11),10,i*100));
+  assert.equal(s.frames().length,p.most);
+  const looks=[view(0,0,12,0),view(72,0,12,500),view(-72,0,12,1000)];
+  const times=fillGaps(looks,s.frames(),p);
+  assert.ok(times.length && times.length<=p.extra);
+  assert.ok(times.every((v,i)=>v>0 && v<1000 && (!i || v>times[i-1])));
+  assert.deepEqual(fillGaps(looks.slice().reverse(),s.frames(),p),times);
+  assert.equal(s.state().complete,false);
+});
+
+test("stalled moderate motion uses patience, broken and blurry arcs are not strong",()=>{
+  const s=createSweep(budgets[1]);
+  for(let a=-48;a<=48;a+=6) s.offer(view(a,0,10,(a+48)*50));
+  assert.equal(s.state().complete,false);
+  s.offer(view(0,0,10,20000));
+  assert.ok(s.state().complete && !s.state().strong);
+  assert.ok(!supported(turn().map(v=>({...v,sharpness:v.yaw>40?2:10}))));
+  assert.ok(!supported(turn().filter(v=>v.yaw<20 || v.yaw>35)));
 });

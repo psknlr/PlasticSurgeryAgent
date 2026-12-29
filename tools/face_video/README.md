@@ -179,3 +179,40 @@ that is in these videos.
 - The scale is unknown to the page, so size is removed before measuring. The figures say how well the shape agrees,
   never how well a length could be read.
 - The distance is to the nearest true surface. A vertex that slid along the skin costs nothing.
+
+## Adaptive sampling trial
+
+See the [selection rules and paired synthetic results](ADAPTIVE.md).
+
+Select 自适应 (Adaptive) on the video panel. Existing defaults, guided modes, FAST, DENSE and FINEST stay available.
+The three trial budgets cap retained views at 40, 56 or 81 depending on device hints.
+The 6° sectors protect a horizontal path when the pool is full. Sides get closer spacing. A live strong stop
+requires both tilts, a front, and sharp paths with gaps at most 11° to both profiles (at least 63°).
+The ordinary patience fallback can finish a less complete sweep. A file gets at most one extra pass into gaps.
+No posterior camera is synthesized. The unobserved head still depends on the template.
+
+Run from the root with Node 22+, ffmpeg with libx264, Python, NumPy and SciPy.
+
+```sh
+bash tools/face_video/adaptive_bench.sh out-adaptive
+# Optional, Python Playwright with Chromium and ffmpeg with libvpx. No camera or detector.
+python tools/face_video/check_sampler.py out-adaptive/101
+# Existing scan fixture DIR from render.py and detect.py, optionally segment.py
+node tools/face_video/run.mjs DIR --adaptive phone
+python tools/face_video/score.py DIR/truth.npz DIR/adaptive_phone.json
+# Full published-page test on the original portrait fixture with separately built assets
+node tools/face_video/browser_check.mjs --site dist --dir DIR --ways auto,autoLive
+```
+
+The Node options are `--adaptive small|phone|desktop`, or add `--selectOnly` to inspect selection alone.
+The Node comparison keeps the existing native-resolution face crops for all modes. Only the browser enforces crop
+height limits. Crop bytes exclude head windows, decoder, pyramids, worker and GPU memory. Timings printed by
+reconstruct exclude seeking, decoding, detection, frame selection and export. Read actual kept and fitted counts.
+A short clip with `--finest` may have far fewer than 162. The paired fixture uses `--look 30` for that baseline.
+
+The standalone check uses one model-family mesh with projected noisy landmarks, two noise seeds, grayscale
+texture and no hair. It bypasses MediaPipe. Do not pool it with the scan benchmark above. The slice check
+compares the front silhouette at ±75° and ±90° over 61 heights after a face similarity alignment.
+The repeat check compares convex supports of the completed head across two recordings at 36 azimuths and 24
+in-plane directions each. A stable template can score well on this check even when the back is wrong.
+Neither real faces nor physical phones have been validated by these checks.

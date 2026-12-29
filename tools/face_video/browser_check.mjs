@@ -1,7 +1,7 @@
 // The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
 // "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
 // under the page's own content policy, and the preview.
-//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest] [--hair]
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,auto,autoLive] [--hair]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
 // screenshots, and prints times; with --hair the video has some and the model must too, --sides
 // asks for both ears and the neck measured, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
@@ -115,16 +115,16 @@ try {
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
   for(const way of o.ways.split(",")) {     // the last two: the file again, in the other modes
-    const from=complaints.length;
+    const from=complaints.length, live=way==="live" || way==="autoLive";
     try {
       await send("Page.navigate",{url:home});
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
       if(way==="file") await shot("browser_page.png");
-      await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest"}[way]||"sweepDense"}").click()`);
+      await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest",auto:"sweepAuto",autoLive:"sweepAuto"}[way]||"sweepDense"}").click()`);
       const start=Date.now();
-      await ask(`document.getElementById("${way==="live"?"sweepRecord":"sweepImport"}").click()`);
+      await ask(`document.getElementById("${live?"sweepRecord":"sweepImport"}").click()`);
       await ask(`(()=>{const a=document.getElementById("agree");a.checked=true;a.onchange();document.getElementById("yes").click();})()`);
-      if(way!=="live") {
+      if(!live) {
         const {root}=await send("DOM.getDocument"), {nodeId}=await send("DOM.querySelector",{nodeId:root.nodeId,selector:"#sweepFile"});
         await send("DOM.setFileInputFiles",{nodeId,files:[join(dir,"video.mp4")]});
       }
@@ -167,7 +167,7 @@ try {
       console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
-      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !(seenHair>.3), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100) || way.startsWith("auto") && !(views>=12 && views<=81), bald=o.hair && !(seenHair>.3), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
       if(!refined || few || bald || headless || unmeasured || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,seenHair,headless,measured:m,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}

@@ -1,7 +1,7 @@
 // Browser-only capture. JPEG pixels and result blobs stay in memory on this tab.
 import { createVoice, instruction, phrases, poseCue } from "./voice.js?v=sides1";
 import { cameraDenied, openCamera, release } from "./camera.js?v=sides1";
-import { createSweepPanel } from "./sweep_panel.js?v=sides1";
+import { createSweepPanel } from "./sweep_panel.js?v=adapt1";
 
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value || ""; };

@@ -1,12 +1,12 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
 import {cameraDenied,openCamera,release} from "./camera.js?v=sides1";
 import {phrases} from "./voice.js?v=sides1";
-import {DENSE,FAST,FINEST} from "./sweep.js?v=sides1";
+import {DENSE,FAST,FINEST,adaptivePlan} from "./sweep.js?v=adapt1";
 
 const HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
 const why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
 // Coverage is kept in the camera's frame. A person filming themselves turns the other way.
-const PLANS={sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
+const PLANS={sweepAuto:adaptivePlan(),sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
 // Twice the pictures are twice the memory: a computer starts with them, a phone does not. Either can choose.
 const usual=()=>globalThis.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches && !(navigator.deviceMemory<8) ? FINEST : DENSE;
 const TURN={
@@ -22,7 +22,7 @@ export function advice(state,facing) {
 }
 
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=sides1"),import("./video.js?v=sides1"),import("./fit.js?v=sides1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=sides1"),import("./video.js?v=adapt1"),import("./fit.js?v=sides1")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 
@@ -59,7 +59,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepStage").classList.toggle("live",live);
     if(!busy) {
       text("sweepSignal","录一段转头视频，直接得到三维模型");
-      const time=plan===FINEST ? "约 30 秒，越慢越清晰，计算时间约为 81 张的两倍。" : plan===DENSE ? "约 20 秒，越慢越清晰。" : "约 15 秒。";
+      const time=plan.adaptive ? "自适应最多保留 "+plan.most+" 张。两侧各停稳一秒，尽量露出耳朵。" : plan===FINEST ? "约 30 秒，越慢越清晰，计算时间约为 81 张的两倍。" : plan===DENSE ? "约 20 秒，越慢越清晰。" : "约 15 秒。";
       text("sweepHint",facing==="user" ? "固定手机，先看镜头，再慢慢向左、向右转头，最后抬头、低头。"+time :
         "请受拍者保持不动，由拍摄者拿着手机绕脸走半圈，再从高处和低处各拍一下。"+time);
       gauge(null);
@@ -117,7 +117,7 @@ export function createSweepPanel($,page,tools=loadTools) {
       gauge(state);
       // Every direction is in, but not yet the number of views: keep moving.
       const more=!state.next && !state.complete;
-      const next=more ? {key:"done",title:"再慢慢转一遍",tip:"角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && seen.reasons?.[0];
+      const next=more ? {key:"done",title:"再慢慢转一遍",tip:plan.adaptive ? "两侧各停稳一秒，补充清晰的侧脸。" : "角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && seen.reasons?.[0];
       text("sweepSignal",lost || next.title);
       text("sweepHint",lost ? "" : next.tip);
       if(!more || lost) page.voice.cue(lost ? page.cueFor(seen) : next.key);

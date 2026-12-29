@@ -1,6 +1,6 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=sides1";
+import {createSweep,schedule,between,fillGaps,FAST} from "./sweep.js?v=adapt1";
 import {cutFace,cutHead} from "./crop.js?v=sides1";
 
 export const LONGEST=300, LARGEST=2*1024**3;
@@ -19,6 +19,7 @@ export function take(sweep,estimator,source,width,height,time,tall) {
     slot.crop=cutFace(source,seen.landmarks,width,height,tall);
     if(!slot.crop) sweep.drop(slot);
     else Object.assign(slot,{width,height,role:"capture",picture:cutHead(source,seen.landmarks,width,height)});
+    sweep.commit?.();
   }
   return seen;
 }
@@ -53,13 +54,21 @@ export async function readVideo(file,estimator,{onLook=()=>{},stopped=()=>false,
         await there;
         const seen=take(sweep,estimator,player,width,height,1000*t,plan.tall);
         looks.push({...seen,landmarks:null,time:1000*t});
-        onLook(Math.min(1,++done/planned),sweep.state());
+        const fraction=++done/(plan.adaptive && !pass ? planned+plan.extra : planned);
+        onLook(Math.min(1,fraction),sweep.state());
         await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      if(plan.adaptive) {
+        if(pass) break;
+        times=fillGaps(looks,sweep.frames(),plan).map(t=>t/1000);
+        planned+=times.length;
+        continue;
       }
       if(plan.most>FAST.most && sweep.frames().length>=plan.most) break;
       times=between(looks,plan).map(t=>t/1000);
       planned+=times.length;
     }
+    if(plan.adaptive) onLook(1,sweep.state());
     return sweep;
   } finally {
     player.removeAttribute("src");player.load();

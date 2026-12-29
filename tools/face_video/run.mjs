@@ -1,5 +1,5 @@
 // Run the page's own reconstruction on a rendered video, in Node.
-//   node tools/face_video/run.mjs DIR [--stills N] [--fast | --finest] [--look PER_SECOND]
+//   node tools/face_video/run.mjs DIR [--stills N] [--fast | --finest | --adaptive small|phone|desktop] [--look PER_SECOND]
 // DIR holds video.mp4, truth.json (render.py) and landmarks.json (detect.py). Frames are picked by the page's
 // sweep.js, or, with --stills, are the N photographs its guided mode would take. Writes DIR/<method>.json (the mesh)
 // with its hair and head) and DIR/<method>.png (its texture) and prints what it cost. ffmpeg only decodes the frames that are used.
@@ -7,14 +7,19 @@ import {existsSync,openSync,readFileSync,readSync,writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {parseArgs} from "node:util";
 import {estimatePose,prepareModel,quality} from "../../web/facefit/pose.js";
-import {createSweep,DENSE,FAST,FINEST} from "../../web/facefit/sweep.js";
+import {createSweep,adaptivePlan,schedule,fillGaps,DENSE,FAST,FINEST} from "../../web/facefit/sweep.js";
 import {targets} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {reconstruct} from "../../web/facefit/reconstruct.js";
 import {spread} from "../../web/facefit/hair.js";
 import {wholeHead} from "../../web/facefit/head.js";
 
-const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},fast:{type:"boolean"},finest:{type:"boolean"},look:{type:"string"}}});
+const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{selectOnly:{type:"boolean"},adaptive:{type:"string"},stills:{type:"string"},fast:{type:"boolean"},finest:{type:"boolean"},look:{type:"string"}}});
+const plans={small:adaptivePlan({deviceMemory:4},false),phone:adaptivePlan({},false),
+  desktop:adaptivePlan({deviceMemory:8,hardwareConcurrency:8},true)};
+if(o.adaptive!==undefined && (!Object.hasOwn(plans,o.adaptive) || o.stills || o.fast || o.finest || o.look))
+  throw Error("Use --adaptive small|phone|desktop alone.");
+const plan=o.adaptive?plans[o.adaptive]:o.fast?FAST:o.finest?FINEST:DENSE;
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const model=read(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url));
 const weights=read(new URL("../../web/facefit/shape_prior.json",import.meta.url));
@@ -22,8 +27,12 @@ const lm=read(dir+"/landmarks.json"), {width:W,height:H,fps}=lm, prepared=prepar
 
 function decode(ids) {
   const sorted=[...new Set(ids)].sort((a,b)=>a-b);
+  if(!sorted.length) return ()=>null;
+  // Long flat sums exceed the expression parser depth in some ffmpeg releases.
+  const sum=ids=>ids.length<=24 ? ids.map(i=>"eq(n,"+i+")").join("+") :
+    "("+sum(ids.slice(0,ids.length>>1))+")+("+sum(ids.slice(ids.length>>1))+")";
   const raw=execFileSync("ffmpeg",["-loglevel","error","-i",dir+"/video.mp4","-vf",
-    `select='${sorted.map(i=>`eq(n\\,${i})`).join("+")}'`,"-fps_mode","passthrough","-f","rawvideo","-pix_fmt","rgba","-"],{maxBuffer:2**32});
+    `select='${sum(sorted)}'`,"-fps_mode","passthrough","-f","rawvideo","-pix_fmt","rgba","-"],{maxBuffer:2**32});
   return i=>raw.subarray(4*W*H*sorted.indexOf(i),4*W*H*(sorted.indexOf(i)+1));
 }
 function cut(rgba,box) {
@@ -46,21 +55,36 @@ if(o.stills) {
     if(best) picked.push(best);
   }
 } else {
-  const plan=o.fast?FAST:o.finest?FINEST:DENSE, every=Math.max(1,Math.round(fps/Number(o.look||(o.fast?7:15)))), looks=views.filter(v=>v.i%every===0), get=decode(looks.map(v=>v.i));
+  const every=Math.max(1,Math.round(fps/Number(o.look||(o.fast?7:15))));
   const sweep=createSweep(plan), W0=240,H0=288;
-  for(const v of looks) {
-    // The page's own sharpness measure, on its 240 x 288 tile (nearest samples here, the canvas's filter there).
-    const rgba=get(v.i),x=v.landmarks.slice(0,468).map(p=>p.x*W),y=v.landmarks.slice(0,468).map(p=>p.y*H);
-    const l=Math.min(...x),t=Math.min(...y),w=Math.max(...x)-l,h=Math.max(...y)-t,tile=new Uint8Array(4*W0*H0);
-    for(let r=0;r<H0;r++) for(let c=0;c<W0;c++) {
-      const s=4*(Math.floor(t+(r+.5)*h/H0)*W+Math.floor(l+(c+.5)*w/W0));
-      tile.set(rgba.subarray(s,s+4),4*(r*W0+c));
+  const seen=[], tried=new Set(), byId=new Map(views.map(v=>[v.i,v]));
+  const ids=times=>times.map(t=>Math.min(lm.frames.length-1,Math.floor(t*fps)));
+  function sample(indices) {
+    const batch=[...new Set(indices)].filter(i=>!tried.has(i));
+    batch.forEach(i=>tried.add(i));
+    const looks=batch.map(i=>byId.get(i)).filter(Boolean), get=decode(looks.map(v=>v.i));
+    for(const v of looks) {
+      // The page's own sharpness measure, on its 240 x 288 tile (nearest samples here, the canvas's filter there).
+      const rgba=get(v.i),x=v.landmarks.slice(0,468).map(p=>p.x*W),y=v.landmarks.slice(0,468).map(p=>p.y*H);
+      const l=Math.min(...x),t=Math.min(...y),w=Math.max(...x)-l,h=Math.max(...y)-t,tile=new Uint8Array(4*W0*H0);
+      for(let r=0;r<H0;r++) for(let c=0;c<W0;c++) {
+        const s=4*(Math.floor(t+(r+.5)*h/H0)*W+Math.floor(l+(c+.5)*w/W0));
+        tile.set(rgba.subarray(s,s+4),4*(r*W0+c));
+      }
+      const row={...v,sharpness:quality(tile).detail};
+      sweep.offer(row);
+      seen.push(row);
     }
-    sweep.offer({...v,sharpness:quality(tile).detail});
   }
+  if(plan.adaptive) {
+    sample(ids(schedule(lm.frames.length/fps,plan)));
+    sample(ids(fillGaps(seen,sweep.frames(),plan).map(t=>t/1000)));
+  } else sample(views.filter(v=>v.i%every===0).map(v=>v.i));
   picked=sweep.frames();
-  console.log(JSON.stringify({looks:looks.length,kept:picked.length,...sweep.state()}));
+  console.log(JSON.stringify({looks:seen.length,kept:picked.length,indices:picked.map(v=>v.i),angles:picked.map(v=>[v.yaw,v.pitch]),...sweep.state()}));
 }
+if(o.selectOnly) process.exit(0);
+if(!picked.length) throw Error("No usable frames");
 const get=decode(picked.map(v=>v.i));
 const frames=picked.map(v=>({...v,crop:cut(get(v.i),faceWindow(v.landmarks,W,H,Infinity))}));
 if(existsSync(dir+"/heads.json") && !o.stills) {        // segment.py has been here: the hair, as the page does it
@@ -74,7 +98,7 @@ if(existsSync(dir+"/heads.json") && !o.stills) {        // segment.py has been h
   }
 }
 const {dense,texture,hair,head,stats}=await reconstruct({model,weights,frames,usePrior:false});
-const name=o.stills?"stills"+o.stills:o.fast?"fast":o.finest?"finest":"video";
+const name=o.adaptive?"adaptive_"+o.adaptive:o.stills?"stills"+o.stills:o.fast?"fast":o.finest?"finest":"video";
 writeFileSync(`${dir}/${name}.json`,JSON.stringify({positions:dense.positions,triangles:dense.triangles}));
 execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s","1024x1024","-i","-",`${dir}/${name}.png`],{input:Buffer.from(texture.pixels)});
 if(hair) {
@@ -89,4 +113,4 @@ if(head) {                                              // the ears and neck as 
     seen:Array.from(head.seen),measured:head.measured,...plain.positions.length===head.positions.length && {plain:Array.from(plain.positions)}}));
 }
 delete stats.experiment;
-console.log(JSON.stringify({run:name,frames:picked.length,...stats,trueFocal:read(dir+"/truth.json").focal/H}));
+console.log(JSON.stringify({run:name,frames:picked.length,cropBytes:frames.reduce((n,f)=>n+f.crop.data.byteLength,0),...stats,trueFocal:read(dir+"/truth.json").focal/H}));

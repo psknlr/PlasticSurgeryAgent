@@ -19,7 +19,9 @@ const usable=s=>s?.ok!==false && [s?.yaw,s?.pitch,s?.roll,s?.sharpness].every(Nu
 // The sharpness of the face crop, less what the head turned since the last look (a turning head is a smeared one).
 const worth=s=>s.sharpness/(1+(s.speed||0)/40);
 
-export function createSweep({apart,most}=FAST) {
+export function createSweep(plan=FAST) {
+  if(plan.adaptive) return adaptiveSweep(plan);
+  const {apart,most}=plan;
   const kept=[];
   let last=null, offered=0, grown=0, now=0, widest=[0,0,0,0], wider=0;
   /** Consider a view {yaw,pitch,roll,sharpness,time (ms)}: returns null, or a slot to fill with its pixels. */
@@ -89,4 +91,146 @@ export function between(looks,{apart,extra}=FAST) {
     for(let k=1;k<=steps;k++) out.push({time:a.time+gap*k/(steps+1),turn:separation(a,b)});
   }
   return out.sort((a,b)=>b.turn-a.turn).slice(0,extra).map(x=>x.time).sort((a,b)=>a-b);
+}
+
+// An opt-in plan. Unknown capabilities use the phone budget. No device fingerprint or measurements leave the page.
+export function adaptivePlan({deviceMemory:gb,hardwareConcurrency:cores}=globalThis.navigator??{},
+  desktop=globalThis.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches) {
+  const small=gb<=4 || cores<=4;
+  const large=!small && desktop && gb>=8 && cores>=6;
+  // most limits retained pairs (face and head). enough is a live stopping target, never a quota.
+  const [most,enough,apart,every,looks,extra,tall]=small ? [40,34,3.4,.12,120,24,512] :
+    large ? [81,62,1.9,.075,200,48,640] : [56,44,2.6,.1,150,32,640];
+  return {adaptive:true,most,enough,apart,every,looks,extra,tall};
+}
+
+const level=v=>Math.abs(v.pitch)<=18;
+const profile=v=>level(v) && Math.abs(v.yaw)>=48;
+const radius=(v,plan)=>plan.apart*(profile(v) ? .72 : level(v) ? 1 : 1.35);
+const merit=v=>Math.min(22,v.sharpness)/(1+Math.min(v.speed,120)/85) /
+  (1+Math.min(.045,Math.max(0,v.reprojection||0))*18);
+
+// Preserve each occupied 6-degree horizontal sector and both tilts, then favour distinct, sharp profiles.
+// A cell holds a representative, not every near-duplicate. At most 29 horizontal and two tilt anchors.
+function anchors(rows) {
+  const best=new Map();
+  function put(key,v,value) {
+    if(!best.has(key) || value>best.get(key).value) best.set(key,{v,value});
+  }
+  for(const v of rows) {
+    if(level(v)) put(Math.round(v.yaw/6),v,merit(v)/(1+Math.abs(v.pitch)/30));
+    if(Math.abs(v.pitch)>=11) put(v.pitch>0?"high":"low",v,Math.abs(v.pitch)+.2*merit(v));
+  }
+  return new Set([...best.values()].map(a=>a.v));
+}
+
+function victims(kept,candidate) {
+  const pool=kept.concat(candidate), fixed=anchors(pool);
+  const ranked=[];
+  for(const v of pool) {
+    if(fixed.has(v)) continue;
+    let near=Infinity;
+    for(const k of pool) if(k!==v) near=Math.min(near,(k.yaw-v.yaw)**2+(k.pitch-v.pitch)**2);
+    const score=near*(profile(v)?1.7:level(v)?1:.55)*(.5+Math.min(1,merit(v)/12));
+    ranked.push({v,score});
+  }
+  return ranked.reverse().sort((a,b)=>a.score-b.score).map(r=>r.v);
+}
+
+// Never exchange the last bridge to a profile, frontal anchor or tilt for a sharper duplicate.
+function safeSwap(before,after) {
+  return (!before.ready || after.ready) && (before.next==="front" || after.next!=="front") &&
+    after.left>=Math.min(68,before.left) && after.right>=Math.min(68,before.right) &&
+    after.high>=Math.min(15,before.high) && after.low<=Math.max(-15,before.low);
+}
+
+export function supported(rows) {
+  const s=coverage(rows);
+  if(!s.complete || Math.min(s.left,s.right)<63) return false;
+  const ring=rows.filter(v=>level(v) && v.sharpness>=4).map(v=>v.yaw).sort((a,b)=>a-b);
+  return [-1,1].every(sign=>{
+    const path=ring.map(y=>sign*y).filter(y=>y>0).sort((a,b)=>a-b);
+    let at=0, first=null;
+    for(const y of path) {
+      if(y-at>11) break;
+      at=y;
+      if(y>=52) first??=y;
+      if(y>=63 && first!==null && y-first>=5) return true;
+    }
+    return false;
+  });
+}
+
+function adaptiveSweep(plan) {
+  const {most,enough}=plan, kept=[];
+  let offered=0, last=null, now=0, grown=0, wider=0, widest=[0,0,0,0], undo=null;
+  function offer(view) {
+    offered++;undo=null;
+    if(Number.isFinite(view?.time)) now=Math.max(now,view.time);
+    if(!usable(view) || !Number.isFinite(view.time) || view.sharpness<2) {last=null;return null;}
+    const dt=last ? view.time-last.time : 0;
+    const speed=dt>0 && dt<600 ? separation(view,last)*1000/dt : 0;
+    last={time:view.time,pitch:view.pitch,yaw:view.yaw};
+    const slot={...view,speed};
+    const close=kept.filter(k=>separation(k,slot)<Math.min(radius(k,plan),radius(slot,plan)));
+    if(close.length>1) return null;
+    let old=close[0];
+    if(old) {
+      if(merit(slot)<1.08*merit(old)) return null;
+    } else if(kept.length>=most) {
+      const before=coverage(kept);
+      for(const v of victims(kept,slot)) {
+        if(v===slot) return null;
+        if(safeSwap(before,coverage(kept.map(k=>k===v?slot:k)))) {old=v;break;}
+      }
+      if(!old) return null;
+    }
+    const i=old ? kept.indexOf(old) : kept.length;
+    const next=kept.slice();next[i]=slot;
+    const s=coverage(next);
+    if(close.length && !safeSwap(coverage(kept),s)) return null;
+    // take() can reject the crop immediately. Keep the previous slot only until commit or the next offer.
+    undo={slot,i,old,grown,wider,widest};
+    kept[i]=slot;
+    if(!old) grown=now;
+    const reach=[s.left,s.right,-s.low,s.high];
+    if(reach.some((v,k)=>v>widest[k]+1)) {widest=widest.map((v,k)=>Math.max(v,reach[k]));wider=now;}
+    return slot;
+  }
+  function drop(slot) {
+    if(undo && undo.slot===slot) {
+      if(undo.old) kept[undo.i]=undo.old; else kept.pop();
+      ({grown,wider,widest}=undo);
+    } else {
+      const i=kept.indexOf(slot);if(i>=0) kept.splice(i,1);
+    }
+    undo=null;
+  }
+  function state() {
+    const s=coverage(kept);
+    const strong=s.count>=enough && supported(kept);
+    const stuck=s.ready && Math.min(s.left,s.right)>=SIDES && now-wider>STUCK;
+    return {...s,most,strong,complete:strong || (s.complete && now-Math.max(grown,wider)>PATIENCE) || stuck};
+  }
+  return {offer,drop,commit(){undo=null;},state,frames:()=>kept.slice().sort((a,b)=>a.yaw-b.yaw),
+    get offered(){return offered;}};
+}
+
+// A single bounded second pass. Seek into uncovered arcs, even if front-facing duplicates filled the budget.
+// Interpolation ranks times only; only actual, detected views can count towards coverage.
+export function fillGaps(looks,rows,plan) {
+  if(rows.length>=plan.enough && supported(rows)) return [];
+  const seen=looks.filter(usable).sort((a,b)=>a.time-b.time), out=[];
+  for(let i=1;i<seen.length;i++) {
+    const a=seen[i-1],b=seen[i],dt=b.time-a.time;
+    if(dt<70) continue;
+    const n=Math.min(4,Math.floor(dt/35)-1,Math.ceil(separation(a,b)/plan.apart));
+    for(let k=1;k<=n;k++) {
+      const t=k/(n+1),v={yaw:a.yaw+t*(b.yaw-a.yaw),pitch:a.pitch+t*(b.pitch-a.pitch)},time=a.time+t*dt;
+      if(looks.some(x=>Math.abs(x.time-time)<30)) continue;
+      const gap=Math.min(30,...rows.map(r=>separation(r,v)));
+      if(gap>=radius(v,plan)) out.push({time,rank:gap*(profile(v)?1.4:1)});
+    }
+  }
+  return out.sort((a,b)=>b.rank-a.rank).slice(0,plan.extra).map(x=>x.time).sort((a,b)=>a-b);
 }

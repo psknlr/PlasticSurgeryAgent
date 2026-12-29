@@ -148,7 +148,8 @@ test("a head is joined to the face: under its edge, closed all round, with ears,
   const jpg=new Uint8Array([255,216,255,217,0]), texture={size:4,seen:new Uint8Array(16).fill(1),image:jpg,textureViews:3};
   const read=async(hair)=>parseTwinGlb(await encodeFace(model,texture,{},hair,{...h,grain:{...h.grain,image:jpg}}).arrayBuffer());
   const g=await read(null);
-  assert.equal(g.head.positions.length,3*n);assert.equal(g.hair,undefined);assert.match(g.extras.head,/Nothing about them was measured/);
+  assert.equal(g.head.positions.length,3*n);assert.equal(g.hair,undefined);assert.match(g.extras.head,/0 is an estimate/);
+  assert.ok(g.head.observed.length===n && g.head.observed.every(v=>v===0));assert.deepEqual(g.head.measured,{left:false,right:false,neck:0});
   const hair={positions:Float32Array.from([0,9,0,1,9,0,0,10,0]),normals:Float32Array.from([0,1,0,0,1,0,0,1,0]),uvs:new Float32Array(6),
     triangles:Uint32Array.from([0,1,2]),seen:Uint8Array.from([1,0,1]),image:jpg};
   const both=await read(hair);

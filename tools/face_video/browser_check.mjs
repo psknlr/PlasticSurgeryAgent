@@ -1,10 +1,10 @@
 // The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
 // "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
 // under the page's own content policy, and the preview.
-//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--hair]
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest] [--hair]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
-// screenshots, and prints times; with --hair the video has some and the model must too, and --styles
-// tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
+// screenshots, and prints times; with --hair the video has some and the model must too, --sides
+// asks for both ears and the neck measured, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
 import {createServer} from "node:http";
 import {spawn,execFileSync} from "node:child_process";
 import {existsSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from "node:fs";
@@ -14,7 +14,8 @@ import {parseArgs} from "node:util";
 import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
 
 const {values:o}=parseArgs({options:{site:{type:"string"},dir:{type:"string"},chrome:{type:"string",default:"google-chrome"},
-  limit:{type:"string",default:"90"},hair:{type:"boolean",default:false},styles:{type:"boolean",default:false},print:{type:"boolean",default:false}}});
+  limit:{type:"string",default:"90"},hair:{type:"boolean",default:false},styles:{type:"boolean",default:false},
+  sides:{type:"boolean",default:false},ways:{type:"string",default:"file,live,fast,finest"},print:{type:"boolean",default:false}}});
 const site=resolve(o.site), dir=resolve(o.dir), work=mkdtempSync(join(tmpdir(),"facefit-")), limit=1000*Number(o.limit);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",
@@ -68,11 +69,12 @@ try {
   // The whole head from three sides, with and without its hair, as it is and as plain clay.
   const headShots=async way=>{
     const press=q=>ask(`document.getElementById("model").shadowRoot.querySelector('${q}').click()`);
-    for(const [name,hair,mode] of [["own","own","color"],["clay","own","clay"],["bare","none","color"],["bareclay","none","clay"],["face","face","color"]]) {
+    for(const [name,hair,mode] of [["own","own","color"],["clay","own","clay"],["bare","none","color"],["bareclay","none","clay"],["face","face","color"],["evidence","none","coverage"]]) {
+      if(hair==="own" && !o.hair) continue;
       await press(`[data-hair="${hair}"]`);await press(`[data-mode="${mode}"]`);await sleep(900);
       for(const side of ["front","left45","left"]) {await press(`[data-view="${side}"]`);await sleep(350);await shot(`head_${way}_${name}_${side}.png`);}
     }
-    await press('[data-hair="own"]');await press('[data-mode="color"]');await press('[data-view="front"]');
+    await press('[data-hair="own"],[data-hair="none"]');await press('[data-mode="color"]');await press('[data-view="front"]');
   };
   const tryStyles=async()=>{
     const inside=code=>ask(`(()=>{const r=document.getElementById("model").shadowRoot, press=q=>r.querySelector(q).click();${code}})()`);
@@ -112,7 +114,7 @@ try {
   for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
-  for(const way of ["file","live","fast","finest"]) {     // the last two: the file again, in the other modes
+  for(const way of o.ways.split(",")) {     // the last two: the file again, in the other modes
     const from=complaints.length;
     try {
       await send("Page.navigate",{url:home});
@@ -153,18 +155,21 @@ try {
       const {hair}=mesh, seenHair=hair ? hair.observed.reduce((a,b)=>a+b,0)/hair.observed.length : 0;
       if(hair) writeFileSync(join(dir,`browser_${way}_hair.json`),JSON.stringify({positions:Array.from(hair.positions,x=>20*x),
         triangles:Array.from(hair.indices),seen:Array.from(hair.observed)}));
+      if(mesh.head) writeFileSync(join(dir,`browser_${way}_head.json`),JSON.stringify({positions:Array.from(mesh.head.positions,x=>20*x),
+        triangles:Array.from(mesh.head.indices),seen:Array.from(mesh.head.observed),measured:mesh.head.measured}));
       if(o.hair) {
         await ask(`document.getElementById("model").shadowRoot.querySelector('[data-view="left45"]').click()`);
         await sleep(400);await shot(`browser_${way}_hair.png`);
       }
-      if(o.hair && way==="file") await headShots(way);
+      if((o.hair || o.sides) && way==="file") await headShots(way);
       if(o.styles && way==="file") failed+=await tryStyles();
       const refined=/skin detail/.test(mesh.extras.geometry);
-      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,hair:Math.round(100*seenHair)/100,preview:!failedPreview}));
+      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,
+        facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
-      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !(seenHair>.3), headless=!mesh.head;
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !(seenHair>.3), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
-      if(!refined || few || bald || headless || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,seenHair,headless,failedPreview,errors});}
+      if(!refined || few || bald || headless || unmeasured || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,seenHair,headless,measured:m,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
   }
   if(outside.length) {failed++;console.error("requests beyond reading this site:",outside);}

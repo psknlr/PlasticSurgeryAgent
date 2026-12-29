@@ -1,7 +1,7 @@
 // Trying a hairstyle on in the preview: the buttons, the strands' look, and the plain head under them.
 // Nothing here changes the reconstruction or the download.
-import {STYLES,COLORS,groom,wear} from "./styles.js?v=head1";
-import {fitHead,makeBust,mixed} from "./head.js?v=head1";
+import {STYLES,COLORS,groom,wear} from "./styles.js?v=sides1";
+import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=sides1";
 
 const vertex=`
 attribute vec4 along; attribute vec4 tone; varying vec3 vN,vT; varying vec2 vTone;
@@ -58,6 +58,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     if(!alive()) return;
     warp=fitHead(canonical,g.positions);
     const made=makeBust(canonical,warp,toneAt(T,bitmap,g.uvs),{face:{positions:g.positions,triangles:g.indices}}), geometry=new T.BufferGeometry();
+    if(head) warp=asMeasured(made,warp,head.shape);    // its ears and neck as in the file, and the hair around them
     geometry.setAttribute("position",new T.BufferAttribute(made.positions,3));
     geometry.setAttribute("normal",new T.BufferAttribute(made.normals,3));
     geometry.setAttribute("color",new T.BufferAttribute(new Float32Array(made.colors.length),3));
@@ -73,7 +74,10 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     strands.uniforms.color.value.setRGB(...(look==="color" ? rgb : look==="clay" ? [.30,.24,.19] : [.42,.42,.42]));
     strands.uniforms.plain.value=look==="color" ? 0 : 1;
     const {colors,thin,scalp}=bust.made, roots=style?.soft ? thin : scalp, rate=head ? mixed : v=>c.setRGB(v,v,v,T.SRGBColorSpace).r;
-    for(let i=0;i<roots.length;i++) {
+    if(head && look==="coverage") {
+      const c0=new T.Color(0x9aa5a2);for(let i=0;i<out.count;i++) out.setXYZ(i,c0.r,c0.g,c0.b);
+      if(bust.made.seat) for(const [i,k] of bust.made.seat) out.setXYZ(i,...head.sure.subarray(3*k,3*k+3));
+    } else for(let i=0;i<roots.length;i++) {
       const w=style ? roots[i] : 0;
       out.setXYZ(i,...[0,1,2].map(k=>rate(colors[3*i+k])*(1-w)+.6*w*rgb[k]));
     }
@@ -85,8 +89,8 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     const styled=!!STYLES[current];
     buttons.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===current)));
     $("#tints").hidden=!styled;
-    $("#wigNote").textContent=styled ? "试戴预览，不是本人的头发，也不代表剪发或造型后的效果。头颈为通用模型，下载的 GLB 不含试戴发型。" :
-      current!=="face" && (head || bust) ? "耳朵、颈部和头骨为通用模型，不是本人的形状。点「仅面部」只看重建结果。" : "";
+    $("#wigNote").textContent=styled ? "试戴预览，不是本人的头发，也不代表剪发或造型后的效果。下载的 GLB 不含试戴发型。" :
+      current!=="face" && (head || bust) ? headNote(head?.measured)+"。点「仅面部」只看面部。" : "";
   }
   async function choose(id) {
     const mine=++turn, style=STYLES[id], plain=id==="none" && !!hair && !!head;       // its own scalp is dyed like the hair

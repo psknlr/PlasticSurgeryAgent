@@ -2,12 +2,12 @@
 // face, so a point beside it can be found where several pictures agree about it. In some pictures taken from evenly
 // spread directions, every pixel is tried at a range of depths about a plain head; at the right one, the neighbouring
 // pictures look the same there. Depths that a second direction confirms are kept as points with a normal and a colour.
-import {lens,place,depthMap,depthAt} from "./hair.js?v=head1";
-import {head,finder,ease,ear,skin} from "./head.js?v=head1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=head1";
+import {lens,place,depthMap} from "./hair.js?v=sides1";
+import {head,finder,ease,skin} from "./head.js?v=sides1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=sides1";
 
 const OFF=.07;                                         // how far in cast from the face something may be and still be skin
-const LOOK=[-66,-46,-24,0,24,46,66];                   // directions, degrees, whose nearest picture is searched
+const LOOK=[-66,-46,-24,0,24,46,66];                  // directions, degrees, whose nearest picture is searched
 const NEAR=3.6,DEEP=2,TOP=5.8,STEP=.3,LABELS=Math.round((NEAR+DEEP)/STEP)+1, HALF=3;  // cm before and behind the plain head; window
 
 const grey=({data,width,height})=>{
@@ -48,37 +48,34 @@ function search(ref,others,base,skip,u) {
     return {T,back};
   });
   const cost=new Float32Array(n*LABELS).fill(1), all=others.map(()=>new Float32Array(n)), I=new Float32Array(n),II=new Float32Array(n),IR=new Float32Array(n),bad=new Float32Array(n);
-  const line=new Float32Array(others.length);
+  const line=new Float32Array(others.length), wanted=[];for(let i=0;i<n;i++) if(on[i]) wanted.push(i);
   for(let l=0;l<LABELS;l++) {
     others.forEach((o,q)=>{
       const {T,back}=ways[q],{right,up,view,tx,ty,d:od,g:og,cx,cy}=o.c, pic=o.g, ow=o.w, oh=o.h;
-      for(let y=0,i=0;y<H;y++) {
-        const b=-(y+y0-c.cy)/c.g;
-        for(let x=0;x<W;x++,i++) {
-          bad[i]=1;I[i]=II[i]=IR[i]=0;
-          if(!on[i]) continue;
-          const a=(x+x0-c.cx)/c.g, d=D[i]-(l*STEP-DEEP)*u;
-          // In the reference's axes the point is (a d - tx, b d - ty, c.d - d).
-          const X=a*d,Y=b*d, px=T[0][0]*X+T[0][1]*Y-T[0][2]*d+back[0], py=T[1][0]*X+T[1][1]*Y-T[1][2]*d+back[1], pz=T[2][0]*X+T[2][1]*Y-T[2][2]*d+back[2];
-          const z=od-pz, xx=cx+og*(px+tx)/z, yy=cy-og*(py+ty)/z, ix=Math.floor(xx),iy=Math.floor(yy);
-          if(ix<0||iy<0||ix>=ow-1||iy>=oh-1) continue;
-          const fx=xx-ix,fy=yy-iy,k=iy*ow+ix;
-          const v=(1-fy)*((1-fx)*pic[k]+fx*pic[k+1])+fy*((1-fx)*pic[k+ow]+fx*pic[k+ow+1]);
-          I[i]=v;II[i]=v*v;IR[i]=v*R[i];bad[i]=0;
-        }
+      I.fill(0);II.fill(0);IR.fill(0);bad.fill(1);
+      for(const i of wanted) {
+        const x=i%W,y=(i-x)/W, a=(x+x0-c.cx)/c.g,b=-(y+y0-c.cy)/c.g, d=D[i]-(l*STEP-DEEP)*u;
+        // In the reference's axes the point is (a d - tx, b d - ty, c.d - d).
+        const X=a*d,Y=b*d, px=T[0][0]*X+T[0][1]*Y-T[0][2]*d+back[0], py=T[1][0]*X+T[1][1]*Y-T[1][2]*d+back[1], pz=T[2][0]*X+T[2][1]*Y-T[2][2]*d+back[2];
+        const z=od-pz, xx=cx+og*(px+tx)/z, yy=cy-og*(py+ty)/z, ix=Math.floor(xx),iy=Math.floor(yy);
+        if(!(ix>=0&&iy>=0&&ix<ow-1&&iy<oh-1)) continue;
+        const fx=xx-ix,fy=yy-iy,k=iy*ow+ix;
+        const v=(1-fy)*((1-fx)*pic[k]+fx*pic[k+1])+fy*((1-fx)*pic[k+ow]+fx*pic[k+ow+1]);
+        I[i]=v;II[i]=v*v;IR[i]=v*R[i];bad[i]=0;
       }
       box(I,W,H,tmp);box(II,W,H,tmp);box(IR,W,H,tmp);box(bad,W,H,tmp);
       const out=all[q];
-      for(let i=0;i<n;i++) {
+      for(const i of wanted) {
         if(bad[i]>0) {out[i]=1;continue;}
         const m=count[i], vr=square[i]-mean[i]*mean[i]/m, vi=II[i]-I[i]*I[i]/m;
         out[i]=vr>m*1.5 && vi>m*1.5 ? 1-(IR[i]-mean[i]*I[i]/m)/Math.sqrt(vr*vi) : 1;
       }
     });
     const half=Math.max(2,Math.ceil(others.length/2));
-    for(let i=0;i<n;i++) if(on[i]) {
-      for(let q=0;q<all.length;q++) line[q]=all[q][i];
-      line.sort();let s=0;for(let q=0;q<half;q++) s+=line[q];
+    for(const i of wanted) {
+      const m=all.length;
+      for(let q=0;q<m;q++) {const v=all[q][i];let k=q;while(k>0 && line[k-1]>v) {line[k]=line[k-1];k--;}line[k]=v;}
+      let s=0;for(let q=0;q<half;q++) s+=line[q];
       cost[i*LABELS+l]=Math.min(1,s/half);
     }
   }
@@ -138,20 +135,24 @@ export function lookBeside(views,plain,face,u,haired=true) {
   const maps=[];
   for(const ref of refs) {
     const away=v=>Math.hypot((v.yaw-ref.yaw)*Math.cos(ref.pitch*Math.PI/180),v.pitch-ref.pitch);
-    const others=able.filter(v=>v!==ref && away(v)>4 && away(v)<30).sort((a,b)=>Math.abs(away(a)-13)-Math.abs(away(b)-13)).slice(0,6);
+    const others=able.filter(v=>v!==ref && away(v)>4 && away(v)<30).sort((a,b)=>Math.abs(away(a)-13)-Math.abs(away(b)-13)).slice(0,4);
     if(others.length<2) continue;
     const {w,h,c}=ref, body=depthMap(c,plain.positions,plain.triangles,w,h,1).data, lower=depthMap(c,plain.positions,low,w,h,1).data, front=depthMap(c,face.positions,face.triangles,w,h,1).data;
     const base=body.slice(), skip=new Uint8Array(w*h), want=new Uint8Array(w*h);
     for(let i=0;i<base.length;i++) {base[i]=Math.min(body[i],front[i]);want[i]=lower[i]<Infinity && lower[i]<=body[i]+.01*u ? 1 : 0;}
     // What stands out past the plain head's outline is looked for as well.
+    let rim=[];
+    const inside=i=>{const x=i%w;return x>0 && x<w-1 && i>=w && i<w*(h-1);};
+    for(let i=0;i<w*h;i++) if(base[i]===Infinity && inside(i) && (base[i-1]<Infinity || base[i+1]<Infinity || base[i-w]<Infinity || base[i+w]<Infinity)) rim.push(i);
     for(let r=0;r<16;r++) {
-      const next=base.slice(), out=[];
-      for(let y=1;y<h-1;y++) for(let x=1;x<w-1;x++) {
-        const i=y*w+x;if(base[i]<Infinity) continue;
+      const depths=[], wants=[], next=new Set();
+      for(const i of rim) {
         let s=0,m=0,q=0;for(const j of [i-1,i+1,i-w,i+w]) if(base[j]<Infinity) {s+=base[j];m++;q+=want[j];}
-        if(m) {next[i]=s/m;if(2*q>=m) out.push(i);}
+        depths.push(s/m);wants.push(2*q>=m ? 1 : 0);
       }
-      base.set(next);for(const i of out) want[i]=1;
+      rim.forEach((i,k)=>{base[i]=depths[k];want[i]=wants[k];});
+      for(const i of rim) for(const j of [i-1,i+1,i-w,i+w]) if(base[j]===Infinity && inside(j)) next.add(j);
+      rim=[...next];
     }
     for(let i=0;i<skip.length;i++) skip[i]=!want[i] || base[i]===Infinity || haired && ref.mask[i]>110 || front[i]<=body[i]+.3*u && front[i]<Infinity ? 1 : 0;
     const found=search(ref,others,base,skip,u);
@@ -228,7 +229,7 @@ function solve(A,b,n) {
   return b;
 }
 
-const FIT=30,BENDS=15,BENT=.1;                           // rounds of settling an ear, and of bending it; how unwillingly it bends
+const FIT=30,BENDS=15,BENT=.1,STIFF=.01;                           // rounds of settling an ear, and of bending it; how unwillingly it bends
 const SMOOTH=30;
 const ZONE=(x,y,z)=>{const c=z+5.6,b=y-1.0;return Math.abs(x)>4 && (c/3.9)**2+(b/4.6)**2<1;};    // where an ear may be, generously
 
@@ -258,7 +259,7 @@ function unfold(p,base,tri,ring,keep) {
  * of what is found counts there. */
 function drape(base,start,tri,ring,cloud,toPoint,u,passes,hold,free,seen) {
   const n=base.length/3, q=cloud.points;let p=start;
-  for(const [reach,stiff,scale] of passes) {
+  for(const [reach,stiff,scale,rounds] of passes) {
     const normal=vertexNormals(p,tri), offset=new Float64Array(n),weight=new Float64Array(n);
     for(let i=0;i<n;i++) {
       seen[i]=0;
@@ -273,7 +274,7 @@ function drape(base,start,tri,ring,cloud,toPoint,u,passes,hold,free,seen) {
       });
       if(s>.4) {offset[i]=o/s;weight[i]=much*Math.min(1,s/4);seen[i]=much*Math.min(1,s/3);}
     }
-    p=unfold(follow(p,base,normal,offset,weight,ring,stiff,scale*u,100,3),base,tri,ring,i=>hold(i)>=0);
+    p=unfold(follow(p,base,normal,offset,weight,ring,stiff,scale*u,rounds,2),base,tri,ring,i=>hold(i)>=0);
   }
   return p;
 }
@@ -294,7 +295,7 @@ const bent=(e,mid,B,u,out)=>{
 
 /** Bends a joined plain head to the points found beside the face. bust: makeBust's, with a face; cloud: merge's; u: a
  * centimetre. Resolves to {positions, seen: how surely each corner was found (0 to 1), ears: whether each was}. */
-export function bend(bust,cloud,u) {
+export function bend(bust,cloud,u,haired=false) {
   const {all:t,first,under,drop,away,skinTriangles:skinT}=bust, n=bust.positions.length/3, plain=head().p, q=cloud.points, m=cloud.count;
   const rest=Float64Array.from(bust.positions), base=rest.slice(0,3*first), ring=neighbours({triangles:skinT,n:first}), seen=new Float32Array(n);
   const toPoint=finder(q,Array.from({length:m},(_,i)=>i),.5*u), mark=new Uint32Array(m);let turn=0;
@@ -305,7 +306,7 @@ export function bend(bust,cloud,u) {
   const hold=i=>under[i] ? drop[i] ? 0 : 50 : -1, edge=i=>ease(0,1.4,away[i]);
   const zone=Uint8Array.from({length:first},(_,i)=>ZONE(plain[3*i],plain[3*i+1],plain[3*i+2]) ? 1 : 0);
   // First without the ears: from both sides of where they may be, the skin is guessed to run on under them.
-  let p=drape(base,base.slice(),skinT,ring,cloud,toPoint,u,[[2.6,40,.35],[1.3,20,.2]],hold,i=>zone[i] ? 0 : edge(i),seen);
+  let p=drape(base,base.slice(),skinT,ring,cloud,toPoint,u,[[2.6,40,.35,90],[1.3,20,.2,90]],hold,i=>zone[i] ? 0 : edge(i),seen);
   let skinN=vertexNormals(p,skinT);const kept=Array.from({length:first},(_,i)=>i).filter(i=>!drop[i]);
   let toSkin=finder(p,kept,u);
   const stand=(x,y,z)=>{const k=toSkin(x,y,z,3);return k<0 ? 9 : ((x-p[3*k])*skinN[3*k]+(y-p[3*k+1])*skinN[3*k+1]+(z-p[3*k+2])*skinN[3*k+2])/u;};
@@ -329,25 +330,28 @@ export function bend(bust,cloud,u) {
     let found=mine.length>250;let B=null;
     let now=e.slice();
     if(found) {
-      const pick=mine.filter((_,i)=>i%Math.ceil(mine.length/1200)===0), toMine=finder(q,mine,.6*u);
+      const pick=mine.filter((_,i)=>i%Math.ceil(mine.length/900)===0), toMine=finder(q,mine,.6*u);
       // Where to start: the place and size whose nearest corners are closest to the points, tried on a grid.
       const N0=vertexNormals(e,T), outer=Array.from({length:half},(_,a)=>a).filter(a=>a%3===0 && skin(plain[3*(from+a)],plain[3*(from+a)+1],plain[3*(from+a)+2])>.3 && Math.abs(N0[3*a])+N0[3*a+2]>.3);
       let least=Infinity,start=null;const few=pick.filter((_,i)=>i%4===0);
-      for(const size of [.85,1,1.17]) for(let dy=-1.2;dy<=1.21;dy+=.4) for(let dz=-1.6;dz<=1.61;dz+=.4) for(const dx of [-.3,.3]) {
-        const s=side ? -1 : 1, test=[s*dx*u,dy*u,dz*u];let sum=0;
-        const E=Float64Array.from({length:3*outer.length},(_,k)=>{const a=outer[k/3|0],c=k%3;return mid[c]+test[c]+size*(e[3*a+c]-mid[c]);});
+      for(const size of [.85,1,1.17]) for(const turn of [0,.45]) {
+       const s=side ? -1 : 1, co=size*Math.cos(turn), si=size*Math.sin(turn), pose=[co,0,-s*si,0,size,0,s*si,0,co];
+       for(let dy=-1.2;dy<=1.21;dy+=.6) for(let dz=-1.2;dz<=2.41;dz+=.6) {
+        const test=[0,dy*u,dz*u];let sum=0;
+        const E=Float64Array.from({length:3*outer.length},(_,k)=>{const a=outer[k/3|0],c=k%3;let v=mid[c]+test[c];for(let r=0;r<3;r++) v+=pose[3*c+r]*(e[3*a+r]-mid[r]);return v;});
         const to=finder(E,outer.map((_,k)=>k),.8*u);
         for(const j of few) {const a=to(q[3*j],q[3*j+1],q[3*j+2],1);sum+=a<0 ? 1 : Math.min(1,(to.d/(.8*u))**2);}
         let back=0;for(let k=0;k<outer.length;k+=3) {const a=toMine(E[3*k],E[3*k+1],E[3*k+2],1);back+=a<0 ? 1 : Math.min(1,(toMine.d/(.8*u))**2);}
-        sum=sum/few.length+back/Math.ceil(outer.length/3)+.05*(dy*dy+dz*dz)+(size!==1 ? .02 : 0);
-        if(sum<least) {least=sum;start=[size,test];}
+        sum=sum/few.length+back/Math.ceil(outer.length/3)+.05*(dy*dy+dz*dz)+(size!==1 ? .02 : 0)+(turn ? .02 : 0);
+        if(sum<least) {least=sum;start=[pose,test,size,turn];}
+       }
       }
       // Then its place, size and lean are settled, and at last a slight bend: a polynomial of the place in the generic ear.
       B=new Float64Array(3*M);const at=new Float64Array(M), put=()=>bent(e,mid,B,u,now);
-      for(let r=0;r<3;r++) {B[M*r+r]=start[0];B[M*r+3]=start[1][r]/u;}
+      for(let r=0;r<3;r++) {for(let c=0;c<3;c++) B[M*r+c]=start[0][3*r+c];B[M*r+3]=start[1][r]/u;}
       put();
       for(let it=0;it<FIT+BENDS;it++) {
-        const m1=it<FIT ? 4 : M, n1=3*m1, N=vertexNormals(now,T), toEar=finder(now,Array.from({length:half},(_,a)=>a),.6*u), most=Math.max(.35,1-.04*it)*u, H=new Float64Array(n1*n1),g=new Float64Array(n1);
+        const m1=it<FIT ? 4 : M, n1=3*m1, N=vertexNormals(now,T), toEar=finder(now,Array.from({length:half},(_,a)=>a),.6*u), most=Math.max(.6,1-.04*it)*u, H=new Float64Array(n1*n1),g=new Float64Array(n1);
         const add=(a,j,w)=>{
           // Corner a should come onto the plane of point j, and a little towards the point itself.
           powers(e,a,mid,u,at);
@@ -366,7 +370,7 @@ export function bend(bust,cloud,u) {
           if(a>=0 && toEar.d<most && dot(cloud.normals,j,N,a)>.1) add(a,j,1/(1+(toEar.d/(.25*u))**2));
         }
         // It stays an ear: its shape gives way less than its place.
-        const stiff=.03*pick.length*(1+4*Math.exp(-it/5)), even=(B[0]+B[M+1]+B[2*M+2])/3;
+        const stiff=STIFF*pick.length*(1+4*Math.exp(-it/5)), even=(B[0]+B[M+1]+B[2*M+2])/3;
         for(let r=0;r<3;r++) for(let c=0;c<m1;c++) {
           const k=m1*r+c, hold=c===3 ? 1 : c<3 ? stiff : BENT*pick.length;
           H[(n1+1)*k]+=hold;if(c!==3) g[k]-=hold*(B[M*r+c]-(r===c ? .5*even+.5 : 0));
@@ -381,7 +385,8 @@ export function bend(bust,cloud,u) {
       }
       // Of an ear half under hair the size is not known: it counts as hidden.
       const part=f=>{const l=outer.filter(a=>f(e[3*a+1]-mid[1]));return l.reduce((n,a)=>n+seen[from+a],0)/l.length;};
-      if(part(()=>true)<.45 || part(y=>y>.7*u)<.5) {found=false;now=e.slice();seen.fill(0,from,from+half);}
+      const tall=outer.reduce(([l,h],a)=>[Math.min(l,now[3*a+1]),Math.max(h,now[3*a+1])],[Infinity,-Infinity]);
+      if(tall[1]-tall[0]<(haired ? 5 : 4.2)*u || haired && least>.78 || part(()=>true)<.45 || part(y=>y>.7*u)<.7) {found=false;now=e.slice();seen.fill(0,from,from+half);}
     }
     ears.push(found);shapes.push({now,found,from,e,mid,B});
   }
@@ -392,7 +397,7 @@ export function bend(bust,cloud,u) {
   // Now that the ears have their place, the skin close to them is looked at as well.
   const bits=[];for(const s of shapes) for(let a=0;a<half;a++) bits.push(s.now[3*a],s.now[3*a+1],s.now[3*a+2]);
   const toEars=finder(bits,Array.from({length:bits.length/3},(_,i)=>i).filter(a=>{const i=first+a;return skin(plain[3*i],plain[3*i+1],plain[3*i+2])>.12;}),.6*u);
-  p=drape(base,p,skinT,ring,cloud,toPoint,u,[[.8,16,.15],[.5,12,.1]],hold,i=>{
+  p=drape(base,p,skinT,ring,cloud,toPoint,u,[[.8,16,.15,40],[.5,12,.1,40]],hold,i=>{
     if(!zone[i]) return edge(i);
     if(!ears[plain[3*i]>0 ? 0 : 1]) return 0;
     toEars(p[3*i],p[3*i+1],p[3*i+2],2);return edge(i)*ease(.5,1.1,Math.min(9,toEars.d/u));},seen);
@@ -420,4 +425,20 @@ export function bend(bust,cloud,u) {
     out.set(now.subarray(3*a,3*a+3),3*i);
   }
   return {positions:Float32Array.from(out),seen,ears};
+}
+
+/** What wholeHead asks for: bends its joined plain head to what the views show. Returns null when they show nothing.
+ * Resolves to {positions, seen, measured: {left, right (the person's own), neck: the share of its front and sides}}. */
+export function measureSides(views,haired) {
+  return (bust,face,u)=>{
+    if(views.length<8) return null;
+    const maps=lookBeside(views,{positions:bust.positions,triangles:bust.skinTriangles},face,u,haired);
+    if(!maps.length) return null;
+    const cloud=merge(maps,u);
+    if(cloud.count<400) return null;
+    const {positions,seen,ears:[left,right]}=bend(bust,cloud,u,haired), {p,n}=head();
+    let all=0,found=0;
+    for(let i=0;i<bust.first;i++) if(!bust.under[i] && p[3*i+1]<-5 && p[3*i+1]>-14 && n[3*i+2]>-.3) {all++;found+=seen[i];}
+    return {positions,seen,measured:{left,right,neck:Math.round(100*found/all)/100}};
+  };
 }

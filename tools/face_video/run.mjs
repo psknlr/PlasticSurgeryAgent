@@ -2,7 +2,7 @@
 //   node tools/face_video/run.mjs DIR [--stills N] [--fast | --finest] [--look PER_SECOND]
 // DIR holds video.mp4, truth.json (render.py) and landmarks.json (detect.py). Frames are picked by the page's
 // sweep.js, or, with --stills, are the N photographs its guided mode would take. Writes DIR/<method>.json (the mesh)
-// and DIR/<method>.png (its texture) and prints what it cost. ffmpeg only decodes the frames that are used.
+// with its hair and head) and DIR/<method>.png (its texture) and prints what it cost. ffmpeg only decodes the frames that are used.
 import {existsSync,openSync,readFileSync,readSync,writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {parseArgs} from "node:util";
@@ -12,6 +12,7 @@ import {targets} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {reconstruct} from "../../web/facefit/reconstruct.js";
 import {spread} from "../../web/facefit/hair.js";
+import {wholeHead} from "../../web/facefit/head.js";
 
 const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},fast:{type:"boolean"},finest:{type:"boolean"},look:{type:"string"}}});
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
@@ -72,7 +73,7 @@ if(existsSync(dir+"/heads.json") && !o.stills) {        // segment.py has been h
     f.head={picture:{data,width,height,x0,y0,scale},mask};
   }
 }
-const {dense,texture,hair,stats}=await reconstruct({model,weights,frames,usePrior:false});
+const {dense,texture,hair,head,stats}=await reconstruct({model,weights,frames,usePrior:false});
 const name=o.stills?"stills"+o.stills:o.fast?"fast":o.finest?"finest":"video";
 writeFileSync(`${dir}/${name}.json`,JSON.stringify({positions:dense.positions,triangles:dense.triangles}));
 execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s","1024x1024","-i","-",`${dir}/${name}.png`],{input:Buffer.from(texture.pixels)});
@@ -80,6 +81,12 @@ if(hair) {
   const {positions,uvs,triangles,seen,atlas}=hair;
   writeFileSync(`${dir}/${name}_hair.json`,JSON.stringify({positions:Array.from(positions),uvs:Array.from(uvs),triangles:Array.from(triangles),seen:Array.from(seen)}));
   execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s",atlas.width+"x"+atlas.height,"-i","-",`${dir}/${name}_hair.png`],{input:Buffer.from(atlas.pixels),maxBuffer:2**28});
+}
+if(head) {                                              // the ears and neck as measured, and as they would be without the pictures
+  const plain=wholeHead({model:model.positions.flat(),positions:Float64Array.from(dense.positions.flat()),uvs:dense.uvs.slice(0,468).flat(),
+    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair:null});
+  writeFileSync(`${dir}/${name}_head.json`,JSON.stringify({positions:Array.from(head.positions),triangles:Array.from(head.triangles),
+    seen:Array.from(head.seen),measured:head.measured,...plain.positions.length===head.positions.length && {plain:Array.from(plain.positions)}}));
 }
 delete stats.experiment;
 console.log(JSON.stringify({run:name,frames:picked.length,...stats,trueFocal:read(dir+"/truth.json").focal/H}));

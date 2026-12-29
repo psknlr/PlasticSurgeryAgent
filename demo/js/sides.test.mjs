@@ -1,0 +1,94 @@
+// Ears and a neck that differ from the plain head's, drawn here with a speckled skin from a dozen and a half sides, are
+// found again. No assets.
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {asMeasured,fitHead,head,headNote,makeBust,wholeHead} from "../../web/facefit/head.js";
+import {measureSides} from "../../web/facefit/sides.js";
+import {depthMap,facing,lens} from "../../web/facefit/hair.js";
+import {denseSurface} from "../../web/facefit/shape.js";
+
+const model=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
+const dense=denseSurface({positions:model.positions,triangles:model.triangles,uvs:model.uvs}), flat=model.positions.flat();
+const face={positions:Float64Array.from(dense.positions.flat()),triangles:Uint32Array.from(dense.triangles.flat())};
+const W=330,H=400,F=560,far=60, warp=fitHead(flat,face.positions), tone=()=>[.8,.62,.54];
+const plain=makeBust(flat,warp,tone,{face}), {p,first}=head();
+// The person: a neck 1 cm further forward and thicker, ears 0.8 cm further forward and a tenth taller.
+const real=Float64Array.from(plain.positions);
+const smooth=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
+for(let i=0;i<real.length/3;i++) {
+  const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]];
+  if(i>=first) {real[3*i+1]+=.1*(y-1);real[3*i+2]+=.8;}
+  else if(!plain.under[i]) {const w=smooth(-3.5,-7,y);real[3*i]+=w*.08*x;real[3*i+2]+=w*(1+.05*(z+7.5));}
+}
+const whole={positions:Float64Array.from([...face.positions,...real]),triangles:Uint32Array.from([...face.triangles,...plain.indices.map(i=>i+face.positions.length/3)])};
+const speck=(x,y,z)=>{                                 // freckles of some millimetres, fixed to the skin
+  let s=0;
+  for(const [k,a] of [[1.9,1],[3.7,.8],[6.1,.6]]) s+=a*Math.sin(k*x+2.1*Math.sin(k*.7*y))*Math.sin(k*y+1.7*Math.sin(k*.8*z))*Math.sin(k*z+1.9*Math.sin(k*.6*x)+1);
+  return s;
+};
+function look(yaw,pitch,covered=false) {
+  const [a,b]=[yaw,pitch].map(v=>v*Math.PI/180), view=[Math.sin(a)*Math.cos(b),Math.sin(b),Math.cos(a)*Math.cos(b)];
+  const right=[Math.cos(a),0,-Math.sin(a)], up=[view[1]*right[2]-view[2]*right[1],view[2]*right[0]-view[0]*right[2],view[0]*right[1]-view[1]*right[0]];
+  const v={yaw,pitch,cam:{f:F,right,up,view,tx:0,ty:0,d:far,frame:{width:W,height:H}},picture:{width:W,height:H,x0:0,y0:0,scale:1},mask:new Uint8Array(W*H)};
+  const c=lens(v), depth=depthMap(c,whole.positions,whole.triangles,W,H,1).data, data=v.picture.data=new Uint8ClampedArray(4*W*H).fill(255);
+  for(let y=0,i=0;y<H;y++) for(let x=0;x<W;x++,i++) {
+    const d=depth[i];if(d===Infinity) {data.set([90,110,120],4*i);continue;}
+    const e=(x-c.cx)/c.g*d,f=-(y-c.cy)/c.g*d, q=[0,1,2].map(k=>right[k]*e+up[k]*f+view[k]*(far-d)), s=28*speck(...q);
+    // Hair over the upper half of the left ear.
+    if(covered && q[0]>6.5 && q[1]>.4 && q[2]<-1.5) {data.set([60,45,35],4*i);v.mask[i]=255;}
+    else data.set([195+s,150+.8*s,130+.7*s],4*i);
+  }
+  return v;
+}
+const turn=[];for(let y=-72;y<=72;y+=8) turn.push([y,1.5*Math.sin(y)]);
+const texture={size:128,pixels:new Uint8ClampedArray(4*128*128).map((_,i)=>[205,158,138,255][i%4])};
+const build=measure=>wholeHead({model:flat,positions:face.positions,uvs:dense.uvs.slice(0,468).flat(),triangles:face.triangles,texture,hair:null,measure});
+// How far the drawn skin is from a head's corners, in cm: ears, and the front and sides of the neck.
+const off=(h,pick)=>{
+  let s=0,m=0;
+  for(let i=0;i<real.length/3;i+=pick.step) if(pick(i)) {
+    let best=9;
+    for(let j=0;j<h.positions.length;j+=3) best=Math.min(best,(h.positions[j]-real[3*i])**2+(h.positions[j+1]-real[3*i+1])**2+(h.positions[j+2]-real[3*i+2])**2);
+    s+=Math.sqrt(best);m++;
+  }
+  return s/m;
+};
+const kept=new Set(plain.indices);
+const ears=Object.assign(i=>kept.has(i) && i>=first && Math.abs(p[3*i])>8.6,{step:7}), neck=Object.assign(i=>kept.has(i) && i<first && p[3*i+1]<-7.5 && p[3*i+1]>-13 && p[3*i+2]>-7,{step:7});
+
+test("ears and neck come from the pictures, and what no picture shows stays an estimate",()=>{
+  const views=turn.map(a=>look(...a)), before=build(null), after=build(measureSides(views,false));
+  assert.deepEqual(before.measured,{left:false,right:false,neck:0});assert.ok(before.seen.every(v=>v===0));
+  assert.ok(after.measured.left && after.measured.right && after.measured.neck>.5,JSON.stringify(after.measured));
+  const was=[off(before,ears),off(before,neck)], is=[off(after,ears),off(after,neck)];
+  assert.ok(is[0]<.22 && is[0]<.6*was[0],`ears ${was[0]} -> ${is[0]}`);
+  assert.ok(is[1]<.25 && is[1]<.4*was[1],`neck ${was[1]} -> ${is[1]}`);
+  assert.equal(after.seen.length,after.positions.length/3);assert.ok(after.seen.every(v=>v>=0 && v<=1));
+  assert.ok(after.positions.every(Number.isFinite) && after.normals.every(Number.isFinite));
+  // Under the face, where the two overlap, nothing has moved.
+  const same=before.triangles.length===after.triangles.length && before.positions.length===after.positions.length;assert.ok(same);
+  // The head that a hairstyle is tried on gets the same ears, and the hair goes along with them.
+  const bust=makeBust(flat,warp,tone,{face}), way=asMeasured(bust,warp,after), at=[0,0,0], at0=[0,0,0];
+  assert.ok(off({positions:bust.positions},ears)<.22);assert.equal(way.size,warp.size);
+  way(9.3,1,-6,at);warp(9.3,1,-6,at0);assert.ok(at[2]-at0[2]>.3,"hair by the ear moves "+(at[2]-at0[2]));
+  way(0,15,-6,at);warp(0,15,-6,at0);assert.ok(Math.hypot(at[0]-at0[0],at[1]-at0[1],at[2]-at0[2])<.02);
+  assert.equal(asMeasured(bust,warp,{positions:new Float32Array(9),normals:new Float32Array(9)}),warp);
+});
+
+test("an ear half under hair counts as hidden: it is estimated from the other one",()=>{
+  const got=build(measureSides(turn.map(a=>look(...a,true)),true));
+  assert.equal(got.measured.left,false);assert.equal(got.measured.right,true);
+  for(let i=0;i<got.seen.length;i++) if(got.seen[i]>0) assert.ok(!(got.positions[3*i]>9.4 && got.positions[3*i+1]>-1),"the hidden ear is not called seen");
+  assert.ok(off(got,ears)<.3);
+  assert.match(headNote(got.measured),/^右耳和(部分)?颈部按视频测量；左耳、头骨为估计/);
+  assert.match(headNote({left:true,right:true,neck:.9}),/^双耳和颈部按视频测量；头骨为估计/);
+  assert.match(headNote(null),/^耳朵、颈部、头骨为估计/);
+});
+
+test("too few pictures, or none that agree, leave the plain head",()=>{
+  const views=turn.map(a=>look(...a));
+  assert.equal(measureSides(views.slice(0,5),false)(plain,face,warp.size),null);
+  for(const v of views) for(let i=0;i<v.picture.data.length;i+=4) v.picture.data.set([180,140,120],i);
+  assert.deepEqual(build(measureSides(views,false)).measured,{left:false,right:false,neck:0});
+});

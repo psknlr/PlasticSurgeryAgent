@@ -12,6 +12,7 @@ from scipy.spatial import cKDTree
 
 # length and lift in millimetres, how much it falls, how strongly it is combed, curl, strands, colour (B, G, R, linear)
 STYLES = {
+    "crop": dict(length=16, lift=.8, fall=.02, comb=.5, curl=.05, count=52000, color=(.012, .018, .032)),
     "short": dict(length=42, lift=.9, fall=.05, comb=.35, curl=.10, count=42000, color=(.012, .018, .032)),
     "bob": dict(length=185, lift=.55, fall=.30, comb=.45, curl=.05, count=30000, color=(.020, .042, .085)),
     "long": dict(length=330, lift=.45, fall=.32, comb=.45, curl=.06, count=24000, color=(.055, .12, .22)),
@@ -34,7 +35,10 @@ def grow(style, V, F, N, tip, seed=0):
     """Strands as (count, samples, 3) positions in the scan's millimetres."""
     s, rng = STYLES[style], np.random.default_rng(seed + 77)
     c = V[F].mean(1) - tip
-    on = np.flatnonzero(scalp(c))
+    on = scalp(c)
+    if style == "crop":                                      # cut round the ears, which stay bare
+        on &= ~((np.abs(c[:, 0]) > 62) & (c[:, 1] < 62) & (c[:, 2] > -168))
+    on = np.flatnonzero(on)
     area = np.linalg.norm(np.cross(V[F[on, 1]] - V[F[on, 0]], V[F[on, 2]] - V[F[on, 0]]), axis=1)
     f = F[rng.choice(on, s["count"], p=area / area.sum())]
     b = rng.dirichlet([1, 1, 1], len(f))
@@ -49,7 +53,7 @@ def grow(style, V, F, N, tip, seed=0):
     turn /= np.linalg.norm(turn, axis=1, keepdims=True)
     way = s["lift"] * n + s["comb"] * away
     way /= np.linalg.norm(way, axis=1, keepdims=True)
-    room = 2 + rng.uniform(0, 1, len(p)) ** .6 * {"short": 10, "bob": 20, "long": 17, "curly": 40}[style]
+    room = 2 + rng.uniform(0, 1, len(p)) ** .6 * {"crop": 4, "short": 10, "bob": 20, "long": 17, "curly": 40}[style]
     out = [p]
     for k in range(1, steps):
         t = k / steps

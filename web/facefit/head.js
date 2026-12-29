@@ -3,8 +3,8 @@
 // for every person, kept apart from the reconstruction. The styles (styles.js) grow on the same head.
 //
 // Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
-import {surfaceNets,facing} from "./hair.js?v=head1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=head1";
+import {surfaceNets,facing} from "./hair.js?v=sides1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=sides1";
 
 export const clamp=(v,a,b)=>v<a?a:v>b?b:v, mix=(a,b,t)=>a+t*(b-a);
 export const ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
@@ -398,7 +398,7 @@ export const toneOf=(pixels,size,uvs)=>i=>{
 };
 /** The whole head round a fitted face, for the file. model: the template's points, flat; positions, uvs, triangles: the
  * face's, flat; texture: {pixels,size}; hair: growHair's result or null, whose edge is let down onto the skin. */
-export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair}) {
+export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null}) {
   const warp=fitHead(model,positions), tone=toneOf(pixels,size,uvs);
   let own=null;
   if(hair) {
@@ -407,8 +407,12 @@ export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},h
       const j=i/3|0;return a[4*(Math.min(h-1,Math.floor(hair.uvs[2*j+1]*h))*w+Math.min(w-1,Math.floor(hair.uvs[2*j]*w)))+i%3]/255;})};
   }
   const bust=makeBust(model,warp,tone,{face:{positions,triangles},hair:own}), grain=skinGrain(pixels,size,uvs,positions);
+  let sides=null;
+  try {sides=measure?.(bust,{positions,triangles},warp.size)||null;} catch { /* The plain head stands without it. */ }
+  if(sides) {bust.positions=sides.positions;bust.normals=facing(sides.positions,bust.all);}
+  bust.seen=sides ? sides.seen : new Float32Array(bust.positions.length/3);
   if(hair) tuck(hair,[bust,{positions,normals:vertexNormals(positions,triangles)}],warp.size);
-  return {...compact(bust,grain.span),grain};
+  return {...compact(bust,grain.span),grain,measured:sides?.measured||{left:false,right:false,neck:0}};
 }
 /** Carries what lies near a face along when the face is moved: f(the face's points now, the points to write). */
 export function carrier(face,points,u) {
@@ -423,13 +427,24 @@ export function carrier(face,points,u) {
 /** About a centimetre in a fitted face's own units: the template's is 17.7 from the hairline to the chin. */
 export const unitOf=p=>Math.hypot(p[30]-p[456],p[31]-p[457],p[32]-p[458])/17.7;
 /** A head's colours (0..1, as seen) as a renderer mixes them with the grain picture. */
+/** What of the head was measured, in words. measured: {left, right, neck: 0 to 1}, or null for none of it. */
+export function headNote(measured) {
+  const {left=false,right=false,neck=0}=measured||{}, on=[], off=[];
+  if(left && right) on.push("双耳");else if(left || right) {on.push(left ? "左耳" : "右耳");off.push(left ? "右耳" : "左耳");} else off.push("耳朵");
+  (neck>.2 ? on : off).push(neck>.2 && neck<.7 ? "部分颈部" : "颈部");
+  return (on.length ? on.join("和")+"按视频测量；" : "")+[...off,"头骨"].join("、")+"为估计，不是本人的形状";
+}
 export const mixed=v=>Math.min(1,linear(v)/linear(LEVEL/255));
 /** The same head for a file: only the corners in use, colours as a renderer mixes them, `span` cm to a grain picture. */
-export function compact({positions,normals,indices,colors,uvs},span) {
-  const seat=new Int32Array(positions.length/3).fill(-1), used=[];
-  const triangles=indices.map(i=>{if(seat[i]<0) {seat[i]=used.length;used.push(i);}return seat[i];});
-  const take=(a,k,f=v=>v)=>Float32Array.from({length:k*used.length},(_,o)=>f(a[k*used[o/k|0]+o%k]));
-  return {positions:take(positions,3),normals:take(normals,3),triangles,colors:take(colors,3,mixed),uvs:take(uvs,2,v=>v/span)};
+export function used(indices) {                          // the corners in the order in which the triangles come to them
+  const seat=new Map();
+  for(const i of indices) if(!seat.has(i)) seat.set(i,seat.size);
+  return seat;
+}
+export function compact({positions,normals,indices,colors,uvs,seen},span) {
+  const seat=used(indices), corners=[...seat.keys()], triangles=indices.map(i=>seat.get(i));
+  const take=(a,k,f=v=>v)=>Float32Array.from({length:k*corners.length},(_,o)=>f(a[k*corners[o/k|0]+o%k]));
+  return {positions:take(positions,3),normals:take(normals,3),triangles,colors:take(colors,3,mixed),uvs:take(uvs,2,v=>v/span),seen:take(seen,1)};
 }
 // ---- where hair grows -------------------------------------------------------------------------------------------------
 export const degrees=(x,z)=>Math.atan2(Math.abs(x),z+5.7)*180/Math.PI;
@@ -444,3 +459,36 @@ export const inside=(x,y,z)=>{
 };
 export const thick=(x,y,z)=>.05+.95*ease(-.1,2.3,inside(x,y,z));
 
+
+/** Gives a plain head (makeBust's, on the same face) the ears and neck of the one in a file, and resolves to a warp that
+ * takes hair along. shape: the file's head {positions, normals}. A file with another set of corners changes nothing. */
+export function asMeasured(bust,warp,shape) {
+  const seat=used(bust.indices), {p}=head();
+  if(3*seat.size!==shape.positions.length) return warp;
+  const CELL=1, REACH=2.4, low=[-15,-19,-20], size=[31,36,33], sum=new Float32Array(size[0]*size[1]*size[2]), move=new Float32Array(3*sum.length);
+  for(const [i,k] of seat) {
+    const w=i<bust.first ? ease(6.8,4.8,p[3*i+1]) : 1;     // above, the file's head was drawn in under its own hair
+    if(!w) continue;
+    const d=[0,1,2].map(r=>w*(shape.positions[3*k+r]-bust.positions[3*i+r])), c=[0,1,2].map(r=>(p[3*i+r]-low[r])/CELL);
+    for(let r=0;r<3;r++) {bust.positions[3*i+r]+=d[r];bust.normals[3*i+r]=mix(bust.normals[3*i+r],shape.normals[3*k+r],w);}
+    const from=c.map(v=>Math.max(0,Math.ceil(v-REACH))), to=c.map((v,r)=>Math.min(size[r]-1,Math.floor(v+REACH)));
+    for(let z=from[2];z<=to[2];z++) for(let y=from[1];y<=to[1];y++) for(let x=from[0];x<=to[0];x++) {
+      const e=((x-c[0])**2+(y-c[1])**2+(z-c[2])**2)/(REACH*REACH);if(e>=1) continue;
+      const s=(1-e)**3, o=(z*size[1]+y)*size[0]+x;sum[o]+=s;for(let r=0;r<3;r++) move[3*o+r]+=s*d[r];
+    }
+  }
+  bust.seat=seat;
+  for(let o=0;o<sum.length;o++) for(let r=0;r<3;r++) move[3*o+r]/=sum[o]+.5;
+  const bent=(x,y,z,at)=>{
+    warp(x,y,z,at);
+    const c=[(x-low[0])/CELL,(y-low[1])/CELL,(z-low[2])/CELL], i=c.map(Math.floor);
+    if(i.some((v,r)=>v<0 || v>=size[r]-1)) return at;
+    for(let q=0;q<8;q++) {
+      const g=[q&1,q>>1&1,q>>2], w=g.reduce((s,v,r)=>s*(v ? c[r]-i[r] : 1-c[r]+i[r]),1), o=3*(((i[2]+g[2])*size[1]+i[1]+g[1])*size[0]+i[0]+g[0]);
+      for(let r=0;r<3;r++) at[r]+=w*move[o+r];
+    }
+    return at;
+  };
+  bent.size=warp.size;
+  return bent;
+}

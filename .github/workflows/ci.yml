@@ -96,6 +96,11 @@ jobs:
           python tools/face_video/render.py run --head wide --motion turn --seed 21 --seconds 11 --fps 15 --hair short --away 520
       - name: From video to model in Chrome
         run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles
+      - name: A bald head with other ears and another neck, measured in Chrome
+        run: |
+          python tools/face_video/render.py sides --head original --parts large --motion turn --seed 23 --seconds 9 --fps 15
+          node tools/face_video/browser_check.mjs --site dist --dir sides --ways file --sides
+          python tools/face_video/score_sides.py sides/truth.npz sides/browser_file.json sides/browser_file_head.json --worst 4
       - name: How close it came
         run: |
           python tools/face_video/score.py run/truth.npz run/browser_file.json run/browser_live.json run/browser_fast.json run/browser_finest.json --worst 1.0
@@ -109,6 +114,7 @@ jobs:
           path: |
             run/browser_*.png
             run/style_*.png
+            sides/*.png
 
   container:
     runs-on: ubuntu-latest

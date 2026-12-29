@@ -1,6 +1,7 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
-import {cameraDenied,openCamera,release} from "./camera.js?v=video1";
-import {phrases} from "./voice.js?v=video1";
+import {cameraDenied,openCamera,release} from "./camera.js?v=dense1";
+import {phrases} from "./voice.js?v=dense1";
+import {DENSE,FAST} from "./sweep.js?v=dense1";
 
 const HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
 const why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
@@ -18,13 +19,13 @@ export function advice(state,facing) {
 }
 
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=video1"),import("./video.js?v=video1"),import("./fit.js?v=video1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=dense1"),import("./video.js?v=dense1"),import("./fit.js?v=dense1")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 
 /** The panel's controller. `page` supplies what it shares with the photograph modes: consent, voice, the preview. */
 export function createSweepPanel($,page,tools=loadTools) {
-  let phase="idle", token=0, facing="user", media=null, enough=false, ready=null, ok=false;
+  let phase="idle", token=0, facing="user", plan=DENSE, media=null, enough=false, ready=null, ok=false;
   const text=(id,v)=>{$(id).textContent=v||"";};
   const video=$("sweepVideo");
   const load=()=>ready??=tools().catch(()=>{
@@ -37,7 +38,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     side("reachRight",state?.right||0,58);side("reachLeft",state?.left||0,58);
     side("reachLow",-(state?.low||0),11);side("reachHigh",state?.high||0,11);
     // The bars name the subject's own movement, as every instruction does.
-    text("sweepCount",state?.count ? "已选 "+state.count+" 个角度" : "");
+    text("sweepCount",state?.count ? "已选 "+state.count+(plan===DENSE ? " / "+DENSE.most+" 张" : " 个角度") : "");
   }
   function show(next) {
     phase=next;
@@ -47,15 +48,18 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepImport").disabled=busy;$("sweepImport").hidden=live;
     $("sweepFinish").hidden=!live;$("sweepFinish").disabled=!ok;
     $("sweepStop").hidden=!busy || phase==="building";
-    $("sweepLens").disabled=busy;
+    $("sweepLens").disabled=$("sweepDense").disabled=$("sweepFast").disabled=busy;
+    $("sweepDense").setAttribute("aria-pressed",String(plan===DENSE));
+    $("sweepFast").setAttribute("aria-pressed",String(plan===FAST));
     $("sweepLens").setAttribute("aria-pressed",String(facing==="environment"));
     text("sweepLensText",facing==="user" ? "前置自拍" : "后置由他人拍摄");
     video.hidden=!live;$("sweepIdle").hidden=live;
     $("sweepStage").classList.toggle("live",live);
     if(!busy) {
       text("sweepSignal","录一段转头视频，直接得到三维模型");
-      text("sweepHint",facing==="user" ? "固定手机，先看镜头，再慢慢向左、向右转头，最后抬头、低头。约 15 秒。" :
-        "请受拍者保持不动，由拍摄者拿着手机绕脸走半圈，再从高处和低处各拍一下。约 15 秒。");
+      const time=plan===DENSE ? "约 20 秒，越慢越清晰。" : "约 15 秒。";
+      text("sweepHint",facing==="user" ? "固定手机，先看镜头，再慢慢向左、向右转头，最后抬头、低头。"+time :
+        "请受拍者保持不动，由拍摄者拿着手机绕脸走半圈，再从高处和低处各拍一下。"+time);
       gauge(null);
     }
   }
@@ -106,13 +110,15 @@ export function createSweepPanel($,page,tools=loadTools) {
     const {estimator,video:reader,buildFace}=await loading;
     if(!current(mine)) return;
     show("live");
-    const sweep=await reader.watchCamera(video,estimator,{live:()=>current(mine),finished:()=>enough,onLook(seen,state) {
+    const sweep=await reader.watchCamera(video,estimator,{plan,live:()=>current(mine),finished:()=>enough,onLook(seen,state) {
       ok=state.ready;$("sweepFinish").disabled=!ok;
       gauge(state);
-      const next=advice(state,facing), lost=!seen.ok && seen.reasons?.[0];
+      // Every direction is in, but not yet the number of views: keep moving.
+      const more=!state.next && !state.complete;
+      const next=more ? {key:"done",title:"再慢慢转一遍",tip:"角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && seen.reasons?.[0];
       text("sweepSignal",lost || next.title);
       text("sweepHint",lost ? "" : next.tip);
-      page.voice.cue(lost ? page.cueFor(seen) : next.key);
+      if(!more || lost) page.voice.cue(lost ? page.cueFor(seen) : next.key);
     }});
     if(!sweep || !current(mine)) return;
     off();
@@ -124,7 +130,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     if(!current(mine)) return;
     show("reading");
     text("sweepSignal","正在从视频中挑选清晰的角度…");
-    const sweep=await reader.readVideo(file,estimator,{stopped:()=>!current(mine),onLook(done,state) {
+    const sweep=await reader.readVideo(file,estimator,{plan,stopped:()=>!current(mine),onLook(done,state) {
       if(!current(mine)) return;
       gauge(state);text("sweepHint","已看完 "+Math.round(100*done)+"%");
     }});
@@ -142,6 +148,8 @@ export function createSweepPanel($,page,tools=loadTools) {
   $("sweepFinish").onclick=()=>{enough=true;$("sweepFinish").disabled=true;};
   $("sweepStop").onclick=stop;
   $("sweepLens").onclick=()=>{facing=facing==="user"?"environment":"user";show("idle");};
+  $("sweepDense").onclick=()=>{plan=DENSE;show("idle");};
+  $("sweepFast").onclick=()=>{plan=FAST;show("idle");};
   show("idle");
   // Leaving the page ends filming; reading a file and building carry on.
   return {hide(){if(phase==="live" || phase==="loading" && media) stop();},

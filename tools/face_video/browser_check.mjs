@@ -66,16 +66,17 @@ try {
   for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
-  for(const way of ["file","live"]) {
+  for(const way of ["file","live","fast"]) {              // fast: the file again, in the quicker mode
     const from=complaints.length;
     try {
       await send("Page.navigate",{url:home});
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
       if(way==="file") await shot("browser_page.png");
+      if(way==="fast") await ask(`document.getElementById("sweepFast").click()`);
       const start=Date.now();
-      await ask(`document.getElementById("${way==="file"?"sweepImport":"sweepRecord"}").click()`);
+      await ask(`document.getElementById("${way==="live"?"sweepRecord":"sweepImport"}").click()`);
       await ask(`(()=>{const a=document.getElementById("agree");a.checked=true;a.onchange();document.getElementById("yes").click();})()`);
-      if(way==="file") {
+      if(way!=="live") {
         const {root}=await send("DOM.getDocument"), {nodeId}=await send("DOM.querySelector",{nodeId:root.nodeId,selector:"#sweepFile"});
         await send("DOM.setFileInputFiles",{nodeId,files:[join(dir,"video.mp4")]});
       }

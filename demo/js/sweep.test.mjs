@@ -2,7 +2,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createSweep,coverage,schedule,between,APART,MOST} from "../../web/facefit/sweep.js";
+import {createSweep,coverage,schedule,between,FAST,DENSE} from "../../web/facefit/sweep.js";
 import {separation} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {createSweepPanel,advice} from "../../web/facefit/sweep_panel.js";
@@ -23,8 +23,8 @@ test("a head turn gives one frame per direction, spread over all of it",()=>{
   const sweep=createSweep();
   for(const v of turn()) sweep.offer(v);
   const kept=sweep.frames(), state=sweep.state();
-  assert.ok(kept.length>=18 && kept.length<=MOST,String(kept.length));
-  for(const [i,a] of kept.entries()) for(const b of kept.slice(i+1)) assert.ok(separation(a,b)>=APART-1e-6);
+  assert.ok(kept.length>=18 && kept.length<=FAST.most,String(kept.length));
+  for(const [i,a] of kept.entries()) for(const b of kept.slice(i+1)) assert.ok(separation(a,b)>=FAST.apart-1e-6);
   assert.ok(state.ready && state.complete && state.next===null);
   assert.ok(state.left>58 && state.right>58);
 });
@@ -53,8 +53,27 @@ test("the same sharpness counts for less while the head is moving fast",()=>{
 test("memory is bounded however long and wild the video is",()=>{
   const sweep=createSweep();
   for(let i=0;i<4000;i++) sweep.offer(view(80*Math.sin(i*.37),34*Math.sin(i*.11),10+i%7,i*700));
-  assert.ok(sweep.frames().length<=MOST);
+  assert.ok(sweep.frames().length<=FAST.most);
   assert.ok(sweep.state().complete);
+});
+
+test("a dense sweep collects 81 views, and is done when it has them or when no more come",()=>{
+  // A slow turn, looked at fifteen times a second: right, left, then up and down.
+  const path=[],at=(yaw,pitch)=>path.push(view(yaw,pitch,10+path.length%5,66*path.length));
+  const go=(a,b,put)=>{const n=Math.round(Math.abs(b-a)/1.6);for(let i=0;i<n;i++) put(a+(b-a)*i/n);};
+  go(0,-66,y=>at(y,0));go(-66,66,y=>at(y,3));go(66,0,y=>at(y,-3));go(0,-22,p=>at(0,p));go(-22,22,p=>at(2,p));
+  const sweep=createSweep(DENSE);
+  let early=null;
+  for(const v of path) {sweep.offer(v);const s=sweep.state();if(s.complete) early??=s.count;}
+  assert.equal(DENSE.most,81);
+  assert.equal(sweep.frames().length,81);
+  assert.equal(sweep.state().complete,true);
+  assert.ok(early===null || early===81,"not before all are in: "+early);
+  const sparse=createSweep(DENSE), few=path.filter((_,i)=>i%5===0);
+  for(const v of few) sparse.offer(v);
+  assert.ok(sparse.frames().length<81 && sparse.state().next===null && !sparse.state().complete);
+  sparse.offer({...few.at(-1),sharpness:1,time:few.at(-1).time+3000});
+  assert.equal(sparse.state().complete,true,"nothing new for a while: build with what there is");
 });
 
 test("coverage needs a front, both sides and no gap the matching cannot bridge, and names the next direction",()=>{
@@ -73,6 +92,7 @@ test("a file is looked at evenly, then again where the head moved between two lo
   const even=schedule(12);
   assert.ok(even.length>=60 && even[0]>0 && even.at(-1)<12);
   assert.ok(schedule(280).length<=64 && schedule(1).length>=8);
+  assert.ok(schedule(13,DENSE).length>=195 && schedule(280,DENSE).length<=DENSE.looks);
   const extra=between([view(0,0,1,0),view(2,0,1,200),view(25,0,1,400),view(26,0,1,600)]);
   assert.ok(extra.length>=2 && extra.every(t=>t>200 && t<400));
   assert.deepEqual(between([view(0,0,1,0),view(1,0,1,200)]),[]);
@@ -110,14 +130,14 @@ function panel(t,{views=turn(),fail,facing}={}) {
   const tools=async()=>({
     estimator:{close(){log.closed=true;}},
     video:{
-      async watchCamera(video,estimator,{onLook,live,finished}) {
-        const sweep=createSweep();
+      async watchCamera(video,estimator,{onLook,live,finished,plan}) {
+        log.plan=plan;const sweep=createSweep(plan);
         for(const v of views) {if(!live()) return null;if(finished()) break;sweep.offer(v);onLook({...v,reasons:v.reasons},sweep.state());}
         if(fail==="wait") {await gate;if(!live()) return null;}
         return sweep;
       },
-      async readVideo(file,estimator,{onLook,stopped}) {
-        onLook(.5,sweepOf(views).state());
+      async readVideo(file,estimator,{onLook,stopped,plan}) {
+        log.plan=plan;onLook(.5,sweepOf(views).state());
         if(fail==="file") throw Error("无法读取这段视频。");
         if(fail==="wait") {await gate;if(stopped()) return null;}
         return sweepOf(views);
@@ -173,6 +193,21 @@ test("a refused camera and an unreadable file leave the panel ready for the othe
     assert.equal(el.sweepImport.disabled,false);
     assert.equal(log.built.length,0);
   }
+});
+
+test("81 images is the default, the quick mode is one press away, and neither changes while filming",async t=>{
+  const {el,log,choose}=panel(t);
+  assert.equal(el.sweepDense.attrs["aria-pressed"],"true");
+  choose({size:1e6});await flush();
+  assert.deepEqual(log.plan,DENSE);
+  el.sweepFast.onclick();
+  assert.deepEqual([el.sweepFast.attrs["aria-pressed"],el.sweepDense.attrs["aria-pressed"]],["true","false"]);
+  choose({size:1e6});await flush();
+  assert.deepEqual(log.plan,FAST);
+  const waiting=panel(t,{fail:"wait"});
+  waiting.el.sweepRecord.onclick();await flush();
+  assert.equal(waiting.el.sweepDense.disabled && waiting.el.sweepFast.disabled,true);
+  waiting.el.sweepStop.onclick();waiting.release();
 });
 
 test("stopping releases the camera and a late result changes nothing",async t=>{

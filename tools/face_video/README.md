@@ -7,7 +7,7 @@ modules run unchanged; only decoding differs outside a browser.
 |---|---|
 | `render.py` | Renders a 13 s, 1080 × 1920 H.264 video of a turning head (or of a phone moving round one), with highlights, motion blur, exposure drift and sensor noise, and writes the true cameras and surface |
 | `detect.py` | Finds landmarks in every frame, with the model file the page loads |
-| `run.mjs` | Picks frames and reconstructs with the page's modules, or takes the stills of the guided mode (`--stills 9`) |
+| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, or `--fast`), or takes the stills of the guided mode (`--stills 9`) |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
 | `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
 
@@ -57,6 +57,34 @@ mode waits 1.5 s between automatic shots and half a second before each, so nine 
 moves.
 
 In that Chrome run the file's model was 0.38 mm from the true surface on average and the filmed one 0.43 mm.
+
+## 81 views, 29 December 2026
+
+The page now keeps 81 views of a video by default, and offers the earlier 17 to 20 as a quicker mode. The calculation
+changed with it, for both: a vertex is compared with up to 16 views in place of 8, its patch is averaged with those of
+up to 8 views within 12°, the cameras are adjusted on every matching vertex in place of a third, and there is a fifth
+round. Mean distance in millimetres; settings were chosen on `d1` to `d4` alone.
+
+| Video | 28 December, video | Now, 9 stills | Now, quick (17–20 views) | Now, 81 views |
+|---|---:|---:|---:|---:|
+| d1 | 0.32 | 0.36 | 0.25 | 0.25 |
+| d2 | 0.43 | 0.53 | 0.40 | 0.36 |
+| d3 | 0.34 | 0.41 | 0.31 | 0.28 |
+| d4 | 0.62 | 0.60 | 0.48 | 0.45 |
+| h1 | 0.34 | 0.37 | 0.30 | 0.31 |
+| h2 | 0.45 | 0.41 | 0.37 | 0.38 |
+| h3 | 0.32 | 0.38 | 0.28 | 0.25 |
+| h4 | 0.73 | 0.68 | 0.55 | 0.53 |
+| r1 | 0.49 | 0.54 | 0.39 | 0.42 |
+| r2 | 0.38 | 0.41 | 0.33 | 0.30 |
+| r3 | 0.40 | 0.39 | 0.33 | 0.33 |
+| **Mean of the seven not tuned on** | **0.44** | **0.45** | **0.364** | **0.359** |
+
+So the calculation brought the improvement, about a fifth, and the number of views almost nothing on these videos: 81
+views were closer than 19 on `h3`, `h4`, `r2` and `r3` and further on `h1`, `h2` and `r1`. They cost time and memory:
+4.8 s against 3.8 s of calculation on one idle 2.1 GHz thread (2.5 s before), about twice as many looks at a file, and
+up to about 115 MB of face crops, cut to 640 pixels tall. Whether more views help on a real face, with blinking and
+an unsteady hand, is not known.
 
 ## What this cannot show
 

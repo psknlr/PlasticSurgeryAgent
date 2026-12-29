@@ -1,5 +1,5 @@
 // Run the page's own reconstruction on a rendered video, in Node.
-//   node tools/face_video/run.mjs DIR [--stills N] [--fps-look 7] [--root REPO]
+//   node tools/face_video/run.mjs DIR [--stills N] [--fast] [--look PER_SECOND]
 // DIR holds video.mp4, truth.json (render.py) and landmarks.json (detect.py). Frames are picked by the page's
 // sweep.js, or, with --stills, are the N photographs its guided mode would take. Writes DIR/<method>.json (the mesh)
 // and DIR/<method>.png (its texture) and prints what it cost. ffmpeg only decodes the frames that are used.
@@ -7,12 +7,12 @@ import {readFileSync,writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {parseArgs} from "node:util";
 import {estimatePose,prepareModel,quality} from "../../web/facefit/pose.js";
-import {createSweep} from "../../web/facefit/sweep.js";
+import {createSweep,DENSE,FAST} from "../../web/facefit/sweep.js";
 import {targets} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {reconstruct} from "../../web/facefit/reconstruct.js";
 
-const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},look:{type:"string",default:"7"}}});
+const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},fast:{type:"boolean"},look:{type:"string"}}});
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const model=read(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url));
 const weights=read(new URL("../../web/facefit/shape_prior.json",import.meta.url));
@@ -44,8 +44,8 @@ if(o.stills) {
     if(best) picked.push(best);
   }
 } else {
-  const every=Math.max(1,Math.round(fps/Number(o.look))), looks=views.filter(v=>v.i%every===0), get=decode(looks.map(v=>v.i));
-  const sweep=createSweep(), W0=240,H0=288;
+  const plan=o.fast?FAST:DENSE, every=Math.max(1,Math.round(fps/Number(o.look||(o.fast?7:15)))), looks=views.filter(v=>v.i%every===0), get=decode(looks.map(v=>v.i));
+  const sweep=createSweep(plan), W0=240,H0=288;
   for(const v of looks) {
     // The page's own sharpness measure, on its 240 x 288 tile (nearest samples here, the canvas's filter there).
     const rgba=get(v.i),x=v.landmarks.slice(0,468).map(p=>p.x*W),y=v.landmarks.slice(0,468).map(p=>p.y*H);
@@ -62,7 +62,7 @@ if(o.stills) {
 const get=decode(picked.map(v=>v.i));
 const frames=picked.map(v=>({...v,crop:cut(get(v.i),faceWindow(v.landmarks,W,H,Infinity))}));
 const {dense,texture,stats}=await reconstruct({model,weights,frames,usePrior:false});
-const name=o.stills?"stills"+o.stills:"video";
+const name=o.stills?"stills"+o.stills:o.fast?"fast":"video";
 writeFileSync(`${dir}/${name}.json`,JSON.stringify({positions:dense.positions,triangles:dense.triangles}));
 execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s","1024x1024","-i","-",`${dir}/${name}.png`],{input:Buffer.from(texture.pixels)});
 delete stats.experiment;

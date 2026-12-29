@@ -116,7 +116,10 @@ try {
   await new Promise(r=>{chrome.exitCode!==null?r():chrome.once("exit",r);setTimeout(r,5000);});
   // Chrome's helper processes can outlive it for a moment and still write to the profile. A folder left behind in the
   // temporary directory says nothing about the page, so it doesn't fail the check.
-  try {rmSync(work,{recursive:true,force:true,maxRetries:10,retryDelay:200});}
-  catch(e) {console.warn("left behind:",work,e.code);}
+  // (rmSync's own maxRetries retries at every level of the folder, and can take minutes.)
+  for(let i=0;i<10 && existsSync(work);i++) {
+    try {rmSync(work,{recursive:true,force:true});} catch {await sleep(300);}
+  }
+  if(existsSync(work)) console.warn("left behind:",work);
 }
 process.exitCode=failed?1:0;

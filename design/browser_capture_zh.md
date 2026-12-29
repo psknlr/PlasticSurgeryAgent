@@ -111,6 +111,19 @@ python -m plasticraft.twin run web-capture --out bench-result --truth bench52/tr
 
 视频模式允许面部高度降至画面长边的 15%（照片模式仍为 22%），以便拍全头发。
 
+## 发型试戴
+
+预览中可在拟合好的面部上试戴 12 款日系、韩系发型（女士、男士各 6 款）和 4 种发色。默认仍显示本人头发。试戴仅为示意：不改变重建结果，不写入下载的 GLB，也不代表剪发或造型后的效果；头颈为通用模型。
+
+款式依据 2026 至 2027 年的沙龙榜单与预测选取，未使用任何真人照片、发型素材或模型：
+
+- 日系：[minimo 对 159 名美发师的男士发型调查](https://minimodel.jp/room/mens/mens-hairstyletrend-2026ss)、[MENS HAIRSTYLE 2026 上半年榜单](https://mens-hairstyle.jp/blog/101819/)、[DEMI 2027 预测](https://www.demi.nicca.co.jp/media/3589/)、[AccessMoon 2027 女士发型](https://accessmoon.com/topics/womens-hair-trend-2027/)
+- 韩系：[Harper's BAZAAR Korea 2027 短发](https://www.harpersbazaar.co.kr/article/1913369)、[Marie Claire Korea 2026 秋冬男士](https://www.marieclairekorea.com/beauty/2026/09/2026-fw-mens-hair-trend/)、[tpick 2027 女士](https://tpick.co.kr/post/13560)
+
+每款由约二十个参数在页面内生成 8200 根发丝（`styles.js`），无需下载模型。按面部轮廓和眉部关键点贴合头型（`fitHead`）。在 4 种头模的 6 次重建面部上，嵌入皮肤的发丝点不超过 0.1%。Chrome 中每款约 0.35 秒，处理器降速 4 倍时约 1.5 秒。
+
+限制：发丝不会随风或转头摆动；额头已有本人刘海时，纹理中仍会看到；耳朵为简化形状；真人面部尚未验证。
+
 ## 2026-12-29 81 张画面复核
 
 视频建模默认使用 81 张画面，并改进了计算：每个顶点最多比对 24 个视角，优先覆盖不同方向，用 12° 以内的相邻画面平均降噪，多一轮校正。人脸特征拟合仍只用相隔 4° 以上的画面，其余画面随后定位，全部参与皮肤细节比对。在 7 段未用于调参的渲染视频上，平均误差由 0.44 mm 降至 0.34 mm；同样的方法只用约 20 张为 0.36 mm。81 张的计算约 8 秒，20 张约 3.8 秒，读取视频所需的查看次数约为两倍。真人与真机尚未验证。

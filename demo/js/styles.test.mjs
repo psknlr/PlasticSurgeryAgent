@@ -60,6 +60,14 @@ test("the shapes are what their names say",()=>{
   }
 });
 
+test("hair that falls past the ears covers them",()=>{
+  // On a level through the ear, some strand is further out than the ear's rim (9.6 from the middle) on both sides.
+  for(const id of ["kubire","tassel","flick","hush","sharp","waves"]) for(const s of [1,-1]) {
+    let out=0;each(grown[id],(x,y,z)=>{if(s*x>9.3 && y>-.5 && y<2.5 && z>-7.5 && z<-4) out++;});
+    assert.ok(out>150,id+" "+s+" "+out);
+  }
+});
+
 test("a style and its head follow the face they are put on",()=>{
   for(const [who,change] of Object.entries(people)) {
     const points=model.positions.map(change), warp=fitHead(flat,points.flat()), unit=warp.size;

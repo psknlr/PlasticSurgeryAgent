@@ -201,6 +201,11 @@ function plant(style,random,count) {
 }
 
 const STEP=.55, MOST=72;
+// Hair that falls past the ears lies over them.
+const overEar=(style,p,o)=>{
+  if(along(style.ends,80)>-3 || Math.abs(p[o])<7) return;
+  for(let k=0;k<3;k++) {const d=.2-ear(p[o],p[o+1],p[o+2]);if(d<=0) return;p[o]+=Math.sign(p[o])*Math.min(d,.5);}
+};
 // One lock, from its root to its end, as points `STEP` apart.
 function lay(style,{r,side,fringe},random,phase) {
   const f=fringe ? style.front : null, u=random()**.7, g=[0,0,0], out=[...r];
@@ -257,6 +262,7 @@ function lay(style,{r,side,fringe},random,phase) {
     const h=Math.hypot(g[0],g[2])||1, o=w*Math.sin(q), b=.8*w*Math.cos(q);
     out[3*i]+=o*g[0]/h+b*g[2]/h;out[3*i+2]+=o*g[2]/h-b*g[0]/h;out[3*i+1]+=.2*o;
   }
+  for(let i=1;i<n;i++) overEar(style,out,3*i);
   const normals=new Float32Array(out.length);
   for(let i=0;i<n;i++) normals.set(slope(out[3*i],out[3*i+1],out[3*i+2],g),3*i);
   return {p:out,n,u,side,fringe,r,normals};
@@ -299,6 +305,7 @@ export function groom(id,{strands=8200,rows=15}={}) {
       for(const k of [0,1,2]) at[k]+=s1*(b0*b[k]+n0*n[k])+loose*fuzz[k]+(i===0 ? s.r[k]-l.r[k]-b0*b[k]-n0*n[k] : 0);
       const cover=skin(at[0],at[1],at[2]);
       if(i && cover<.08) for(const k of [0,1,2]) at[k]+=(.08-cover)*g[k];
+      if(i) overEar(style,at,0);
       const outer=along(style.body,at[1])+.2, shade=clamp(.34+.66*ease(.05,.9,cover/outer),0,1)*(.86+.14*ease(0,.3,r));
       const w=.062*Math.sqrt(8200/strands)*(style.blunt ? 1-.35*ease(.9,1,r) : 1-.75*ease(.7,1,r));
       const co=Math.cos(turn),si=Math.sin(turn);

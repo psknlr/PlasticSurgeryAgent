@@ -3,8 +3,8 @@
 // for every person, kept apart from the reconstruction. The styles (styles.js) grow on the same head.
 //
 // Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
-import {surfaceNets,facing} from "./hair.js?v=head1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=head1";
+import {surfaceNets,facing} from "./hair.js?v=sides1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=sides1";
 
 export const clamp=(v,a,b)=>v<a?a:v>b?b:v, mix=(a,b,t)=>a+t*(b-a);
 export const ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
@@ -33,30 +33,52 @@ export function skin(x,y,z) {
 const earFrame=(x,y,z)=>{const c=z+5.6-.16*(y-1);return [Math.abs(x)-8.35+.32*c,y-1.0-.10*c,c];};
 /** A plain egg round the ear, for hair to go around. */
 export const ear=(x,y,z)=>{const [a,b,c]=earFrame(x,y,z);return egg(a,b,c,[0,0,0],[1.0,3.0,1.8]);};
-// The ear itself: a thin bowl with a rolled rim, the fold inside it, the hollow, the two knobs at it and the lobe.
-const ringAt=(turn,size,lift)=>{
-  const c=Math.cos(turn),b=Math.sin(turn);return [lift,.25+size*2.75*b,size*(1.62+.22*b)*c];};
-const path=(from,to,n,size,lift)=>Array.from({length:n+1},(_,i)=>ringAt((from+(to-from)*i/n)*Math.PI/180,typeof size==="function" ? size(i/n) : size,lift));
-const HELIX=[[-.15,-.35,.55],[.05,.05,1.0],...path(12,232,13,.93,.24)], FOLD=path(72,262,8,k=>.60-.05*Math.sin(Math.PI*k),.10);
-const tube=(line,thick,a,b,c)=>{
+// The ear itself: a thin bowl with a rolled rim, the forked fold inside it, the hollow, the two knobs at it and the lobe.
+// Lines on it are [c, b, a, thickness] corners, rounded.
+const rounded=(line,closed,fine)=>{
+  const n=line.length, at=i=>closed ? line[(i+n)%n] : line[clamp(i,0,n-1)], out=[];
+  for(let i=0;i<(closed ? n : n-1);i++) for(let f=0;f<fine;f++) {
+    const s=f/fine,[p,q,r,o]=[at(i-1),at(i),at(i+1),at(i+2)];
+    out.push(q.map((v,k)=>v+.5*s*(r[k]-p[k]+s*(2*p[k]-5*v+4*r[k]-o[k]+s*(3*(v-r[k])+o[k]-p[k])))));
+  }
+  if(!closed) out.push(line.at(-1));
+  return out;
+};
+const OUTLINE=rounded([[1.3,.45],[1.4,1.35],[1.12,2.2],[.35,2.76],[-.65,2.82],[-1.45,2.25],[-1.78,1.35],[-1.7,.2],[-1.35,-.9],[-.8,-1.85],[-.2,-2.6],[.5,-2.98],[1.1,-2.75],[1.3,-2.1],[1.2,-1.3],[1.25,-.5]],true,2);
+const HELIX=rounded([[.45,-.25,-.12,.13],[.95,.12,.02,.2],[1.25,.75,-.04,.22],[1.2,1.55,-.02,.22],[.85,2.2,.07,.23],[.2,2.62,.17,.25],[-.65,2.62,.25,.26],[-1.28,2.05,.27,.25],[-1.54,1.25,.27,.24],[-1.47,.2,.25,.22],[-1.16,-.8,.2,.2],[-.68,-1.65,.1,.16],[-.2,-2.2,0,.12]],false,2);
+const FOLD=rounded([[.05,1.85,-.02,.14],[-.5,1.35,.07,.2],[-.86,.6,.12,.23],[-.88,-.25,.13,.23],[-.55,-1.0,.12,.22],[-.05,-1.42,.12,.22]],false,2), FORK=rounded([[-.72,.95,.08,.18],[-.2,.98,.03,.17],[.45,1.12,-.08,.13]],false,2);
+const tube=(line,a,b,c)=>{
   let best=Infinity;
   for(let i=1;i<line.length;i++) {
     const p=line[i-1],q=line[i],u=q[0]-p[0],v=q[1]-p[1],w=q[2]-p[2];
-    const t=clamp(((a-p[0])*u+(b-p[1])*v+(c-p[2])*w)/(u*u+v*v+w*w),0,1);
-    best=Math.min(best,(a-p[0]-t*u)**2+(b-p[1]-t*v)**2+(c-p[2]-t*w)**2);
+    const t=clamp(((c-p[0])*u+(b-p[1])*v+(a-p[2])*w)/(u*u+v*v+w*w),0,1);
+    best=Math.min(best,Math.hypot(c-p[0]-t*u,b-p[1]-t*v,a-p[2]-t*w)-mix(p[3],q[3],t));
   }
-  return Math.sqrt(best)-thick;
+  return best;
+};
+// How far outside the outline a place is, seen from the side.
+const beyond=(b,c)=>{
+  let best=Infinity,within=false;
+  for(let i=0,j=OUTLINE.length-1;i<OUTLINE.length;j=i++) {
+    const p=OUTLINE[j],q=OUTLINE[i],u=q[0]-p[0],v=q[1]-p[1],t=clamp(((c-p[0])*u+(b-p[1])*v)/(u*u+v*v),0,1);
+    best=Math.min(best,(c-p[0]-t*u)**2+(b-p[1]-t*v)**2);
+    if(p[1]>b!==q[1]>b && c<(q[0]-p[0])*(b-p[1])/(q[1]-p[1])+p[0]) within=!within;
+  }
+  return (within ? -1 : 1)*Math.sqrt(best);
 };
 const auricle=(x,y,z)=>{
-  const [a,b,c]=earFrame(x,y,z), h=(b-.25)/2.75, r=Math.hypot(h,c/(1.62+.22*clamp(h,-1,1)));
-  const bowl=-blend(-(Math.abs(a+.22-.30*r*r)-.13),-(r-1)*1.7,.3);
-  let d=blend(bowl,tube(HELIX,.23,a,b,c),.22);
-  d=blend(d,tube(FOLD,.22,a,b,c),.35);
-  d=blend(d,egg(a,b,c,[.0,-2.15,.35],[.30,.95,.85]),.5);                                      // lobe
-  d=blend(d,egg(a,b,c,[.02,-.55,1.42],[.30,.50,.34]),.3);                                       // the knob in front
-  d=blend(d,egg(a,b,c,[.05,-1.38,.30],[.26,.30,.42]),.25);                                      // and the one below
-  d=-blend(-d,egg(a,b,c,[.22,-.45,.42],[.62,.88,.80]),.18);                                     // the hollow
-  return blend(d,egg(a,b,c,[-1.05,-.1,.1],[1.05,1.9,1.15]),.5);                                  // what it grows from
+  const [a,b,c]=earFrame(x,y,z), rough=egg(a,b,c,[-.3,0,-.1],[1.5,3.4,2.1]);
+  if(rough>1) return rough;
+  const out=beyond(b,c), deep=clamp(-out/1.5,0,1), low=ease(-1.5,-2.3,b);
+  const sheet=Math.abs(a-mix(.10-.34*(1-(1-deep)**2),.02,low))-mix(.15,.21,low);
+  let d=-blend(-sheet,-out,.3);
+  d=blend(d,tube(HELIX,a,b,c),.2);
+  d=blend(d,Math.min(tube(FOLD,a,b,c),tube(FORK,a,b,c)),.3);
+  d=blend(d,egg(a,b,c,[.02,-2.3,.45],[.27,.62,.75]),.45);                                      // lobe
+  d=blend(d,egg(a,b,c,[.02,-.62,1.12],[.28,.52,.36]),.3);                                       // the knob in front
+  d=blend(d,egg(a,b,c,[.10,-1.5,.25],[.24,.27,.36]),.25);                                       // and the one below
+  d=-blend(-d,egg(a,b,c,[.20,-.55,.38],[.62,.72,.74]),.18);                                     // the hollow
+  return blend(d,egg(a,b,c,[-1.05,-.1,.2],[1.05,1.9,1.15]),.5);                                  // what it grows from
 };
 export const slope=(x,y,z,out)=>{
   const h=.05,a=skin(x+h,y,z)-skin(x-h,y,z),b=skin(x,y+h,z)-skin(x,y-h,z),c=skin(x,y,z+h)-skin(x,y,z-h),n=Math.hypot(a,b,c)||1;
@@ -150,7 +172,7 @@ export function edgeOf(triangles) {
   return [...out];
 }
 /** Finds the nearest of some points quickly: a search in boxes. Returns f(x,y,z) => index, with f.d the distance. */
-function finder(p,ids,cell) {
+export function finder(p,ids,cell) {
   const key=(a,b,c)=>((a+512)*1024+b+512)*1024+c+512, bins=new Map(), at=v=>Math.floor(v/cell);
   for(const i of ids) {const k=key(at(p[3*i]),at(p[3*i+1]),at(p[3*i+2]));bins.has(k) ? bins.get(k).push(i) : bins.set(k,[i]);}
   const f=(x,y,z,far=6)=>{
@@ -338,7 +360,7 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
       colors[3*i+k]=mix(fold*c[k],own ? .72*joined.dye[3*i+k] : 0,own);
     }
   }
-  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs};
+  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
 }
 /** Lets the hair's edge run down onto the skin, where skin is near, so that it does not end in a lip above it.
  * `hair`: {positions,normals,triangles}; the skins: [{positions,normals}]. Changes the hair in place. */
@@ -375,7 +397,7 @@ export const toneOf=(pixels,size,uvs)=>i=>{
 };
 /** The whole head round a fitted face, for the file. model: the template's points, flat; positions, uvs, triangles: the
  * face's, flat; texture: {pixels,size}; hair: growHair's result or null, whose edge is let down onto the skin. */
-export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair}) {
+export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null}) {
   const warp=fitHead(model,positions), tone=toneOf(pixels,size,uvs);
   let own=null;
   if(hair) {
@@ -384,8 +406,12 @@ export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},h
       const j=i/3|0;return a[4*(Math.min(h-1,Math.floor(hair.uvs[2*j+1]*h))*w+Math.min(w-1,Math.floor(hair.uvs[2*j]*w)))+i%3]/255;})};
   }
   const bust=makeBust(model,warp,tone,{face:{positions,triangles},hair:own}), grain=skinGrain(pixels,size,uvs,positions);
+  let sides=null;
+  try {sides=measure?.(bust,{positions,triangles},warp.size)||null;} catch { /* The plain head stands without it. */ }
+  if(sides) {bust.positions=sides.positions;bust.normals=facing(sides.positions,bust.all);}
+  bust.seen=sides ? sides.seen : new Float32Array(bust.positions.length/3);
   if(hair) tuck(hair,[bust,{positions,normals:vertexNormals(positions,triangles)}],warp.size);
-  return {...compact(bust,grain.span),grain};
+  return {...compact(bust,grain.span),grain,measured:sides?.measured||{left:false,right:false,neck:0}};
 }
 /** Carries what lies near a face along when the face is moved: f(the face's points now, the points to write). */
 export function carrier(face,points,u) {
@@ -400,13 +426,24 @@ export function carrier(face,points,u) {
 /** About a centimetre in a fitted face's own units: the template's is 17.7 from the hairline to the chin. */
 export const unitOf=p=>Math.hypot(p[30]-p[456],p[31]-p[457],p[32]-p[458])/17.7;
 /** A head's colours (0..1, as seen) as a renderer mixes them with the grain picture. */
+/** What of the head was measured, in words. measured: {left, right, neck: 0 to 1}, or null for none of it. */
+export function headNote(measured) {
+  const {left=false,right=false,neck=0}=measured||{}, on=[], off=[];
+  if(left && right) on.push("双耳");else if(left || right) {on.push(left ? "左耳" : "右耳");off.push(left ? "右耳" : "左耳");} else off.push("耳朵");
+  (neck>.2 ? on : off).push(neck>.2 && neck<.7 ? "部分颈部" : "颈部");
+  return (on.length ? on.join("和")+"按视频测量；" : "")+[...off,"头骨"].join("、")+"为估计，不是本人的形状";
+}
 export const mixed=v=>Math.min(1,linear(v)/linear(LEVEL/255));
 /** The same head for a file: only the corners in use, colours as a renderer mixes them, `span` cm to a grain picture. */
-export function compact({positions,normals,indices,colors,uvs},span) {
-  const seat=new Int32Array(positions.length/3).fill(-1), used=[];
-  const triangles=indices.map(i=>{if(seat[i]<0) {seat[i]=used.length;used.push(i);}return seat[i];});
-  const take=(a,k,f=v=>v)=>Float32Array.from({length:k*used.length},(_,o)=>f(a[k*used[o/k|0]+o%k]));
-  return {positions:take(positions,3),normals:take(normals,3),triangles,colors:take(colors,3,mixed),uvs:take(uvs,2,v=>v/span)};
+export function used(indices) {                          // the corners in the order in which the triangles come to them
+  const seat=new Map();
+  for(const i of indices) if(!seat.has(i)) seat.set(i,seat.size);
+  return seat;
+}
+export function compact({positions,normals,indices,colors,uvs,seen},span) {
+  const seat=used(indices), corners=[...seat.keys()], triangles=indices.map(i=>seat.get(i));
+  const take=(a,k,f=v=>v)=>Float32Array.from({length:k*corners.length},(_,o)=>f(a[k*corners[o/k|0]+o%k]));
+  return {positions:take(positions,3),normals:take(normals,3),triangles,colors:take(colors,3,mixed),uvs:take(uvs,2,v=>v/span),seen:take(seen,1)};
 }
 // ---- where hair grows -------------------------------------------------------------------------------------------------
 export const degrees=(x,z)=>Math.atan2(Math.abs(x),z+5.7)*180/Math.PI;
@@ -421,3 +458,36 @@ export const inside=(x,y,z)=>{
 };
 export const thick=(x,y,z)=>.05+.95*ease(-.1,2.3,inside(x,y,z));
 
+
+/** Gives a plain head (makeBust's, on the same face) the ears and neck of the one in a file, and resolves to a warp that
+ * takes hair along. shape: the file's head {positions, normals}. A file with another set of corners changes nothing. */
+export function asMeasured(bust,warp,shape) {
+  const seat=used(bust.indices), {p}=head();
+  if(3*seat.size!==shape.positions.length) return warp;
+  const CELL=1, REACH=2.4, low=[-15,-19,-20], size=[31,36,33], sum=new Float32Array(size[0]*size[1]*size[2]), move=new Float32Array(3*sum.length);
+  for(const [i,k] of seat) {
+    const w=i<bust.first ? ease(6.8,4.8,p[3*i+1]) : 1;     // above, the file's head was drawn in under its own hair
+    if(!w) continue;
+    const d=[0,1,2].map(r=>w*(shape.positions[3*k+r]-bust.positions[3*i+r])), c=[0,1,2].map(r=>(p[3*i+r]-low[r])/CELL);
+    for(let r=0;r<3;r++) {bust.positions[3*i+r]+=d[r];bust.normals[3*i+r]=mix(bust.normals[3*i+r],shape.normals[3*k+r],w);}
+    const from=c.map(v=>Math.max(0,Math.ceil(v-REACH))), to=c.map((v,r)=>Math.min(size[r]-1,Math.floor(v+REACH)));
+    for(let z=from[2];z<=to[2];z++) for(let y=from[1];y<=to[1];y++) for(let x=from[0];x<=to[0];x++) {
+      const e=((x-c[0])**2+(y-c[1])**2+(z-c[2])**2)/(REACH*REACH);if(e>=1) continue;
+      const s=(1-e)**3, o=(z*size[1]+y)*size[0]+x;sum[o]+=s;for(let r=0;r<3;r++) move[3*o+r]+=s*d[r];
+    }
+  }
+  bust.seat=seat;
+  for(let o=0;o<sum.length;o++) for(let r=0;r<3;r++) move[3*o+r]/=sum[o]+.5;
+  const bent=(x,y,z,at)=>{
+    warp(x,y,z,at);
+    const c=[(x-low[0])/CELL,(y-low[1])/CELL,(z-low[2])/CELL], i=c.map(Math.floor);
+    if(i.some((v,r)=>v<0 || v>=size[r]-1)) return at;
+    for(let q=0;q<8;q++) {
+      const g=[q&1,q>>1&1,q>>2], w=g.reduce((s,v,r)=>s*(v ? c[r]-i[r] : 1-c[r]+i[r]),1), o=3*(((i[2]+g[2])*size[1]+i[1]+g[1])*size[0]+i[0]+g[0]);
+      for(let r=0;r<3;r++) at[r]+=w*move[o+r];
+    }
+    return at;
+  };
+  bent.size=warp.size;
+  return bent;
+}

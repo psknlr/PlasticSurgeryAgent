@@ -146,7 +146,31 @@ was 0.7 to 3 mm off, against 0.4 to 0.7 mm on two bald heads. Leaving hair-cover
 real difference (0.60 against 0.64 mm on `k2`, 0.48 against 0.45 mm on `j1`) and was not kept.
 
 What it does not do: single strands, fringes thinner than a few millimetres, hollows no outline shows, or anything outside the
-picture. The ears, neck and skull in the result are generic (`web/facefit/head.js`), not measured. Real hair has not been tried.
+picture. The skull under it is generic (`web/facefit/head.js`). Real hair has not been tried.
+
+## Ears and neck, 29 December 2026
+
+`render.py --parts out|large|small` gives the scan other ears and another neck, and `--hair crop` leaves its ears bare.
+`run.mjs` writes the head it built and the plain one it started from; `score_sides.py` measures both, after aligning the
+face alone. Millimetres from the true skin of the ears, and of the front and sides of the neck, mean of all points.
+
+| Video | Head, parts, movement, hair | Ears, plain | Ears, measured | Neck, plain | Neck, measured |
+|---|---|---:|---:|---:|---:|
+| g2 | original, own, orbit, crop | 7.1 | 1.2 | 7.4 | 1.5 |
+| g3 | asym, small, turn, crop | 5.9 | 1.3 | 5.1 | 2.8 |
+| g4 | hump, own, turn, none | 7.5 | 1.5 | 7.5 | 2.1 |
+| g5 | asym, large, orbit, none | 9.0 | 1.3 | 11.8 | 2.1 |
+
+Settings were chosen on eight other videos (`h1`, `e1`, `e2`, `f1` to `f4`, `g1`). One of `g3`'s ears was first
+turned down as hidden, and the limit for that was then lowered, so `g3` is not quite unseen. The worst of the eight,
+`f2`, has ears that stand far out: 2.7 mm against 9.1.
+
+An ear mostly under hair counts as hidden. On `f3`, `j1` to `j4`, `k1` and `k2` none was called measured, and such an ear stays
+an estimate, 4 to 8 mm off. The step takes about 6 s of calculation on one 2.1 GHz thread. The face is not changed by it.
+
+The ears' finer folds are not measured: place, size, turn and a slight bend are. The part of the lower neck that no two directions
+agree on is smooth guesswork. A real neck twists as the head turns, collars and jewellery hide parts of it, and none of
+that is in these videos.
 
 ## What this cannot show
 

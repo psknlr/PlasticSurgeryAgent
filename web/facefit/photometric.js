@@ -5,7 +5,7 @@
 //
 // Camera: x = (right.p+tx)/depth, y = (up.p+ty)/depth, depth = d-view.p, y up; pixels are f*x and f*y from the centre.
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
-import {hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=hair1";
+import {hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=style1";
 
 const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
 const pause=()=>new Promise(resolve=>setTimeout(resolve,0));

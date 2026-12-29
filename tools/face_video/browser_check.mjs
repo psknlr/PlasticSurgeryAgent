@@ -106,8 +106,10 @@ try {
       writeFileSync(join(dir,`browser_${way}.json`),JSON.stringify({positions:triples(mesh.positions).map(p=>p.map(x=>20*x)),triangles:triples(mesh.indices)}));
       const refined=/skin detail/.test(mesh.extras.geometry);
       console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,preview:!failedPreview}));
+      // The dense mode must build from the views it shows as kept, not from a few of them.
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60);
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
-      if(!refined || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,failedPreview,errors});}
+      if(!refined || few || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
   }
   if(outside.length) {failed++;console.error("requests beyond reading this site:",outside);}

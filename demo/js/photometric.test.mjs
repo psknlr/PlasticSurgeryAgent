@@ -127,6 +127,15 @@ test("blank skin gives no evidence: the landmark fit is returned as it was, neve
   assert.equal(dense.positions.length,28881);
 });
 
+test("views close together all take part, and a smeared one is left out without ending the refinement",async()=>{
+  const more=[...frames,...[1.5,3,-1.5,-3].map(yaw=>photograph(yaw,0))];
+  assert.equal(fitViews(model,more).cams.length,more.length,"none is dropped for being near another");
+  const blank=photograph(20,-6,false), {stats,dense}=await reconstruct({model,weights:null,frames:[...more,blank],usePrior:false,size:64});
+  assert.equal(stats.refined,true);
+  assert.equal(stats.views,more.length,"what is reported is what was used");
+  assert.ok(gap(flat(dense.positions))<.5*gap(refineTo(levels,flat(interpolating(fitViews(model,frames)).positions),0,3)));
+});
+
 test("one call reconstructs a face from its views and says what it rests on",async()=>{
   const messages=[];
   const {dense,texture,stats}=await reconstruct({model,weights:null,frames,usePrior:false,size:128},m=>messages.push(m));

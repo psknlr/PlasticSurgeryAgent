@@ -1,5 +1,5 @@
-import {generateFace} from "./fit.js?v=shape1";
-import {showModel} from "./viewer.js?v=shape1";
+import {generateFace} from "./fit.js?v=video1";
+import {showModel} from "./viewer.js?v=video1";
 
 const get=id=>document.getElementById(id);
 let dispose,link;

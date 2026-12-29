@@ -1,8 +1,9 @@
 // Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {fitWithPrior,normals} from "./fit_geometry.js?v=shape1";
-import {weights,denseSurface,experiment,sampleShape} from "./shape.js";
-import {bake} from "./fit_texture.js";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=video1";
+import {encodeTexture} from "./fit_texture.js?v=video1";
+import {cutFace,releaseCanvas} from "./crop.js?v=video1";
+import {flat,vertexNormals} from "./surface.js?v=video1";
 
 const padded = n=>Math.ceil(n/4)*4;
 export function encodeFace(mesh,texture,stats) {
@@ -12,10 +13,10 @@ export function encodeFace(mesh,texture,stats) {
   }
   const extent=Math.max(...max.map((x,k)=>x-min[k]));
   if (!(extent>0 && Number.isFinite(extent))) throw Error("面部几何无效，请检查拍摄内容。");
-  const positions=mesh.positions.map(p=>p.map((x,k)=>(x-(min[k]+max[k])*.5)/extent));
-  const normal=normals(positions,mesh.triangles);
+  const positions=flat(mesh.positions).map((x,i)=>(x-(min[i%3]+max[i%3])*.5)/extent);
+  const triangles=Uint32Array.from(mesh.triangles.flat());
   const obs=Float32Array.from(mesh.uvs,([u,v])=>texture.seen[Math.floor(v*texture.size)*texture.size+Math.floor(u*texture.size)]);
-  const n=positions.length;
+  const n=mesh.positions.length;
   Object.assign(stats,{vertices:n,triangles:mesh.triangles.length,observedFraction:obs.reduce((s,x)=>s+x,0)/n,
     textureSize:texture.size,textureViews:texture.textureViews,metric:false});
   const bufferViews=[],accessors=[],parts=[];
@@ -34,14 +35,14 @@ export function encodeFace(mesh,texture,stats) {
     return id;
   }
   const attributes={
-    POSITION:add(new Float32Array(positions.flat()),3),
-    NORMAL:add(new Float32Array(normal.flat()),3),
+    POSITION:add(new Float32Array(positions),3),
+    NORMAL:add(new Float32Array(vertexNormals(positions,triangles)),3),
     TEXCOORD_0:add(new Float32Array(mesh.uvs.flat()),2),
     _OBSERVED:add(obs,1),_CONFIDENCE:add(new Float32Array(n),1),_PROVENANCE:add(new Float32Array(n).fill(1),1),
   };
   accessors[0].min=min.map((x,k)=>Math.fround((x-max[k])*.5/extent));
   accessors[0].max=max.map((x,k)=>Math.fround((x-min[k])*.5/extent));
-  const indices=add(new Uint32Array(mesh.triangles.flat()),1,true);
+  const indices=add(triangles,1,true);
   const image=put(texture.image);
   const doc={
     asset:{version:"2.0",generator:stats.synthetic?"PlastiCraft synthetic PCA":"PlastiCraft browser multiview fit",
@@ -51,7 +52,9 @@ export function encodeFace(mesh,texture,stats) {
     materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:.8}}],
     textures:[{source:0}],images:[{mimeType:"image/jpeg",bufferView:image}],
     buffers:[{byteLength:offset}],bufferViews,accessors,
-    extras:{units:"normalized",metric:false,vertices:n,level:3,geometry:stats.synthetic?"Synthetic head generated from PCA modes, no physical scale.":"Inferred template fit with no physical scale.",
+    extras:{units:"normalized",metric:false,vertices:n,level:3,geometry:stats.synthetic?"Synthetic head generated from PCA modes, no physical scale.":
+        stats.refined?"Template surface moved to agree with the photographs' skin detail and profiles, no physical scale.":
+        "Inferred template fit with no physical scale.",
       synthetic:!!stats.synthetic,shapePrior:stats.synthetic||stats.usedPrior?"plasticraft.synthetic-shape.v1":null,
       simulationIncluded:false,
       appearance:"_OBSERVED=1 means sampled colour, never measured shape.",purpose:"Visual preview only. Not for clinical measurements."},
@@ -63,24 +66,54 @@ export function encodeFace(mesh,texture,stats) {
   return new Blob([header,json,new Uint8Array(length-json.byteLength).fill(32),binary,...parts],{type:"model/gltf-binary"});
 }
 
+// Reconstruction in a worker keeps the page responsive. A browser without module workers does it here.
+async function compute(job,onProgress) {
+  let worker;
+  try {worker=new Worker(new URL("./reconstruct_worker.js?v=video1",import.meta.url),{type:"module"});} catch {worker=null;}
+  const inline=async()=>(await import("./reconstruct.js?v=video1")).reconstruct(job,onProgress);
+  if(!worker) return inline();
+  try {
+    return await new Promise((resolve,reject)=>{
+      worker.onmessage=({data})=>{
+        if(data.progress) onProgress(data.progress);
+        else if(data.error) reject(Error(data.error));
+        else resolve(data.result);
+      };
+      // The script itself would not start (blocked or unsupported): nothing has been computed yet.
+      worker.onerror=event=>{event.preventDefault?.();resolve(null);};
+      worker.postMessage(job);
+    }) || await inline();
+  } finally {worker.terminate();}
+}
+
+async function withCrops(frames) {
+  const out=[];
+  try {
+    for(const f of frames) {
+      if(f.crop) {out.push(f);continue;}
+      const image=await createImageBitmap(f.blob);                  // one decoded photograph at a time bounds memory
+      try {
+        if(image.width!==f.width || image.height!==f.height) throw Error("照片与取景信息不一致，请重新拍摄。");
+        out.push({...f,crop:cutFace(image,f.landmarks,f.width,f.height)});
+      } finally {image.close();}
+    }
+  } finally {releaseCanvas();}
+  return out;
+}
+
 export async function buildFace(frames,onProgress=()=>{},usePrior=false) {
-  onProgress("正在拟合多视角人脸特征…");
-  const response=await fetch(new URL("./canonical_face.json",import.meta.url),{mode:"same-origin",redirect:"error"});
+  onProgress("正在读取各角度的面部细节…");
+  const [response,m]=await Promise.all([
+    fetch(new URL("./canonical_face.json",import.meta.url),{mode:"same-origin",redirect:"error"}),weights().catch(()=>null)]);
   if (!response.ok) throw Error("无法载入面部拓扑，请检查连接。");
-  const m=await weights().catch(()=>null);
-  const cage=fitWithPrior(await response.json(),frames,usePrior?m:null);
-  const stats={views:cage.cams.length,medianReprojectionPx:cage.medianReprojectionPx,
-    baselinePx:cage.baselinePx,usedPrior:cage.usedPrior,priorRequested:usePrior};
-  const texture=await bake(cage,1024,onProgress);
-  onProgress("正在细分表面并导出 GLB…");
-  await new Promise(resolve=>setTimeout(resolve,0));
-  // The texture was sampled on the fitted cage; the dense surface is drawn through the same points.
-  const dense=denseSurface(cage);
-  if(m) {
-    onProgress("准备本机形变对照…");
-    try {stats.experiment=await experiment(cage,dense,m);} catch {stats.experiment=null;}
-  }
-  return {glb:encodeFace(dense,texture,stats),stats};
+  const model=await response.json();
+  // Only what the fit reads crosses to the worker: no file, no thumbnail.
+  const views=(await withCrops(frames)).map(({yaw,pitch,width,height,role,landmarks,crop})=>
+    ({yaw,pitch,width,height,role,crop,landmarks:landmarks.map(({x,y})=>({x,y}))}));
+  const {dense,texture,stats}=await compute({model,weights:m,frames:views,usePrior},onProgress);
+  onProgress("正在导出 GLB…");
+  const image=await encodeTexture(texture);
+  return {glb:encodeFace(dense,{...texture,image},stats),stats};
 }
 
 // Standalone, photo-free generation. The plain material is synthetic;

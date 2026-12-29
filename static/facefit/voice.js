@@ -53,7 +53,7 @@ function localMandarin(env) {
 }
 
 export function createVoice(status, {
-  env=globalThis, load=()=>import("./voice_clips.js"), now=()=>performance.now()
+  env=globalThis, load=()=>import("./voice_clips.js?v=video1"), now=()=>performance.now()
 }={}) {
   let enabled=false, audible=false, voice=null, context=null, bank=null;
   let current=null, source=null, utterance=null, revision=0, watchdog;
@@ -178,9 +178,12 @@ export function createVoice(status, {
     candidate=prior=afterReady=null; priorTime=-Infinity;
   }
 
-  function guide(result, stable, quick) {
+  function guide(result, stable, quick) { cue(poseCue(result,stable,quick)); }
+
+  // One catalogued prompt at a time, by name: the same pacing whether a pose or a video sweep chose it.
+  function cue(key) {
     if (!audible) return;
-    const key=poseCue(result,stable,quick), time=now();
+    const time=now();
     // Announce the transition to green once, in the same update as the frame.
     // No cooldown can swallow it and no guidance can interrupt it.
     if (key==="ready") {
@@ -210,5 +213,5 @@ export function createVoice(status, {
     if (current==="ready") afterReady=result;
     else play(result);
   }
-  return {toggle, guide, beginCapture, captured, hush, disable:()=>disable()};
+  return {toggle, guide, cue, on:()=>enabled, beginCapture, captured, hush, disable:()=>disable()};
 }

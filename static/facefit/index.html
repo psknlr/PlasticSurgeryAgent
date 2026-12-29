@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f3f6f5">
   <title>PlastiCraft · 三维面部采集</title>
-  <link rel="stylesheet" href="./style.css?v=shape1">
-  <script type="module" src="./main.js?v=shape1"></script>
+  <link rel="stylesheet" href="./style.css?v=video1">
+  <script type="module" src="./main.js?v=video1"></script>
 </head>
 <body>
 <header>
@@ -38,16 +38,17 @@
   <div class="heading">
     <div>
       <h1>三维面部采集</h1>
-      <p id="modeGuide">固定手机，按自己的左右方向转脸。绿框出现时保持不动。</p>
+      <p id="modeGuide">录一段转头视频，或导入已有视频，自动选帧并建模。</p>
     </div>
-    <div class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5q0 7 8 10 8-3 8-10V6ZM8 12l3 3 5-6"/></svg>照片仅在本机处理</div>
+    <div class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5q0 7 8 10 8-3 8-10V6ZM8 12l3 3 5-6"/></svg>照片与视频仅在本机处理</div>
   </div>
   <div id="boot" role="status">正在准备采集工具…</div>
   <noscript>请启用 JavaScript，或查看上方拍摄指南。</noscript>
   <div id="studio" hidden>
     <div id="tabs">
       <div class="segments" role="group" aria-label="采集模式">
-        <button id="quick" aria-pressed="true">快速建模</button>
+        <button id="sweep" aria-pressed="true">视频建模</button>
+        <button id="quick" aria-pressed="false">拍照建模</button>
         <button id="full" aria-pressed="false">三圈采集</button>
       </div>
       <button id="reset" class="text" disabled>
@@ -65,7 +66,32 @@
         <a class="btn primary" id="save" download="PlastiCraft_Face.glb">下载 GLB 模型</a>
       </div>
     </section>
-    <div id="captureArea" class="workspace">
+    <section id="sweepArea" class="panel camera sweep" aria-label="视频建模">
+      <div class="stage" id="sweepStage">
+        <video id="sweepVideo" playsinline muted hidden></video>
+        <div id="sweepIdle" aria-hidden="true">
+          <svg viewBox="0 0 240 150"><g fill="none" stroke="#9fe7d1" stroke-width="2" stroke-linecap="round">
+            <ellipse cx="120" cy="70" rx="31" ry="42"/><path d="M120 60v17l-6 4h9M108 95q12 7 24 0M106 57h8m12 0h8"/>
+            <path d="M52 92q68 58 136 0" stroke-dasharray="3 7"/><path d="m60 88-10 3 4 10m126-13 10 3-4 10"/></g></svg>
+        </div>
+        <div class="overlay"><div class="stageInfo"><span id="sweepCount"></span></div>
+          <button type="button" id="sweepLens" aria-pressed="false" aria-label="切换前置自拍或后置拍摄"><b id="sweepLensText"></b></button></div>
+      </div>
+      <div class="instructions" role="status"><h2 id="sweepSignal"></h2><p id="sweepHint"></p></div>
+      <div class="reach" aria-label="已拍到的角度">
+        <label>左转<i><b id="reachRight"></b></i></label><label>右转<i><b id="reachLeft"></b></i></label>
+        <label>抬头<i><b id="reachLow"></b></i></label><label>低头<i><b id="reachHigh"></b></i></label>
+      </div>
+      <div class="actions">
+        <button id="sweepRecord" class="primary">开始录制</button>
+        <button id="sweepImport">导入视频</button>
+        <input type="file" id="sweepFile" accept="video/*" hidden>
+        <button id="sweepFinish" class="primary" hidden>就用这些角度建模</button>
+        <button id="sweepStop" hidden>停止</button>
+      </div>
+      <div class="callout" id="sweepNotice" role="status" hidden></div>
+    </section>
+    <div id="captureArea" class="workspace" hidden>
       <section class="panel camera" aria-label="拍摄与照片导入">
         <div class="lensBar" id="lensBar">
           <span id="lensState" role="status">选择镜头</span>
@@ -178,7 +204,7 @@
 <dialog id="confirm" aria-labelledby="question">
   <h2 id="question"></h2>
   <p id="explanation"></p>
-  <label id="consent"><input type="checkbox" id="agree">我已获得受拍者授权，可使用这些照片进行面部建模。</label>
+  <label id="consent"><input type="checkbox" id="agree">我已获得受拍者授权，可使用这些照片或视频进行面部建模。</label>
   <div class="actions"><button id="no">取消</button><button class="primary" id="yes" disabled>继续</button></div>
 </dialog>
 </body>

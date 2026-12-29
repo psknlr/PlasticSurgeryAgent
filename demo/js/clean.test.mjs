@@ -6,7 +6,7 @@ import {eyeFaults,eyesOf,watchEyes} from "../../web/facefit/eyes.js";
 import {createSweep,FAST} from "../../web/facefit/sweep.js";
 import {fuse} from "../../web/facefit/fit_texture.js";
 import {fitViews} from "../../web/facefit/fit_geometry.js";
-import {cutAlong} from "../../web/facefit/hair.js";
+import {agreeing,cutAlong} from "../../web/facefit/hair.js";
 import {keepFull,runOn} from "../../web/facefit/sides.js";
 import {neighbours} from "../../web/facefit/surface.js";
 
@@ -99,4 +99,18 @@ test("seen colours run on over the skin beside them and fade into the plain ones
   const out=runOn(seen,plain,neighbours({triangles:Uint32Array.from(t),n:2*n}));
   assert.ok(out[0]<.36 && out[3*10]<.5);
   for(let i=2;i<2*n-2;i+=2) assert.ok(out[3*i+6]>=out[3*i]-1e-4 && out[3*i+6]-out[3*i]<.08);
+});
+
+test("a picture whose hair mask slipped or failed has no say in the hair's shape",()=>{
+  const w=300,h=300,turn=(yaw,slip=0,size=11)=>{
+    const a=yaw*Math.PI/180,mask=new Uint8Array(w*h),g=600,d=60;
+    const right=[Math.cos(a),0,-Math.sin(a)],view=[Math.sin(a),0,Math.cos(a)], c=[0,5,-5.6], depth=d-view[2]*c[2]-view[0]*c[0];
+    const x0=w/2-.5+g*(right[2]*c[2])/depth,y0=h/2-.5-g*5/depth+slip,r=size*g/depth;
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++) if((x-x0)**2+(y-y0)**2<r*r && y<y0+20) mask[y*w+x]=255;
+    return {yaw,pitch:0,mask,picture:{width:w,height:h,x0:0,y0:0,scale:1},cam:{f:g,right,up:[0,1,0],view,tx:0,ty:0,d,frame:{width:w,height:h}}};
+  };
+  const good=[];for(let y=-70;y<=70;y+=7) good.push(turn(y,0,11+.01*y));
+  assert.equal(agreeing(good).length,good.length);
+  const mixed=good.map((v,k)=>k===6 ? turn(v.yaw,38) : k===14 ? turn(v.yaw,0,7) : v), kept=agreeing(mixed);
+  assert.deepEqual(mixed.filter(v=>!kept.includes(v)),[mixed[6],mixed[14]]);
 });

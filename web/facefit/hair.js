@@ -541,6 +541,35 @@ function spill({data,width,height},mask) {
   return out;
 }
 
+/** The views whose outline of the hair fits that of the views beside them. One picture that moved, or whose mask failed,
+ * would cut a dent where all the others see hair. How far the hair reaches from the middle of the head, in cm, in
+ * directions over its upper half, is held against the middle one of its nearest views. */
+export function agreeing(views) {
+  if(views.length<12) return views;
+  const ways=Array.from({length:19},(_,k)=>k*Math.PI/18), at=[0,0,0];
+  const reach=views.map(v=>{
+    const c=lens(v),{width,height}=v.picture;place(c,...SKULL.centre,at);
+    const [x0,y0,depth]=at, cm=depth/c.g;
+    return ways.map(a=>{
+      let far=NaN;
+      for(let r=2/cm;r<24/cm;r+=1) {
+        const x=Math.round(x0+r*Math.cos(a)),y=Math.round(y0-r*Math.sin(a));
+        if(x<1||y<1||x>=width-1||y>=height-1) {far=v.mask[Math.max(0,Math.min(height-1,y))*width+Math.max(0,Math.min(width-1,x))]>127 ? NaN : far;break;}
+        if(v.mask[y*width+x]>127) far=r*cm;
+      }
+      return far;
+    });
+  });
+  const middle=l=>l.sort((a,b)=>a-b)[l.length>>1];
+  const off=views.map((v,k)=>{
+    const near=views.map((w,j)=>[Math.hypot(v.yaw-w.yaw,v.pitch-w.pitch),j]).filter(([,j])=>j!==k).sort((a,b)=>a[0]-b[0]).slice(0,6).map(([,j])=>j);
+    const d=ways.map((_,a)=>{const l=near.map(j=>reach[j][a]).filter(Number.isFinite);return l.length>3 && Number.isFinite(reach[k][a]) ? Math.abs(reach[k][a]-middle(l)) : NaN;}).filter(Number.isFinite);
+    return d.length>5 ? d.sort((a,b)=>a-b)[Math.floor(.65*d.length)] : 0;
+  });
+  const limit=Math.max(1.2,3.5*middle([...off])), order=[...off].sort((a,b)=>b-a)[Math.floor(.25*off.length)], kept=views.filter((_,k)=>off[k]<=Math.max(limit,order));
+  return kept.length>=10 ? kept : views;
+}
+
 /** Views: [{yaw, pitch, cam, picture:{data,width,height,x0,y0,scale}, mask}] with `cam` as fit_geometry.js describes it for the
  * final face, `mask` one byte of hair per picture pixel. face: {positions (flat), triangles (flat)}.
  * Resolves to {positions,normals,uvs,triangles,seen,atlas:{pixels,width,height},stats}, or null for a head with too
@@ -549,6 +578,7 @@ export function growHair(face,views) {
   const clock=()=>performance.now(), start=clock();
   const amount=views.reduce((s,{mask})=>s+mask.reduce((a,b)=>a+(b>127),0)/mask.length,0)/views.length;
   if(!(amount>.045)) return null;                       // a bald head gets .01 to .03: brows and errors along its edge
+  views=agreeing(views);
   const volume=carve(views,face);
   let mesh=surfaceNets(volume.field,volume.n);
   for(let i=0;i<mesh.p.length;i++) mesh.p[i]=LOW[i%3]+mesh.p[i]*CELL;

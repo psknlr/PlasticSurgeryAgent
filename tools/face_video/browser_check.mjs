@@ -81,6 +81,7 @@ try {
       for(const side of ["front","left45","back"]) {
         await inside(`press('[data-view="${side}"]')`);await sleep(500);
         writeFileSync(join(dir,`style_${id}_${side}.png`),Buffer.from((await send("Page.captureScreenshot",{format:"png",clip})).data,"base64"));
+        if(o.print) console.log("SHOT",`style_${id}_${side}`,(await send("Page.captureScreenshot",{format:"jpeg",quality:72,clip:{...clip,scale:.75}})).data);
       }
     }
     for(const look of ["clay","coverage","color"]) {

@@ -236,7 +236,7 @@ function join(p,t,first,scalps,u,face,hair) {
 
 const TILE=128, LEVEL=250;                              // the grain picture's width, and the grey that changes nothing: bright skin must fit under it
 /** The fine grain of this face's skin, as a picture that repeats by mirroring: `pixels` is the face's texture (RGBA,
- * `size` wide), `uvs` and `points` belong to the landmarks. Taken where the skin is plainest. Also its width, cm. */
+ * `size` wide), `uvs` and `points` belong to the landmarks. Taken where the skin is plainest. `span`: how many cm it covers. */
 export function skinGrain(pixels,size,uvs,points) {
   const m=TILE+48, spots=[151,9,50,280,205,425,101,330,117,346], at=(x,y)=>{
     const o=4*(clamp(y,0,size-1)*size+clamp(x,0,size-1));return .3*pixels[o]+.59*pixels[o+1]+.11*pixels[o+2];};
@@ -270,7 +270,7 @@ export function skinGrain(pixels,size,uvs,points) {
     const a=Math.hypot(uvs[2*j]-uvs[2*best.i],uvs[2*j+1]-uvs[2*best.i+1])*size;
     if(j!==best.i && a<90) {px+=a;cm+=Math.hypot(...[0,1,2].map(k=>points[3*j+k]-points[3*best.i+k]));}
   }
-  return {pixels:out,size:TILE,width:TILE*cm/(px||1)};
+  return {pixels:out,size:TILE,span:TILE*cm/(px||1)};
 }
 const linear=v=>v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
 
@@ -385,7 +385,7 @@ export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},h
   }
   const bust=makeBust(model,warp,tone,{face:{positions,triangles},hair:own}), grain=skinGrain(pixels,size,uvs,positions);
   if(hair) tuck(hair,[bust,{positions,normals:vertexNormals(positions,triangles)}],warp.size);
-  return {...compact(bust,grain.width),grain:{pixels:grain.pixels,size:grain.size,width:grain.width}};
+  return {...compact(bust,grain.span),grain};
 }
 /** Carries what lies near a face along when the face is moved: f(the face's points now, the points to write). */
 export function carrier(face,points,u) {
@@ -401,12 +401,12 @@ export function carrier(face,points,u) {
 export const unitOf=p=>Math.hypot(p[30]-p[456],p[31]-p[457],p[32]-p[458])/17.7;
 /** A head's colours (0..1, as seen) as a renderer mixes them with the grain picture. */
 export const mixed=v=>Math.min(1,linear(v)/linear(LEVEL/255));
-/** The same head for a file: only the corners in use, colours as a renderer mixes them, `width` cm to a grain picture. */
-export function compact({positions,normals,indices,colors,uvs},width) {
+/** The same head for a file: only the corners in use, colours as a renderer mixes them, `span` cm to a grain picture. */
+export function compact({positions,normals,indices,colors,uvs},span) {
   const seat=new Int32Array(positions.length/3).fill(-1), used=[];
   const triangles=indices.map(i=>{if(seat[i]<0) {seat[i]=used.length;used.push(i);}return seat[i];});
   const take=(a,k,f=v=>v)=>Float32Array.from({length:k*used.length},(_,o)=>f(a[k*used[o/k|0]+o%k]));
-  return {positions:take(positions,3),normals:take(normals,3),triangles,colors:take(colors,3,mixed),uvs:take(uvs,2,v=>v/width)};
+  return {positions:take(positions,3),normals:take(normals,3),triangles,colors:take(colors,3,mixed),uvs:take(uvs,2,v=>v/span)};
 }
 // ---- where hair grows -------------------------------------------------------------------------------------------------
 export const degrees=(x,z)=>Math.atan2(Math.abs(x),z+5.7)*180/Math.PI;

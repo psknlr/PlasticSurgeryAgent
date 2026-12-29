@@ -66,7 +66,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null) {
   if(head) {
     const k=more.meshes.length+1;
     more.nodes.push({mesh:k,name:"Generic head, ears and neck / not measured"});
-    more.meshes.push({name:"head",extras:{grain:head.grain.width},primitives:[{attributes:{POSITION:place(head.positions),NORMAL:add(head.normals,3),
+    more.meshes.push({name:"head",extras:{grain:head.grain.span},primitives:[{attributes:{POSITION:place(head.positions),NORMAL:add(head.normals,3),
       TEXCOORD_0:add(head.uvs,2),COLOR_0:add(head.colors,3)},indices:add(head.triangles,1,true),material:k}]});
     more.materials.push({pbrMetallicRoughness:{baseColorTexture:{index:k},metallicFactor:0,roughnessFactor:.8}});
     more.textures.push({source:k,sampler:0});more.images.push({mimeType:"image/jpeg",bufferView:put(head.grain.image)});

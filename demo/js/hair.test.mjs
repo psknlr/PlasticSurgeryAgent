@@ -108,7 +108,13 @@ test("a head is joined to the face: under its edge, closed all round, with ears,
   const h=wholeHead({model:model.positions.flat(),positions,uvs:model.uvs.flat(),triangles,texture:{pixels,size},hair:null});
   const n=h.positions.length/3;
   assert.ok(h.positions.every(Number.isFinite) && h.normals.every(Number.isFinite) && Math.max(...h.triangles)===n-1);
-  assert.ok(h.colors.every(v=>v>=0 && v<=1) && h.grain.pixels.length===4*h.grain.size**2 && h.grain.width>.5 && h.grain.width<20);
+  assert.ok(h.colors.every(v=>v>=0 && v<=1) && h.grain.pixels.length===4*h.grain.size**2 && h.grain.span>.5 && h.grain.span<20);
+  // Its picture is drawn at its own size in pixels, whatever it covers in centimetres.
+  const {encodeTexture}=await import("../../web/facefit/fit_texture.js"), drawn=[];
+  globalThis.document={createElement:()=>{const c={getContext:()=>({createImageData:(w,h)=>({data:new Uint8ClampedArray(4*w*h)}),putImageData(){drawn.push([c.width,c.height]);}}),
+    toBlob:(done,type)=>done(new Blob(["x"],{type}))};return c;}};
+  await encodeTexture(h.grain);delete globalThis.document;
+  assert.deepEqual(drawn,[[h.grain.size,h.grain.size]]);
   // Even skin in, even skin out: the tone goes on, and the grain changes nothing.
   assert.ok(h.grain.pixels.every((v,i)=>i%4===3 || Math.abs(v-250)<=1));
   // Every point of the face's edge has the head close under it.

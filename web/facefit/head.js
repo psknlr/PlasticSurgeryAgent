@@ -234,7 +234,7 @@ function join(p,t,first,scalps,u,face,hair) {
   return {bent,drop,away,cover,dye,under};
 }
 
-const TILE=128, LEVEL=228;                              // the grain picture's width, and the grey that changes nothing
+const TILE=128, LEVEL=250;                              // the grain picture's width, and the grey that changes nothing: bright skin must fit under it
 /** The fine grain of this face's skin, as a picture that repeats by mirroring: `pixels` is the face's texture (RGBA,
  * `size` wide), `uvs` and `points` belong to the landmarks. Taken where the skin is plainest. Also its width, cm. */
 export function skinGrain(pixels,size,uvs,points) {
@@ -320,14 +320,15 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
       const e=Math.exp(-((x-r[0])**2+(y-r[1])**2+(z-r[2])**2)/9);s+=e;for(let k=0;k<3;k++) c[k]+=e*paint[q][k];
     });
     c=c.map(v=>v/s);
-    const close=joined ? joined.under[i] ? 1 : ease(2.6,0,joined.away[i]) : 0;
-    if(close>0 && inner.length) {
-      let w=1e-9;const m=[0,0,0];
-      for(const q of inner) {
-        const e=Math.exp(-((moved[3*i]-q[0])**2+(moved[3*i+1]-q[1])**2+(moved[3*i+2]-q[2])**2)/(1.3*warp.size)**2);
+    if(inner.length) {
+      // Further from the edge more of it is averaged, and it gives way to the usual tone over a hand's width.
+      const out=joined.under[i] ? 0 : joined.away[i], width=(1.3+.7*out)*warp.size, m=[0,0,0];let w=1e-12;
+      if(out<7) for(const q of inner) {
+        const e=Math.exp(-((moved[3*i]-q[0])**2+(moved[3*i+1]-q[1])**2+(moved[3*i+2]-q[2])**2)/width**2);
         w+=e;for(let k=0;k<3;k++) m[k]+=e*q[3+k];
       }
-      if(w>1e-6) c=c.map((v,k)=>mix(v,m[k]/w,close));
+      const far=ease(-1.5,7,out);
+      c=usual.map((v,k)=>mix(m[k]/w,v,far));
     }
     // The face's own light goes over into a plain one away from it.
     const plain=.90+.08*clamp(.45*n[3*i+1]+.6*n[3*i+2]+.4,0,1)-.13*ease(-7,-10,y)*ease(-9,-3,z);

@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f3f6f5">
   <title>PlastiCraft · 三维面部采集</title>
-  <link rel="stylesheet" href="./style.css?v=video1">
-  <script type="module" src="./main.js?v=video1"></script>
+  <link rel="stylesheet" href="./style.css?v=dense1">
+  <script type="module" src="./main.js?v=dense1"></script>
 </head>
 <body>
 <header>
@@ -26,6 +26,7 @@
       PlastiCraft
     </a>
     <nav aria-label="使用帮助">
+      <a class="project" href="https://github.com/psknlr/PlasticSurgeryAgent" target="_blank" rel="noopener noreferrer">GitHub 项目</a>
       <a href="./generator.html" target="_blank" rel="noopener">合成人脸</a>
       <a target="_blank" rel="noopener noreferrer" href="./sample.html">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg>示例回放</a>
@@ -67,6 +68,10 @@
       </div>
     </section>
     <section id="sweepArea" class="panel camera sweep" aria-label="视频建模">
+      <div class="lensBar"><span>建模精度</span>
+        <div class="lenses" role="group" aria-label="建模精度">
+          <button type="button" id="sweepDense" aria-pressed="true">高精度 · 81 张</button>
+          <button type="button" id="sweepFast" aria-pressed="false">快速 · 约 20 张</button></div></div>
       <div class="stage" id="sweepStage">
         <video id="sweepVideo" playsinline muted hidden></video>
         <div id="sweepIdle" aria-hidden="true">
@@ -199,6 +204,7 @@
   </div>
   <footer><span>仅供外观研究，不用于手术规划或疗效预测。</span>
     <a target="_blank" rel="noopener noreferrer" href="https://github.com/psknlr/PlasticSurgeryAgent/blob/c74e75f5a24a4cbe4e3e3252adcc56c8001ade3e/design/guided_capture_zh.md">工作站使用说明</a>
+    <a target="_blank" rel="noopener noreferrer" href="https://github.com/psknlr/PlasticSurgeryAgent">GitHub 项目</a>
   <a href="./credits.txt" target="_blank" rel="noopener noreferrer">素材与许可</a></footer>
 </main>
 <dialog id="confirm" aria-labelledby="question">

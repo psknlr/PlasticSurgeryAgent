@@ -237,6 +237,7 @@ export function fuse(mesh,size,onProgress=()=>{}) {
   const light=new Float32Array(4*cells);
   for(let i=0;i<cells;i++) for(let c=0;c<4;c++) light[4*i+c]=!(total[4*i+3]>EPS && off[i]<.5) ? 0 : c<3 ? total[4*i+c]/total[4*i+3] : 1;
   flow(light,small);
+  even(light,skinny,small);
   if(hair.count) lift(light,near,skinny,mesh.uvs,small);
   const shades=lows.map((a,v)=>{                       // what a view's colour is multiplied by, place by place
     const g=new Float32Array(4*cells);
@@ -279,6 +280,17 @@ export function fuse(mesh,size,onProgress=()=>{}) {
   return {pixels,size,seen,textureViews:views.length,covered:hair.count/Math.max(1,skinny.reduce((a,b)=>a+b,0))};
 }
 
+// One side of a face is much like the other, so a wide difference between them is the lamp's: most of it is taken out. A
+// mark or a mole is far smaller than what is compared here and stays.
+function even(light,skinny,n) {
+  const a=new Float32Array(4*n*n);
+  for(let i=0;i<n*n;i++) if(skinny[i]) {for(let c=0;c<3;c++) a[4*i+c]=light[4*i+c];a[4*i+3]=1;}
+  const soft=blur(a,n,4,Math.max(1,Math.round(n/14)),3);
+  for(let y=0;y<n;y++) for(let x=0;x<n;x++) {
+    const i=4*(y*n+x),j=4*(y*n+n-1-x);if(!(soft[i+3]>.02 && soft[j+3]>.02)) continue;
+    for(let c=0;c<3;c++) light[i+c]*=Math.max(.6,Math.min(1.7,((soft[j+c]/soft[j+3]+6)/(soft[i+c]/soft[i+3]+6))**.4));
+  }
+}
 // Hair casts a shadow on the skin beside it. The low tones there are raised towards those of the middle of the face, the
 // more the closer the hair is.
 function lift(light,near,skinny,uvs,n) {

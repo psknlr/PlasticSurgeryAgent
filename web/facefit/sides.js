@@ -462,15 +462,16 @@ export function colourBeside(views,bust,face,solids,tone,u) {
     const depth=[{positions:p,triangles:all},face,...solids].map(m=>depthMap(c,m.positions,m.triangles,w,h,1).data), own=depth[0].slice();
     for(const d of depth.slice(1)) for(let i=0;i<own.length;i++) if(d[i]<own[i]) own[i]=d[i];
     const cosAt=(q,m,i)=>{const x=eye[0]-q[3*i],y=eye[1]-q[3*i+1],z=eye[2]-q[3*i+2];return (x*m[3*i]+y*m[3*i+1]+z*m[3*i+2])/Math.hypot(x,y,z);};
-    const rates=[[],[],[]];
+    const rates=[0,1,2].map(()=>[[],[],[]]);           // over the whole face, its right half and its left
     for(let i=0;i<468;i++) {
       if(cosAt(face.positions,fN,i)<.45) continue;
       place(c,face.positions[3*i],face.positions[3*i+1],face.positions[3*i+2],at);
       const x=Math.round(at[0]),y=Math.round(at[1]);if(x<1||y<1||x>=w-1||y>=h-1||v.mask[y*w+x]>40||at[2]>own[y*w+x]+.3*u) continue;
-      const k=4*(y*w+x),t=tone(i);for(let r=0;r<3;r++) rates[r].push((t[r]*255+4)/(data[k+r]+4));
+      const k=4*(y*w+x),t=tone(i),half=face.positions[3*i]<0 ? 1 : 2;for(let r=0;r<3;r++) {const v=(t[r]*255+4)/(data[k+r]+4);rates[0][r].push(v);rates[half][r].push(v);}
     }
-    if(rates[0].length<40) continue;
-    const gain=rates.map(l=>l.sort((a,b)=>a-b)[l.length>>1]), usualCast=usual(v.picture,i=>depth[1][i]<Infinity && depth[1][i]<=depth[0][i]+.3*u && v.mask[i]<40);
+    if(rates[0][0].length<40) continue;
+    // The lamp is on one side: each half of the face says how its own side was lit.
+    const middle=rates.map(q=>q.map(l=>l.sort((a,b)=>a-b)[l.length>>1])), gain=[1,2].map(q=>rates[q][0].length<30 ? middle[0] : middle[q]), usualCast=usual(v.picture,i=>depth[1][i]<Infinity && depth[1][i]<=depth[0][i]+.3*u && v.mask[i]<40);
     looks.push({v,c,own,gain,cosAt,usualCast,data,w,h});
   }
   if(looks.length<5) return null;
@@ -487,8 +488,8 @@ export function colourBeside(views,bust,face,solids,tone,u) {
       if(own[o-5]===Infinity || own[o+5]===Infinity || own[o-4*w]===Infinity || own[o+4*w]===Infinity) continue;      // the background shines in
       if(at[2]>Math.max(own[o],own[o+1],own[o+w],own[o+w+1])+(ear ? .12 : .3)*u) continue;
       if(Math.max(v.mask[o],v.mask[o-2],v.mask[o+2],v.mask[o-2*w],v.mask[o+2*w])>(ear ? 110 : 70)) continue;
-      if(usualCast && cast(data,4*o,c2)>60 && Math.hypot(c2[0]-usualCast[0],c2[1]-usualCast[1])>OFF) continue;
-      const fx=at[0]-x,fy=at[1]-y,e=[0,1,2].map(r=>gain[r]*((1-fy)*((1-fx)*data[4*o+r]+fx*data[4*o+4+r])+fy*((1-fx)*data[4*(o+w)+r]+fx*data[4*(o+w)+4+r]))/255);
+      cast(data,4*o,c2);if(usualCast && (Math.hypot(c2[0]-usualCast[0],c2[1]-usualCast[1])>OFF || c2[0]<usualCast[0]-.03)) continue;   // a collar, or what is behind
+      const fx=at[0]-x,fy=at[1]-y,left=ease(-3.5,3.5,p[3*i]/u),e=[0,1,2].map(r=>(gain[0][r]*(1-left)+gain[1][r]*left)*((1-fy)*((1-fx)*data[4*o+r]+fx*data[4*o+4+r])+fy*((1-fx)*data[4*(o+w)+r]+fx*data[4*(o+w)+4+r]))/255);
       let g=cos**3;
       if(round) {const d=Math.hypot(e[0]-mean[4*i],e[1]-mean[4*i+1],e[2]-mean[4*i+2]);g/=1+(d/.09)**2;}
       for(let r=0;r<3;r++) sum[5*i+r]+=g*e[r];sum[5*i+3]+=g;sum[5*i+4]++;
@@ -498,8 +499,8 @@ export function colourBeside(views,bust,face,solids,tone,u) {
   return mean;
 }
 /** Lets the colours that were seen run on over a surface to where none were: how far they are from the `plain` ones is
- * carried on from corner to corner and fades slowly. ring: surface.js's; seen: [r,g,b,sure] by corner. */
-export function runOn(seen,plain,ring,rounds=260) {
+ * carried on from corner to corner and fades by `fade` at each. ring: surface.js's; seen: [r,g,b,sure] by corner. */
+export function runOn(seen,plain,ring,rounds=260,fade=.004,exact=.8) {
   const n=ring.start.length-1, rate=(i,r)=>Math.max(.3,Math.min(3,(seen[4*i+r]+.02)/(plain[3*i+r]+.02)));
   const known=Float32Array.from({length:3*n},(_,k)=>seen[4*(k/3|0)+3]>0 ? rate(k/3|0,k%3) : 1);let c=known.slice();
   for(let round=0;round<rounds;round++) {
@@ -507,11 +508,11 @@ export function runOn(seen,plain,ring,rounds=260) {
     for(let i=0;i<n;i++) {
       const w=6*seen[4*i+3];
       for(let r=0;r<3;r++) {let m=0;for(let a=ring.start[i];a<ring.start[i+1];a++) m+=ring.weight[a]*c[3*ring.index[a]+r];
-        next[3*i+r]=(w*known[3*i+r]+m+.004)/(w+1.004);}
+        next[3*i+r]=(w*known[3*i+r]+m+fade)/(w+1+fade);}
     }
     c=next;
   }
-  return c.map((v,k)=>{const i=k/3|0,w=seen[4*i+3];return Math.min(1,mix(v*(plain[k]+.02)-.02,seen[4*i+k%3],.8*w));});
+  return c.map((v,k)=>{const i=k/3|0,w=seen[4*i+3];return Math.min(1,mix(v*(plain[k]+.02)-.02,seen[4*i+k%3],exact*w));});
 }
 
 /** What wholeHead asks for: bends its joined plain head to what the views show. Returns null when they show nothing.
@@ -535,13 +536,26 @@ export function colourSides(views) {
   return (bust,face,solids,tone,u)=>{
     if(views.length<8) return;
     const seen=colourBeside(views,bust,face,solids,tone,u);if(!seen) return;
-    const n=bust.positions.length/3,{first,cover,dye,colors,seen:shaped}=bust, plain=Float32Array.from(colors);
+    const n=bust.positions.length/3,{first,cover,dye,deep,colors,seen:shaped}=bust, plain=Float32Array.from(colors);
     for(let i=0;i<n;i++) if(cover[i]>0) {                 // the skin under the dye is not known, and asks nobody
       const w=Math.min(.98,cover[i]);for(let r=0;r<3;r++) plain[3*i+r]=Math.max(0,(colors[3*i+r]-.72*w*dye[3*i+r])/(1-w));}
     // An ear whose shape was not found is not where the pictures show one.
     for(let i=first;i<n;i++) if(!(shaped[i]>0)) seen[4*i+3]=0;
-    for(let i=0;i<n;i++) if(cover[i]) cover[i]*=1-ease(.1,.6,seen[4*i+3]);   // bare skin was seen there
-    const done=runOn(seen,plain,neighbours({triangles:bust.all,n}));
+    for(let i=0;i<n;i++) if(cover[i]) cover[i]*=1-(1-deep[i])*ease(.1,.6,seen[4*i+3]);   // bare skin was seen there
+    const ring=neighbours({triangles:bust.all,n}), done=runOn(seen,plain,ring);
+    // Where it meets the face it takes the face's own tone, and gives that up over the next few centimetres.
+    const tones=Array.from({length:468},(_,j)=>tone(j)), meet=new Float32Array(4*n), here=new Float32Array(3*n);
+    for(let i=0;i<n;i++) {
+      for(let r=0;r<3;r++) here[3*i+r]=done[3*i+r];
+      if(i>=first || !(bust.under[i] || bust.away[i]<.8) || cover[i]>.3) continue;
+      let w=0;
+      for(let j=0;j<468;j++) {
+        const d=((face.positions[3*j]-bust.positions[3*i])**2+(face.positions[3*j+1]-bust.positions[3*i+1])**2+(face.positions[3*j+2]-bust.positions[3*i+2])**2)/(u*u);
+        if(d<6) {const e=Math.exp(-d/.9);w+=e;for(let r=0;r<3;r++) meet[4*i+r]+=e*tones[j][r];}
+      }
+      if(w>.05) {for(let r=0;r<3;r++) meet[4*i+r]/=w;meet[4*i+3]=1;}
+    }
+    done.set(runOn(meet,here,ring,60,.03,0));
     for(let i=0;i<n;i++) for(let r=0;r<3;r++) colors[3*i+r]=done[3*i+r]*(1-cover[i])+.72*cover[i]*dye[3*i+r];
   };
 }

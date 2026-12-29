@@ -328,10 +328,10 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
     thin[i]=.85*ease(-.2,3.2,inside(p[3*i],p[3*i+1],p[3*i+2]));
     uvs[2*i]=8.5*Math.abs(Math.atan2(x,z+5.7));uvs[2*i+1]=y;  // cm; the same from both sides, so no seam behind
   }
-  let joined=null, keep=t;
+  let joined=null, keep=t, deep=null;
   if(face) {
-    joined=join(moved,t,first,scalped.map((v,i)=>ease(-1.7,-.2,p[3*i+1]-along(HAIRLINE,degrees(p[3*i],p[3*i+2])))),
-      scalped.map((_,i)=>ease(1.2,3,inside(p[3*i],p[3*i+1],p[3*i+2]))),warp.size,face,hair);
+    deep=scalped.map((_,i)=>ease(1.2,3,inside(p[3*i],p[3*i+1],p[3*i+2]))*ease(5.5,7.5,p[3*i+1]));
+    joined=join(moved,t,first,scalped.map((v,i)=>ease(-1.7,-.2,p[3*i+1]-along(HAIRLINE,degrees(p[3*i],p[3*i+2])))), deep,warp.size,face,hair);
     moved=Float32Array.from(joined.bent);
     const {drop}=joined;
     keep=[];
@@ -372,7 +372,7 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
       colors[3*i+k]=mix(fold*c[k],own ? .72*joined.dye[3*i+k] : 0,own);
     }
   }
-  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
+  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,deep,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
 }
 /** Lets the hair's edge run down onto the skin, where skin is near, so that it does not end in a lip above it.
  * `hair`: {positions,normals,triangles}; the skins: [{positions,normals}]. Changes the hair in place. */
@@ -394,6 +394,29 @@ export function tuck(hair,skins,u) {
   const even=facing(moved,whole);
   p.set(moved);
   for(let i=0;i<n;i++) for(let k=0;k<3;k++) hair.normals[3*i+k]=even[3*one[i]+k];
+}
+/** Keeps the scalp clear of the hair over it, by a quarter of a centimetre where there is room: surfaces that touch show
+ * through one another. Moves the head's corners, not the hair's. */
+export function clear(bust,hair,u,room=.25) {
+  const {positions:p,first,drop,under}=bust, {positions:h,normals:up}=hair, plain=head().p, rim=openEdge(h,hair.triangles);
+  const to=finder(h,Array.from({length:h.length/3},(_,i)=>i),1*u), toRim=finder(h,Array.from({length:h.length/3},(_,i)=>i).filter(i=>rim.has(i)),1*u);let moved=0;
+  for(let pass=0;pass<3;pass++) for(let i=0;i<first;i++) {
+    if(drop?.[i] || under?.[i] || plain[3*i+1]<along(HAIRLINE,degrees(plain[3*i],plain[3*i+2]))-1.5) continue;
+    const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], j=to(x,y,z,3);if(j<0) continue;
+    toRim(x,y,z,2);
+    const want=room*ease(0,1,Math.min(9,toRim.d/u))*u;
+    // How far this place is under the hair, by the hair's corners round it.
+    let s=0,gap=0;const n=[0,0,0];
+    for(const q of to.near(x,y,z)) {
+      const e=Math.exp(-((h[3*q]-x)**2+(h[3*q+1]-y)**2+(h[3*q+2]-z)**2-to.d**2)/(.12*u*u));if(e<.02) continue;
+      s+=e;for(let k=0;k<3;k++) {n[k]+=e*up[3*q+k];gap+=e*(h[3*q+k]-p[3*i+k])*up[3*q+k];}
+    }
+    const l=Math.hypot(...n);if(!(l>.3*s)) continue;
+    gap/=s;if(gap>=want || gap<-1.6*u) continue;
+    for(let k=0;k<3;k++) p[3*i+k]-=(want-gap)*n[k]/l;
+    moved++;
+  }
+  return moved;
 }
 /** The face's soft tone at a landmark, from its texture (RGBA, `size` wide): f(index) => [r,g,b] in 0..1. */
 export const toneOf=(pixels,size,uvs)=>i=>{
@@ -421,7 +444,10 @@ export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},h
   bust.seen=sides ? sides.seen : new Float32Array(bust.positions.length/3);
   // And the colours that the views show there; where they show none, those beside run on.
   if(colour) try {colour(bust,{positions,triangles},hair ? [hair] : [],tone,warp.size);} catch { /* The plain tones stand. */ }
-  if(hair) tuck(hair,[bust,{positions,normals:vertexNormals(positions,triangles)}],warp.size);
+  if(hair) {
+    tuck(hair,[bust,{positions,normals:vertexNormals(positions,triangles)}],warp.size);
+    if(clear(bust,hair,warp.size)) bust.normals=facing(bust.positions,bust.all);
+  }
   return {...compact(bust,grain.span),grain,measured:sides?.measured||{left:false,right:false,neck:0}};
 }
 /** Carries what lies near a face along when the face is moved: f(the face's points now, the points to write). */
@@ -488,6 +514,16 @@ export function asMeasured(bust,warp,shape) {
     }
   }
   bust.seat=seat;
+  // The colours in the file are the person's own below the hairline; above it they are dyed, and the plain ones go on.
+  if(shape.colors) {
+    const own=new Float32Array(4*p.length/3), rate=[0,0,0];let all=0;
+    for(const [i,k] of seat) {
+      const w=i<bust.first ? ease(-1.7,-2.4,p[3*i+1]-along(HAIRLINE,degrees(p[3*i],p[3*i+2]))) : 1;
+      for(let r=0;r<3;r++) own[4*i+r]=shape.colors[3*k+r];own[4*i+3]=w;
+      if(w===1 && i<bust.first && p[3*i+1]>-4) {all++;for(let r=0;r<3;r++) rate[r]+=own[4*i+r]/Math.max(.01,mixed(bust.colors[3*i+r]));}
+    }
+    bust.own=own;bust.rate=rate.map(v=>all ? clamp(v/all,.5,1.6) : 1);
+  }
   for(let o=0;o<sum.length;o++) for(let r=0;r<3;r++) move[3*o+r]/=sum[o]+.5;
   const bent=(x,y,z,at)=>{
     warp(x,y,z,at);

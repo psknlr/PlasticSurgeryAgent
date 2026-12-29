@@ -99,7 +99,7 @@ export const STYLES={
     zones:[{has:(x,y,z,a,v)=>a>44 && a<66 && y<8 && v<.28,end:-5,ragged:4,body:.7,flip:[2.4,-14],inset:.8}],
     ties:[{at:[0,16.0,-8.2],has:()=>true,bun:3.7,way:[0,.97,-.22]}],color:"dark"},
 };
-export const COLORS={black:["自然黑",[.022,.019,.019]],dark:["深棕",[.056,.034,.025]],brown:["奶茶棕",[.185,.108,.068]],ash:["灰棕",[.098,.080,.070]],chestnut:["橘棕",[.120,.053,.029]],lavender:["薰衣草棕",[.128,.084,.098]]};
+export const COLORS={black:["自然黑",[.020,.0155,.0135]],dark:["深棕",[.056,.034,.025]],brown:["奶茶棕",[.185,.108,.068]],ash:["灰棕",[.094,.069,.053]],chestnut:["橘棕",[.120,.053,.029]],lavender:["薰衣草棕",[.124,.073,.074]]};
 
 // Hair that belongs to no fringe stays beside the face: half the width kept free, by height.
 const OPEN=[[-12,3.6],[-9,5.6],[-5,6.9],[0,7.5],[4,7.2],[6.2,5.6],[8,2.4],[9.2,0]];

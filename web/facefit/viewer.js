@@ -373,6 +373,8 @@ export async function showModel(element, glb, stats = {}) {
         clay: new T.MeshStandardMaterial({ color: 0xa08c7a, roughness: .9, side: T.DoubleSide }),
         coverage: new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
       };
+      // Where hair and scalp all but touch, the hair is in front.
+      for (const look of Object.values(looks)) Object.assign(look, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -8 });
       owned.push(...Object.values(looks));
       hair = { mesh: new T.Mesh(shape, looks.color), looks };
       shape.computeBoundingSphere();

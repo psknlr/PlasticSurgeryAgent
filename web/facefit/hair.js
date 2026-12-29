@@ -304,6 +304,19 @@ export function cutAlong(mesh,level) {
   }
   return {p:Float32Array.from(p),t:Uint32Array.from(t),from};
 }
+// Strips and tongues narrower than twice `wide` corners are errors along an outline, not hair: they are taken off.
+function opened(level,{start,index},wide) {
+  const n=level.length, walk=(front,depth)=>{
+    for(let d=1;front.length;d++) {
+      const next=[];for(const i of front) for(let a=start[i];a<start[i+1];a++) {const j=index[a];if(depth[j]<0) {depth[j]=d;next.push(j);}}
+      front=next;
+    }
+    return depth;
+  };
+  const from=test=>{const depth=new Int32Array(n).fill(-1),front=[];for(let i=0;i<n;i++) if(test(i)) {depth[i]=0;front.push(i);}return walk(front,depth);};
+  const deep=from(i=>!(level[i]>0)), core=from(i=>level[i]>0 && (deep[i]<0 || deep[i]>=wide));
+  for(let i=0;i<n;i++) if(level[i]>0 && !(core[i]>=0 && core[i]<wide)) level[i]=Math.min(level[i],core[i]===wide ? .02 : -.2);
+}
 function largest(mesh) {
   const n=mesh.p.length/3,root=Int32Array.from({length:n},(_,i)=>i),find=i=>{while(root[i]!==i) i=root[i]=root[root[i]];return i;};
   for(let q=0;q<mesh.t.length;q+=3) for(let a=1;a<3;a++) {
@@ -366,20 +379,30 @@ function paint(shell,views,lenses,cosines) {
     for(let v=0;v<few.length;v++) {const c=data[v][q]-.9*votes[v]/sum;if(c<least) {least=c;best=v;}}
     label[q]=best;
   }
+  // What none of these views shows is not smeared from an outline: it gets strands in this hair's own tone, from the crown down.
+  const bare=new Uint8Array(count);for(let q=0;q<count;q++) bare[q]=data[label[q]][q]>1.02 ? 1 : 0;
+  const {change:shades,tone}=evenLight(shell,views,lenses,cosines,few,label), swatch=bare.some(v=>v) ? strandsLike(views,few,tone) : null;
   const w=Math.max(...few.map(k=>views[k].picture.width)),h=Math.max(...few.map(k=>views[k].picture.height)),across=Math.min(4,few.length);
-  const width=across*w,height=Math.ceil(few.length/across)*h,pixels=new Uint8ClampedArray(4*width*height).fill(255);
-  const shades=evenLight(shell,views,lenses,cosines,few,label);
+  const width=across*w,height=Math.ceil((few.length+(swatch ? 1 : 0))/across)*h,pixels=new Uint8ClampedArray(4*width*height).fill(255);
   few.forEach((k,v)=>{
     const {picture,mask}=views[k],tile=spill(picture,mask);shades(v,tile);
     const x0=v%across*w,y0=Math.floor(v/across)*h;
     for(let y=0;y<picture.height;y++) pixels.set(tile.subarray(4*y*picture.width,4*(y+1)*picture.width),4*((y0+y)*width+x0));
   });
+  const S=swatch ? Math.min(swatch.size,w,h) : 0, sx=few.length%across*w,sy=Math.floor(few.length/across)*h;
+  if(swatch) for(let y=0;y<S;y++) pixels.set(swatch.pixels.subarray(4*y*swatch.size,4*(y*swatch.size+S)),4*((sy+y)*width+sx));
+  const fold=v=>{const m=((v%(2*S-4))+2*S-4)%(2*S-4);return 1+(m<S-2 ? m : 2*S-4-m);};      // back and forth across the piece
   const ids=new Map(),out=[],uvs=[],triangles=new Uint32Array(t.length),at=[0,0,0];
   for(let q=0;q<count;q++) for(let a=0;a<3;a++) {
-    const i=t[3*q+a],v=label[q],key=i*16+v;
+    const i=t[3*q+a],v=swatch && bare[q] ? 15 : label[q],key=i*16+v;
     let j=ids.get(key);
     if(j===undefined) {
       ids.set(key,j=out.length);out.push(i);
+      if(v===15) {
+        const x=p[3*i]-SKULL.centre[0],y=p[3*i+1]-SKULL.centre[1],z=p[3*i+2]-SKULL.centre[2], down=Math.acos(Math.max(-1,Math.min(1,y/(Math.hypot(x,y,z)||1)))), round=Math.atan2(x,z);
+        uvs.push((sx+fold(110*round*Math.sin(down))+.5)/width,(sy+fold(110*down)+.5)/height);
+        triangles[3*q+a]=j;continue;
+      }
       const {width:tw,height:th}=views[few[v]].picture;
       place(lenses[few[v]],p[3*i],p[3*i+1],p[3*i+2],at);
       uvs.push((v%across*w+Math.min(tw-1.5,Math.max(1,at[0]))+.5)/width,(Math.floor(v/across)*h+Math.min(th-1.5,Math.max(1,at[1]))+.5)/height);
@@ -419,8 +442,10 @@ function evenLight({p,t,from},views,lenses,cosines,few,label) {
     for(let i=0;i<n;i++) for(let c=0;c<4;c++) {let s=soft[4*i+c],m=1;for(let a=ring.start[i];a<ring.start[i+1];a++) {s+=soft[4*ring.index[a]+c];m++;}next[4*i+c]=s/m;}
     soft=next;
   }
-  return (v,tile)=>{
-    const {picture:{width,height}}=views[few[v]], w=Math.ceil(width/2),h=Math.ceil(height/2), gain=new Float32Array(4*w*h), own=tones[v];
+  // Hair is mostly of one colour: half of what is left between places is taken for light.
+  for(let i=0;i<n;i++) for(let c=0;c<3;c++) soft[4*i+c]=soft[4*i+3]*Math.sqrt(soft[4*i+c]/soft[4*i+3]*mean[c]/(mean[3]||1));
+  const change=(v,tile)=>{
+    const {picture:{width,height}}=views[few[v]], w=Math.ceil(width/2),h=Math.ceil(height/2), gain=new Float32Array(4*w*h), aim=new Float32Array(w*h), own=tones[v];
     // A view's own low tones where it does not see a corner well: from its neighbours.
     let near=own.slice();for(let i=0;i<n;i++) for(let c=0;c<3;c++) near[4*i+c]*=near[4*i+3];
     for(let r=0;r<10;r++) {
@@ -432,7 +457,7 @@ function evenLight({p,t,from},views,lenses,cosines,few,label) {
       const c=[0,1,2].map(a=>{
         const i=t[q+a];place(lenses[few[v]],p[3*i],p[3*i+1],p[3*i+2],at);
         const g=near[4*i+3]>1e-5 ? [0,1,2].map(k=>Math.max(.4,Math.min(2.5,(soft[4*i+k]/soft[4*i+3]+4)/(near[4*i+k]/near[4*i+3]+4)))) : [1,1,1];
-        return [at[0]/2,at[1]/2,...g];
+        return [at[0]/2,at[1]/2,...g,(.3*soft[4*i]+.59*soft[4*i+1]+.11*soft[4*i+2])/soft[4*i+3]];
       });
       const [A,B,C]=c,det=(B[0]-A[0])*(C[1]-A[1])-(C[0]-A[0])*(B[1]-A[1]);if(Math.abs(det)<1e-6) continue;
       const x0=Math.max(0,Math.floor(Math.min(A[0],B[0],C[0]))-1),x1=Math.min(w-1,Math.ceil(Math.max(A[0],B[0],C[0]))+1);
@@ -441,14 +466,45 @@ function evenLight({p,t,from},views,lenses,cosines,few,label) {
         const u=((x-A[0])*(C[1]-A[1])-(y-A[1])*(C[0]-A[0]))/det,z=((y-A[1])*(B[0]-A[0])-(x-A[0])*(B[1]-A[1]))/det;
         if(u<-.5||z<-.5||u+z>1.5) continue;
         const a=Math.max(0,Math.min(1,u)),b=Math.max(0,Math.min(1-a,z)),o=4*(y*w+x);
-        for(let k=0;k<3;k++) gain[o+k]+=(1-a-b)*A[2+k]+a*B[2+k]+b*C[2+k];gain[o+3]++;
+        for(let k=0;k<3;k++) gain[o+k]+=(1-a-b)*A[2+k]+a*B[2+k]+b*C[2+k];gain[o+3]++;aim[y*w+x]+=(1-a-b)*A[5]+a*B[5]+b*C[5];
       }
     }
     for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
       const o=4*((y>>1)*w+(x>>1)),i=4*(y*width+x);
-      if(gain[o+3]) for(let k=0;k<3;k++) tile[i+k]*=gain[o+k]/gain[o+3];
+      if(!gain[o+3]) continue;
+      for(let k=0;k<3;k++) tile[i+k]*=gain[o+k]/gain[o+3];
+      // Scalp that shines between the strands is far lighter than the hair: it is brought near the hair's own tone.
+      const want=aim[o/4]/gain[o+3]+6, much=(.3*tile[i]+.59*tile[i+1]+.11*tile[i+2]+6)/want;
+      if(much>1.7) {
+        const to=(1.7+.15*(much-1.7))/much, j=Math.min(1,(much-1.7)/.8);
+        for(let k=0;k<3;k++) tile[i+k]=tile[i+k]*to*(1-j)+j*mean[k]/mean[3]*(want/((.3*mean[0]+.59*mean[1]+.11*mean[2])/mean[3]+6))*(1.7+.15*(much-1.7));
+      }
     }
   };
+  return {change,tone:mean.map(v=>v/(mean[3]||1))};
+}
+// A square of strands in the hair's mean tone, as uneven as the hair in the views is, that repeats without a seam:
+// {pixels, size}. The same every time.
+function strandsLike(views,few,tone) {
+  const T=128, field=new Float32Array(T*T), mean=.3*tone[0]+.59*tone[1]+.11*tone[2];
+  let seed=7, wild=[];const random=()=>(seed=(seed*48271)%2147483647)/2147483647;
+  for(const [wide,long,much] of [[1,16,.5],[2,32,.6],[4,64,.45]]) {
+    const n=T/wide,m=T/long, grid=Float32Array.from({length:n*m},()=>2*random()-1);
+    for(let y=0;y<T;y++) for(let x=0;x<T;x++) {
+      const a=x/wide,b=y/long+.37*(a|0), i=a|0,j=b|0,f=a-i,g=b-j,s=g*g*(3-2*g), at=(p,q)=>grid[(q%m)*n+p%n];
+      field[y*T+x]+=much*((1-f)*((1-s)*at(i,j)+s*at(i,j+1))+f*((1-s)*at(i+1,j)+s*at(i+1,j+1)));
+    }
+  }
+  for(const k of few) {                                 // how much neighbouring pixels of hair differ
+    const {picture:{data,width,height},mask}=views[k];
+    for(let y=6;y<height-6;y+=9) for(let x=6;x<width-6;x+=9) {
+      const i=y*width+x;if(Math.min(mask[i-6],mask[i+6],mask[i-6*width],mask[i+6*width])<240) continue;
+      const l=o=>.3*data[4*o]+.59*data[4*o+1]+.11*data[4*o+2];wild.push(Math.abs(l(i)-l(i+3))/(l(i)+l(i+3)+12));
+    }
+  }
+  const rough=Math.max(.08,Math.min(.30,2*(wild.sort((a,b)=>a-b)[wild.length>>1]||.1))), pixels=new Uint8ClampedArray(4*T*T).fill(255);
+  for(let i=0;i<T*T;i++) for(let c=0;c<3;c++) pixels[4*i+c]=(tone[c]+.02*mean)*(1+rough*Math.max(-1,Math.min(1.4,1.3*field[i])));
+  return {pixels,size:T};
 }
 function spill({data,width,height},mask) {
   const out=new Uint8ClampedArray(data), sure=Uint8Array.from(mask,m=>m>215?1:0), known=new Uint8Array(mask.length);
@@ -543,6 +599,7 @@ export function growHair(face,views) {
     for(let i=0;i<n;i++) {let s=2*level[i],m=2;for(let a=ring.start[i];a<ring.start[i+1];a++) {s+=level[ring.index[a]];m++;}next[i]=s/m;}
     level=next;
   }
+  opened(level,ring,3);
   let shell=cutAlong(mesh,level);
   const {from:outer}=shell;
   shell=largest(shell);shell.from=shell.from.map(i=>outer[i]);

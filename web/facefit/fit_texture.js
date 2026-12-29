@@ -1,4 +1,4 @@
-import { dot, normals, project } from "./fit_geometry.js?v=style2";
+import { dot, normals, project } from "./fit_geometry.js?v=head1";
 
 // Use a bounded subset of the fitting views for texture.
 function sources(cams) {

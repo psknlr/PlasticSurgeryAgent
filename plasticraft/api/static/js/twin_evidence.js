@@ -60,6 +60,19 @@ export function parseTwinGlb(buf) {
       throw new Error("Invalid hair geometry");
     mesh.hair = hair;
   }
+  // Its generic head, ears and neck: colours at the corners times a small repeating picture of the skin's grain.
+  const third = json.meshes.find((m) => m.name === "head");
+  if (third) {
+    const p = third.primitives[0], a = p.attributes, m = json.materials[p.material];
+    const head = { positions: read(a.POSITION, 3), normals: read(a.NORMAL, 3), uvs: read(a.TEXCOORD_0, 2), colors: read(a.COLOR_0, 3),
+      indices: read(p.indices), albedo: image(m.pbrMetallicRoughness.baseColorTexture), grain: third.extras?.grain };
+    const count = head.positions.length / 3;
+    if (!count || head.uvs?.length !== 2 * count || head.normals?.length !== 3 * count || head.colors?.length !== 3 * count ||
+        !head.indices?.length || head.indices.length % 3 || head.indices.some((v) => v >= count) || !head.albedo || !(head.grain > 0) ||
+        ![head.positions, head.normals, head.uvs, head.colors].every((v) => v.every(Number.isFinite)))
+      throw new Error("Invalid head geometry");
+    mesh.head = head;
+  }
   return mesh;
 }
 

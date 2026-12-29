@@ -65,6 +65,15 @@ try {
     if(o.print) console.log("SHOT",name,(await send("Page.captureScreenshot",{format:"jpeg",quality:45})).data);
   };
   // Every hairstyle on this face: the time each takes, one of them on a slowed processor, and pictures from three sides.
+  // The whole head from three sides, with and without its hair, as it is and as plain clay.
+  const headShots=async way=>{
+    const press=q=>ask(`document.getElementById("model").shadowRoot.querySelector('${q}').click()`);
+    for(const [name,hair,mode] of [["own","own","color"],["clay","own","clay"],["bare","none","color"],["bareclay","none","clay"],["face","face","color"]]) {
+      await press(`[data-hair="${hair}"]`);await press(`[data-mode="${mode}"]`);await sleep(900);
+      for(const side of ["front","left45","left"]) {await press(`[data-view="${side}"]`);await sleep(350);await shot(`head_${way}_${name}_${side}.png`);}
+    }
+    await press('[data-hair="own"]');await press('[data-mode="color"]');await press('[data-view="front"]');
+  };
   const tryStyles=async()=>{
     const inside=code=>ask(`(()=>{const r=document.getElementById("model").shadowRoot, press=q=>r.querySelector(q).click();${code}})()`);
     const ids=await inside(`return [...r.querySelectorAll("#wigs button")].map(b=>b.dataset.hair)`), times={};
@@ -91,8 +100,9 @@ try {
     await send("Emulation.setCPUThrottlingRate",{rate:4});
     const slow=await wearing("topbun");
     await send("Emulation.setCPUThrottlingRate",{rate:1});
-    await inside(`press('[data-hair="own"],[data-hair="none"]');press('[data-view="front"]')`);
+    await inside(`press('[data-hair="face"]');press('[data-view="front"]')`);await sleep(300);
     const left=await inside(`return r.querySelector("#wigNote").textContent+r.querySelector("#tints").hidden`);
+    await inside(`press('[data-hair="own"],[data-hair="none"]')`);
     if(left!=="true") wrong++;
     const all=Object.values(times).sort((a,b)=>a-b);
     console.log(JSON.stringify({styles:ids.length,milliseconds:{median:all[all.length>>1],most:all.at(-1),fourTimesSlower:slow}}));
@@ -102,13 +112,13 @@ try {
   for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
-  for(const way of ["file","live","fast"]) {              // fast: the file again, in the quicker mode
+  for(const way of ["file","live","fast","finest"]) {     // the last two: the file again, in the other modes
     const from=complaints.length;
     try {
       await send("Page.navigate",{url:home});
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
       if(way==="file") await shot("browser_page.png");
-      if(way==="fast") await ask(`document.getElementById("sweepFast").click()`);
+      await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest"}[way]||"sweepDense"}").click()`);
       const start=Date.now();
       await ask(`document.getElementById("${way==="live"?"sweepRecord":"sweepImport"}").click()`);
       await ask(`(()=>{const a=document.getElementById("agree");a.checked=true;a.onchange();document.getElementById("yes").click();})()`);
@@ -147,13 +157,14 @@ try {
         await ask(`document.getElementById("model").shadowRoot.querySelector('[data-view="left45"]').click()`);
         await sleep(400);await shot(`browser_${way}_hair.png`);
       }
+      if(o.hair && way==="file") await headShots(way);
       if(o.styles && way==="file") failed+=await tryStyles();
       const refined=/skin detail/.test(mesh.extras.geometry);
       console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,hair:Math.round(100*seenHair)/100,preview:!failedPreview}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
-      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60), bald=o.hair && !(seenHair>.3);
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !(seenHair>.3), headless=!mesh.head;
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
-      if(!refined || few || bald || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,seenHair,failedPreview,errors});}
+      if(!refined || few || bald || headless || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,seenHair,headless,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
   }
   if(outside.length) {failed++;console.error("requests beyond reading this site:",outside);}

@@ -2,7 +2,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createSweep,coverage,schedule,between,FAST,DENSE} from "../../web/facefit/sweep.js";
+import {createSweep,coverage,schedule,between,FAST,DENSE,FINEST} from "../../web/facefit/sweep.js";
 import {separation} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {createSweepPanel,advice} from "../../web/facefit/sweep_panel.js";
@@ -221,6 +221,26 @@ test("81 images is the default, the quick mode is one press away, and neither ch
   waiting.el.sweepRecord.onclick();await flush();
   assert.equal(waiting.el.sweepDense.disabled && waiting.el.sweepFast.disabled,true);
   waiting.el.sweepStop.onclick();waiting.release();
+});
+
+const turnSlowly=()=>Array.from({length:420},(_,i)=>{
+  const s=i/420, yaw=s<.8 ? 64*Math.sin(2*Math.PI*s/.8) : 0, pitch=s<.8 ? 0 : 15*Math.sin(2*Math.PI*(s-.8)/.2);
+  return {...view(yaw,pitch),time:1000*i/15};
+});
+test("162 images on request, and from the start on a computer with enough memory",async t=>{
+  const {el,log,choose}=panel(t);
+  el.sweepFinest.onclick();
+  assert.deepEqual([el.sweepFinest,el.sweepDense,el.sweepFast].map(b=>b.attrs["aria-pressed"]),["true","false","false"]);
+  assert.match(el.sweepHint.textContent,/两倍/);
+  choose({size:1e6});await flush();
+  assert.deepEqual(log.plan,FINEST);
+  assert.equal(FINEST.most,162);
+  // Slow turning there and back gives them all, and none twice.
+  const path=turnSlowly(), sweep=createSweep(FINEST);
+  for(const v of path) sweep.offer(v);
+  assert.ok(sweep.frames().length>=150,String(sweep.frames().length));
+  globalThis.matchMedia=()=>({matches:true});t.after(()=>delete globalThis.matchMedia);
+  assert.equal(panel(t).el.sweepFinest.attrs["aria-pressed"],"true");
 });
 
 test("stopping releases the camera and a late result changes nothing",async t=>{

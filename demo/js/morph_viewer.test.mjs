@@ -7,7 +7,7 @@ import * as T from "../../plasticraft/api/static/vendor/three/three.min.js";
 // against the source assets for tests, without downloading the browser runtime.
 const assets = new URL("../../plasticraft/api/static/", import.meta.url);
 const viewer = readFileSync(new URL("../../web/facefit/viewer.js", import.meta.url), "utf8")
-  .replaceAll('from "../', 'from "' + assets.href);
+  .replaceAll('from "../', 'from "' + assets.href).replaceAll('from "./', 'from "' + new URL("../../web/facefit/", import.meta.url).href);
 const { createMorph, shapeObj } = await import("data:text/javascript;base64," + Buffer.from(viewer).toString("base64"));
 
 function fixture() {

@@ -1,0 +1,422 @@
+// A plain head for a fitted face: skull, ears and neck from a few numbers, moved to the face, joined to its edge and
+// coloured from its skin. No picture shows what is behind that edge well enough to measure, so this part is a stand-in
+// for every person, kept apart from the reconstruction. The styles (styles.js) grow on the same head.
+//
+// Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
+import {surfaceNets,facing} from "./hair.js?v=head1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=head1";
+
+export const clamp=(v,a,b)=>v<a?a:v>b?b:v, mix=(a,b,t)=>a+t*(b-a);
+export const ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
+export const along=(knots,x)=>{
+  if(x<=knots[0][0]) return knots[0][1];
+  for(let i=1;i<knots.length;i++) if(x<=knots[i][0]) {
+    const [a,u]=knots[i-1],[b,v]=knots[i];return mix(u,v,(x-a)/(b-a));
+  }
+  return knots.at(-1)[1];
+};
+
+// ---- the stand-in head ------------------------------------------------------------------------------------------
+const egg=(x,y,z,c,r)=>{
+  const a=(x-c[0])/r[0],b=(y-c[1])/r[1],d=(z-c[2])/r[2],k=Math.hypot(a,b,d);
+  return k*(k-1)/(Math.hypot(a/r[0],b/r[1],d/r[2])||1e-6);
+};
+const blend=(a,b,k)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25;};
+/** Signed distance to the skin of a plain head without ears or nose, on the template's scale. */
+export function skin(x,y,z) {
+  const skull=egg(x,y,z,[0,6.1,-5.7],[8.35,9.35,10.7]);
+  const jaw=blend(egg(x,y,z,[0,-.6,-2.2],[7.55,8.1,6.6]),egg(x,y,z,[0,-6.4,1.7],[4.2,3.35,3.7]),1.6);
+  const t=clamp((-3-y)/16,0,1), neck=Math.hypot(x,(z+8+1.6*t)*.92)-mix(5.7,6.3,t*t);
+  return blend(blend(skull,jaw,3),-blend(-neck,-(y+1),3.5),2.6);
+}
+// The ear's own frame: `a` away from the head, `b` up, `c` towards the face. It is turned out towards the back.
+const earFrame=(x,y,z)=>{const c=z+5.6-.16*(y-1);return [Math.abs(x)-8.35+.32*c,y-1.0-.10*c,c];};
+/** A plain egg round the ear, for hair to go around. */
+export const ear=(x,y,z)=>{const [a,b,c]=earFrame(x,y,z);return egg(a,b,c,[0,0,0],[1.0,3.0,1.8]);};
+// The ear itself: a thin bowl with a rolled rim, the fold inside it, the hollow, the two knobs at it and the lobe.
+const ringAt=(turn,size,lift)=>{
+  const c=Math.cos(turn),b=Math.sin(turn);return [lift,.25+size*2.75*b,size*(1.62+.22*b)*c];};
+const path=(from,to,n,size,lift)=>Array.from({length:n+1},(_,i)=>ringAt((from+(to-from)*i/n)*Math.PI/180,typeof size==="function" ? size(i/n) : size,lift));
+const HELIX=[[-.15,-.35,.55],[.05,.05,1.0],...path(12,232,13,.93,.24)], FOLD=path(72,262,8,k=>.60-.05*Math.sin(Math.PI*k),.10);
+const tube=(line,thick,a,b,c)=>{
+  let best=Infinity;
+  for(let i=1;i<line.length;i++) {
+    const p=line[i-1],q=line[i],u=q[0]-p[0],v=q[1]-p[1],w=q[2]-p[2];
+    const t=clamp(((a-p[0])*u+(b-p[1])*v+(c-p[2])*w)/(u*u+v*v+w*w),0,1);
+    best=Math.min(best,(a-p[0]-t*u)**2+(b-p[1]-t*v)**2+(c-p[2]-t*w)**2);
+  }
+  return Math.sqrt(best)-thick;
+};
+const auricle=(x,y,z)=>{
+  const [a,b,c]=earFrame(x,y,z), h=(b-.25)/2.75, r=Math.hypot(h,c/(1.62+.22*clamp(h,-1,1)));
+  const bowl=-blend(-(Math.abs(a+.22-.30*r*r)-.13),-(r-1)*1.7,.3);
+  let d=blend(bowl,tube(HELIX,.23,a,b,c),.22);
+  d=blend(d,tube(FOLD,.22,a,b,c),.35);
+  d=blend(d,egg(a,b,c,[.0,-2.15,.35],[.30,.95,.85]),.5);                                      // lobe
+  d=blend(d,egg(a,b,c,[.02,-.55,1.42],[.30,.50,.34]),.3);                                       // the knob in front
+  d=blend(d,egg(a,b,c,[.05,-1.38,.30],[.26,.30,.42]),.25);                                      // and the one below
+  d=-blend(-d,egg(a,b,c,[.22,-.45,.42],[.62,.88,.80]),.18);                                     // the hollow
+  return blend(d,egg(a,b,c,[-1.05,-.1,.1],[1.05,1.9,1.15]),.5);                                  // what it grows from
+};
+export const slope=(x,y,z,out)=>{
+  const h=.05,a=skin(x+h,y,z)-skin(x-h,y,z),b=skin(x,y+h,z)-skin(x,y-h,z),c=skin(x,y,z+h)-skin(x,y,z-h),n=Math.hypot(a,b,c)||1;
+  out[0]=a/n;out[1]=b/n;out[2]=c/n;return out;
+};
+const FLOOR=-15.5;
+let bald=null;
+const solid=(f,low,cell,n)=>{
+  const field=new Float32Array(n[0]*n[1]*n[2]);
+  for(let k=0,i=0;k<n[2];k++) for(let j=0;j<n[1];j++) for(let h=0;h<n[0];h++,i++)
+    field[i]=.5-clamp(f(low[0]+h*cell,low[1]+j*cell,low[2]+k*cell)*.21/cell,-1,1);
+  const {p,t}=surfaceNets(field,n);
+  for(let i=0;i<p.length;i++) p[i]=low[i%3]+cell*p[i];
+  return {p,t};
+};
+/** The stand-in head as a mesh, made once: {p, t, n, shade (light that reaches a corner), first (index of the ears)}.
+ * The ears are finer pieces that end just under the skin they grow from. */
+export function head() {
+  if(bald) return bald;
+  const plain=solid((x,y,z)=>Math.max(skin(x,y,z),FLOOR-y),[-11.2,-16.4,-17.6],.42,[54,80,63]), first=plain.p.length/3;
+  const whole=(x,y,z)=>blend(skin(x,y,z),auricle(x,y,z),.35), left=solid(whole,[5.6,-3.0,-9.0],.15,[36,58,46]);
+  const out=[], seat=new Int32Array(left.p.length/3).fill(-1), p=Array.from(plain.p), t=Array.from(plain.t), shade=new Array(first).fill(1);
+  const stands=i=>out[i]??=skin(left.p[3*i],left.p[3*i+1],left.p[3*i+2]);
+  const keep=[];
+  for(let q=0;q<left.t.length;q+=3) if([0,1,2].some(k=>stands(left.t[q+k])>.012)) keep.push(left.t[q],left.t[q+1],left.t[q+2]);
+  const g=[0,0,0], used=[];
+  for(const i of keep) if(seat[i]<0) {
+    seat[i]=used.length;used.push(i);
+    let [x,y,z]=[left.p[3*i],left.p[3*i+1],left.p[3*i+2]];
+    const h=.05;
+    for(const [k,[u,v,w]] of [[1,0,0],[0,1,0],[0,0,1]].entries()) g[k]=whole(x+h*u,y+h*v,z+h*w)-whole(x-h*u,y-h*v,z-h*w);
+    const l=Math.hypot(...g)||1;
+    // Folds see less of the sky: how much closer the surface is, a step out, than on an open one.
+    let open=0;for(const r of [.25,.55,.95]) open+=clamp(whole(x+r*g[0]/l,y+r*g[1]/l,z+r*g[2]/l)/r,0,1)/3;
+    shade.push(mix(.60,1.03,ease(.15,1,open)));
+    const sink=ease(.10,0,stands(i))*.03;
+    p.push(x-sink*g[0]/l,y-sink*g[1]/l,z-sink*g[2]/l);
+  }
+  const lit=shade.slice(first);
+  for(const i of used) p.push(-p[3*(first+seat[i])],p[3*(first+seat[i])+1],p[3*(first+seat[i])+2]);
+  shade.push(...lit);
+  for(let q=0;q<keep.length;q+=3) t.push(first+seat[keep[q]],first+seat[keep[q+1]],first+seat[keep[q+2]]);
+  for(let q=0;q<keep.length;q+=3) t.push(...[0,2,1].map(k=>first+used.length+seat[keep[q+k]]));
+  const P=Float32Array.from(p),T=Uint32Array.from(t);
+  return bald={p:P,t:T,n:facing(P,T),shade:Float32Array.from(shade),first};
+}
+
+// ---- from the template's head to this face --------------------------------------------------------------------------
+export const RIM=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+const BROW=[9,151,108,337,69,299,104,333,68,298,71,301,107,336,105,334,63,293,70,300];
+/** `model`: the template's 468 points; `points`: the same points of the fitted face, in any units and place. */
+export function fitHead(model,points) {
+  const ids=[...RIM,...BROW], m=ids.length, mean=q=>[0,1,2].map(k=>ids.reduce((s,i)=>s+q[3*i+k],0)/m);
+  const a=mean(model),b=mean(points);
+  // Its own width, height and depth, and the lean of the whole.
+  const S=[0,1,2].map(r=>[0,1,2].map(c=>ids.reduce((s,i)=>s+(model[3*i+r]-a[r])*(model[3*i+c]-a[c]),0)));
+  const Q=[0,1,2].map(r=>[0,1,2].map(c=>ids.reduce((s,i)=>s+(points[3*i+r]-b[r])*(model[3*i+c]-a[c]),0)));
+  // Diagonal: a sheared head would lean its hair. Sizes stay near one another, since a face says little of its skull.
+  const own=[0,1,2].map(k=>Q[k][k]/S[k][k]), even=Math.cbrt(own[0]*own[1]*own[2]);
+  const size=own.map(v=>even*clamp(v/even,.9,1.1));
+  const at=[0,1,2], place=(x,y,z,k)=>b[k]+size[k]*([x,y,z][k]-a[k]);
+  // What is left at the rim and brow is passed on to what lies near it.
+  const from=new Float32Array(3*m),left=new Float32Array(3*m),g=[0,0,0];
+  ids.forEach((i,q)=>{
+    let x=model[3*i],y=model[3*i+1],z=model[3*i+2];
+    for(let s=0;s<4;s++) {const d=skin(x,y,z);slope(x,y,z,g);x-=d*g[0];y-=d*g[1];z-=d*g[2];}
+    from.set([x,y,z],3*q);for(const k of at) left[3*q+k]=points[3*i+k]-place(x,y,z,k);
+  });
+  const R=2*2.1**2, FAR=Math.exp(-60/R);
+  return Object.assign((x,y,z,out)=>{
+    let s=.05,u=0,v=0,w=0;
+    for(let q=0;q<m;q++) {
+      const d=(x-from[3*q])**2+(y-from[3*q+1])**2+(z-from[3*q+2])**2;
+      if(d>60) continue;
+      const e=Math.exp(-d/R)-FAR;s+=e;u+=e*left[3*q];v+=e*left[3*q+1];w+=e*left[3*q+2];
+    }
+    out[0]=place(x,y,z,0)+u/s;out[1]=place(x,y,z,1)+v/s;out[2]=place(x,y,z,2)+w/s;return out;
+  },{size:even});
+}
+
+// ---- joined to a face --------------------------------------------------------------------------------------------------
+/** The corners of a surface's open edge. */
+export function edgeOf(triangles) {
+  const count=new Map(), n=triangles.reduce((a,b)=>Math.max(a,b),0)+1;
+  for(let q=0;q<triangles.length;q+=3) for(let k=0;k<3;k++) {
+    const a=triangles[q+k],b=triangles[q+(k+1)%3],key=Math.min(a,b)*n+Math.max(a,b);
+    count.set(key,(count.get(key)||0)+1);
+  }
+  const out=new Set();
+  for(const [key,c] of count) if(c===1) {out.add(Math.floor(key/n));out.add(key%n);}
+  return [...out];
+}
+/** Finds the nearest of some points quickly: a search in boxes. Returns f(x,y,z) => index, with f.d the distance. */
+function finder(p,ids,cell) {
+  const key=(a,b,c)=>((a+512)*1024+b+512)*1024+c+512, bins=new Map(), at=v=>Math.floor(v/cell);
+  for(const i of ids) {const k=key(at(p[3*i]),at(p[3*i+1]),at(p[3*i+2]));bins.has(k) ? bins.get(k).push(i) : bins.set(k,[i]);}
+  const f=(x,y,z,far=6)=>{
+    const a=at(x),b=at(y),c=at(z);let best=Infinity,who=-1;
+    for(let r=0;r<=far;r++) {
+      if(best<=((r-1)*cell)**2 && r) break;
+      for(let u=-r;u<=r;u++) for(let v=-r;v<=r;v++) for(let w=-r;w<=r;w+=Math.max(Math.abs(u),Math.abs(v))===r || !r ? 1 : 2*r)
+        for(const i of bins.get(key(a+u,b+v,c+w))||[]) {
+          const d=(p[3*i]-x)**2+(p[3*i+1]-y)**2+(p[3*i+2]-z)**2;if(d<best) {best=d;who=i;}
+        }
+    }
+    f.d=Math.sqrt(best);return who;
+  };
+  f.near=(x,y,z)=>{const out=[];for(let u=-1;u<2;u++) for(let v=-1;v<2;v++) for(let w=-1;w<2;w++) out.push(...bins.get(key(at(x)+u,at(y)+v,at(z)+w))||[]);return out;};
+  return f;
+}
+/** How opaque the face is towards its edge, 0..1 by vertex: over the last `width` it gives way to the head under it. */
+export function edgeFade(positions,triangles,width) {
+  const edge=finder(positions,edgeOf(triangles),width);
+  return Float32Array.from({length:positions.length/3},(_,i)=>{
+    edge(positions[3*i],positions[3*i+1],positions[3*i+2],2);return ease(.05,1,Math.min(edge.d/width,1));});
+}
+
+const BAND=1.5, UNDER=.03, REACH=6;                   // overlap with the face, its depth there, how far it is bent to fit
+/** Bends the head so that it runs on from the face, and stays under the person's own hair. */
+function join(p,t,first,scalps,u,face,hair) {
+  const n=p.length/3, rest=Float64Array.from(p), aim=rest.slice(), weight=new Float64Array(n), drop=new Uint8Array(n), under=new Uint8Array(n);
+  const v=face.positions, many=v.length/3, skinN=vertexNormals(v,face.triangles), edge=edgeOf(face.triangles);
+  const toEdge=finder(v,edge,u);
+  const depth=Float32Array.from({length:many},(_,i)=>{toEdge(v[3*i],v[3*i+1],v[3*i+2],2);return Math.min(9,toEdge.d/u);});
+  const toFace=finder(v,Array.from({length:many},(_,i)=>i),1.2*u), fromEdge=finder(v,edge,3.2*u);
+  const nearFace=new Int32Array(n).fill(-1), away=new Float32Array(n);
+  for(let i=0;i<n;i++) {
+    const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], f=toFace(x,y,z,3);
+    fromEdge(x,y,z,2);away[i]=Math.min(9,fromEdge.d/u);
+    if(i<first && f>=0 && depth[f]>.2) {
+      under[i]=1;
+      if(depth[f]>BAND+.3) {drop[i]=1;continue;}
+      const q=3*f;
+      const off=(x-v[q])*skinN[q]+(y-v[q+1])*skinN[q+1]+(z-v[q+2])*skinN[q+2]+UNDER*u;
+      for(let k=0;k<3;k++) aim[3*i+k]=p[3*i+k]-off*skinN[q+k];
+      weight[i]=1;nearFace[i]=f;
+    } else weight[i]=.5*ease(.35*REACH,REACH,away[i])**2;
+  }
+  const cover=new Float32Array(n), dye=new Float32Array(3*n);
+  if(hair) {
+    const h=hair.positions, toHair=finder(h,Array.from({length:h.length/3},(_,j)=>j),1.5*u);
+    for(let i=0;i<n;i++) if(!drop[i]) {
+      const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], j=toHair(x,y,z,2), near=toHair.near(x,y,z), d=toHair.d;
+      if(!near.length) continue;
+      cover[i]=ease(1.35,.35,d/u)*scalps[i];
+      let s=0;
+      for(const q of near) {const w=Math.exp(-((h[3*q]-p[3*i])**2+(h[3*q+1]-p[3*i+1])**2+(h[3*q+2]-p[3*i+2])**2)/(u*u));
+        s+=w;for(let k=0;k<3;k++) dye[3*i+k]+=w*hair.colors[3*q+k];}
+      for(let k=0;k<3;k++) dye[3*i+k]/=s||1;
+      const out=[0,1,2].reduce((q,k)=>q+(p[3*i+k]-h[3*j+k])*hair.normals[3*j+k],0)/u+.3;
+      if(out>0 && out<3 && !under[i] && i<first && scalps[i]>.5) {
+        for(let k=0;k<3;k++) aim[3*i+k]=p[3*i+k]-out*u*hair.normals[3*j+k];
+        weight[i]=1;
+      }
+    }
+  }
+  const shift=new Float64Array(3*n), zero=new Float64Array(3*n), ring=neighbours({triangles:t,n});
+  for(let i=0;i<shift.length;i++) shift[i]=aim[i]-rest[i];
+  const bent=follow(shift,zero,zero,new Float64Array(n),weight,ring,40,1,120,1);
+  // An ear goes where the skin round it went.
+  const round=[];
+  const toEar=finder(p,Array.from({length:n-first},(_,i)=>first+i),1.5*u);
+  for(let i=0;i<first;i++) if(!drop[i] && toEar(p[3*i],p[3*i+1],p[3*i+2],2)>=0 && toEar.d<2*u) round.push(i);
+  for(let i=first;i<n;i++) {
+    let s=1e-9;const m=[0,0,0];
+    for(const q of round) {
+      const d=((p[3*i]-p[3*q])**2+(p[3*i+1]-p[3*q+1])**2+(p[3*i+2]-p[3*q+2])**2)/(u*u);
+      if(d<16) {const w=Math.exp(-d/.8);s+=w;for(let k=0;k<3;k++) m[k]+=w*bent[3*q+k];}
+    }
+    for(let k=0;k<3;k++) bent[3*i+k]=m[k]/s;
+  }
+  for(let i=0;i<bent.length;i++) bent[i]+=rest[i];
+  // Where it lies under the face it has to stay there, whatever its neighbours want.
+  for(let i=0;i<n;i++) if(nearFace[i]>=0) for(let k=0;k<3;k++) bent[3*i+k]=.15*bent[3*i+k]+.85*aim[3*i+k];
+  return {bent,drop,away,cover,dye,under};
+}
+
+const TILE=128, LEVEL=228;                              // the grain picture's width, and the grey that changes nothing
+/** The fine grain of this face's skin, as a picture that repeats by mirroring: `pixels` is the face's texture (RGBA,
+ * `size` wide), `uvs` and `points` belong to the landmarks. Taken where the skin is plainest. Also its width, cm. */
+export function skinGrain(pixels,size,uvs,points) {
+  const m=TILE+48, spots=[151,9,50,280,205,425,101,330,117,346], at=(x,y)=>{
+    const o=4*(clamp(y,0,size-1)*size+clamp(x,0,size-1));return .3*pixels[o]+.59*pixels[o+1]+.11*pixels[o+2];};
+  let best=null;
+  for(const i of spots) {
+    const x0=Math.round(uvs[2*i]*size-m/2),y0=Math.round(uvs[2*i+1]*size-m/2), g=new Float32Array(m*m);
+    for(let y=0;y<m;y++) for(let x=0;x<m;x++) g[y*m+x]=at(x0+x,y0+y);
+    let soft=g.slice();
+    for(let r=0;r<3;r++) for(const step of [1,m]) {
+      const s=soft.slice(),R=6;
+      for(let a=0;a<m;a++) {
+        const o=a*(step===1 ? m : 1);let sum=0;
+        const v=k=>s[o+step*clamp(k,0,m-1)];
+        for(let k=-R;k<=R;k++) sum+=v(k);
+        for(let k=0;k<m;k++) {soft[o+step*k]=sum/(2*R+1);sum+=v(k+R+1)-v(k-R);}
+      }
+    }
+    const tile=new Float32Array(TILE*TILE);
+    let wild=0;
+    for(let y=0;y<TILE;y++) for(let x=0;x<TILE;x++) {
+      const o=(y+24)*m+x+24, r=g[o]/Math.max(1,soft[o])-1;
+      tile[y*TILE+x]=r;wild+=Math.max(0,Math.abs(r)-.05);
+    }
+    if(!best || wild<best.wild) best={wild,tile,i};
+  }
+  const out=new Uint8ClampedArray(4*TILE*TILE);
+  best.tile.forEach((r,o)=>{for(let k=0;k<3;k++) out[4*o+k]=LEVEL*(1+clamp(r,-.1,.1));out[4*o+3]=255;});
+  // How many centimetres the piece is wide: from the landmarks around it.
+  let cm=0,px=0;
+  for(let j=0;j<468;j++) {
+    const a=Math.hypot(uvs[2*j]-uvs[2*best.i],uvs[2*j+1]-uvs[2*best.i+1])*size;
+    if(j!==best.i && a<90) {px+=a;cm+=Math.hypot(...[0,1,2].map(k=>points[3*j+k]-points[3*best.i+k]));}
+  }
+  return {pixels:out,size:TILE,width:TILE*cm/(px||1)};
+}
+const linear=v=>v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
+
+/** The stand-in head on this face. `tone(point index)` gives the face's colour at a landmark, [r,g,b] in 0..1.
+ * `face`: {positions,triangles}, the fitted surface in the warp's units, to be joined to its edge; `hair`: {positions,
+ * normals,colors}, the person's own, to stay under and to shade the scalp with. */
+export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
+  const {p,t,n,shade,first}=head(), count=p.length/3, at=[0,0,0], colors=new Float32Array(p.length);
+  let moved=new Float32Array(p.length);
+  const rim=RIM.map(i=>[model[3*i],model[3*i+1],model[3*i+2]]);
+  const middle=(list,q=.5)=>[0,1,2].map(k=>list.map(c=>c[k]).sort((a,b)=>a-b)[list.length*q|0]);
+  // The rim itself is seen at a slant and often has hair on it, so its tone is taken a little further in.
+  const paint=rim.map(r=>middle(Array.from({length:468},(_,j)=>j).filter(j=>{
+    const d=Math.hypot(model[3*j]-r[0],model[3*j+1]-r[1],model[3*j+2]-r[2]);return d>1.2 && d<3.5;}).map(tone)));
+  // Elsewhere the skin is as on the cheeks and the forehead, not as in the shadow under the jaw or in a beard.
+  const usual=middle([151,9,108,337,50,280,101,330,117,346,118,347].map(tone)), scalped=new Float32Array(count), thin=new Float32Array(count), uvs=new Float32Array(2*count);
+  for(let i=0;i<count;i++) {
+    let [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]];
+    x-=.04*n[3*i];y-=.04*n[3*i+1];z-=.04*n[3*i+2];
+    warp(x,y,z,at);moved.set(at,3*i);
+    scalped[i]=scalp(p[3*i],p[3*i+1],p[3*i+2]);
+    thin[i]=.85*ease(-.2,3.2,inside(p[3*i],p[3*i+1],p[3*i+2]));
+    uvs[2*i]=8.5*Math.abs(Math.atan2(x,z+5.7));uvs[2*i+1]=y;  // cm; the same from both sides, so no seam behind
+  }
+  let joined=null, keep=t;
+  if(face) {
+    joined=join(moved,t,first,scalped.map((v,i)=>ease(-1.7,-.2,p[3*i+1]-along(HAIRLINE,degrees(p[3*i],p[3*i+2])))),warp.size,face,hair);
+    moved=Float32Array.from(joined.bent);
+    const {drop}=joined;
+    keep=[];
+    for(let q=0;q<t.length;q+=3) if(!drop[t[q]] && !drop[t[q+1]] && !drop[t[q+2]]) keep.push(t[q],t[q+1],t[q+2]);
+    keep=Uint32Array.from(keep);
+  }
+  // Close to the face its own tone goes on: that of the nearest skin a little way in from its edge.
+  const inner=[];
+  if(face) {
+    const edge=new Set(RIM);
+    for(let j=0;j<468;j++) {
+      const d=Math.min(...rim.map(r=>Math.hypot(model[3*j]-r[0],model[3*j+1]-r[1],model[3*j+2]-r[2])));
+      if(!edge.has(j) && d>.9 && d<3.2) inner.push([face.positions[3*j],face.positions[3*j+1],face.positions[3*j+2],...tone(j)]);
+    }
+  }
+  for(let i=0;i<count;i++) {
+    const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]];
+    let s=.35, c=usual.map(v=>.35*v);
+    rim.forEach((r,q)=>{
+      const e=Math.exp(-((x-r[0])**2+(y-r[1])**2+(z-r[2])**2)/9);s+=e;for(let k=0;k<3;k++) c[k]+=e*paint[q][k];
+    });
+    c=c.map(v=>v/s);
+    const close=joined ? joined.under[i] ? 1 : ease(2.6,0,joined.away[i]) : 0;
+    if(close>0 && inner.length) {
+      let w=1e-9;const m=[0,0,0];
+      for(const q of inner) {
+        const e=Math.exp(-((moved[3*i]-q[0])**2+(moved[3*i+1]-q[1])**2+(moved[3*i+2]-q[2])**2)/(1.3*warp.size)**2);
+        w+=e;for(let k=0;k<3;k++) m[k]+=e*q[3+k];
+      }
+      if(w>1e-6) c=c.map((v,k)=>mix(v,m[k]/w,close));
+    }
+    // The face's own light goes over into a plain one away from it.
+    const plain=.90+.08*clamp(.45*n[3*i+1]+.6*n[3*i+2]+.4,0,1)-.13*ease(-7,-10,y)*ease(-9,-3,z);
+    const light=joined ? mix(1,plain,joined.under[i] ? 0 : ease(.2,4,joined.away[i])) : plain, fold=light*shade[i];
+    for(let k=0;k<3;k++) {
+      const own=joined ? joined.cover[i] : 0;
+      colors[3*i+k]=mix(fold*c[k],own ? .72*joined.dye[3*i+k] : 0,own);
+    }
+  }
+  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs};
+}
+/** Lets the hair's edge run down onto the skin, where skin is near, so that it does not end in a lip above it.
+ * `hair`: {positions,normals,triangles}; the skins: [{positions,normals}]. Changes the hair in place. */
+export function tuck(hair,skins,u) {
+  const {positions:p,triangles:t}=hair, n=p.length/3, name=new Map(), one=new Uint32Array(n);
+  for(let i=0;i<n;i++) {                                // corners that only their place in the picture tells apart
+    const k=p[3*i]+","+p[3*i+1]+","+p[3*i+2];if(!name.has(k)) name.set(k,i);one[i]=name.get(k);
+  }
+  const whole=Uint32Array.from(t,i=>one[i]), toEdge=finder(p,edgeOf(whole),u);
+  const at=[],up=[];
+  for(const s of skins) for(let i=0;i<s.positions.length;i++) {at.push(s.positions[i]);up.push(s.normals[i]);}
+  const toSkin=finder(at,Array.from({length:at.length/3},(_,i)=>i),.8*u), moved=Float32Array.from(p);
+  for(let i=0;i<n;i++) {
+    const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]];
+    toEdge(x,y,z,2);
+    const far=toEdge.d/u;if(far>1.5) continue;
+    const q=toSkin(x,y,z,3);if(q<0) continue;
+    const pull=ease(1.5,0,far)*ease(2.1,1.1,toSkin.d/u);
+    const off=(x-at[3*q])*up[3*q]+(y-at[3*q+1])*up[3*q+1]+(z-at[3*q+2])*up[3*q+2]-.05*u;
+    for(let k=0;k<3;k++) moved[3*i+k]-=pull*off*up[3*q+k];
+  }
+  const even=facing(moved,whole);
+  p.set(moved);
+  for(let i=0;i<n;i++) for(let k=0;k<3;k++) hair.normals[3*i+k]=even[3*one[i]+k];
+}
+/** The face's soft tone at a landmark, from its texture (RGBA, `size` wide): f(index) => [r,g,b] in 0..1. */
+export const toneOf=(pixels,size,uvs)=>i=>{
+  const x=Math.floor(uvs[2*i]*size),y=Math.floor(uvs[2*i+1]*size),R=Math.max(1,Math.round(size/170)),step=Math.max(1,R/3|0),s=[0,0,0];
+  let n=0;
+  for(let b=-R;b<=R;b+=step) for(let a=-R;a<=R;a+=step) {
+    const o=4*(clamp(y+b,0,size-1)*size+clamp(x+a,0,size-1));n++;for(let k=0;k<3;k++) s[k]+=pixels[o+k];
+  }
+  return s.map(v=>v/n/255);
+};
+/** The whole head round a fitted face, for the file. model: the template's points, flat; positions, uvs, triangles: the
+ * face's, flat; texture: {pixels,size}; hair: growHair's result or null, whose edge is let down onto the skin. */
+export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair}) {
+  const warp=fitHead(model,positions), tone=toneOf(pixels,size,uvs);
+  let own=null;
+  if(hair) {
+    const {pixels:a,width:w,height:h}=hair.atlas;
+    own={positions:hair.positions,normals:hair.normals,colors:Float32Array.from({length:hair.positions.length},(_,i)=>{
+      const j=i/3|0;return a[4*(Math.min(h-1,Math.floor(hair.uvs[2*j+1]*h))*w+Math.min(w-1,Math.floor(hair.uvs[2*j]*w)))+i%3]/255;})};
+  }
+  const bust=makeBust(model,warp,tone,{face:{positions,triangles},hair:own}), grain=skinGrain(pixels,size,uvs,positions);
+  if(hair) tuck(hair,[bust,{positions,normals:vertexNormals(positions,triangles)}],warp.size);
+  return {...compact(bust,grain.width),grain:{pixels:grain.pixels,size:grain.size,width:grain.width}};
+}
+/** Carries what lies near a face along when the face is moved: f(the face's points now, the points to write). */
+export function carrier(face,points,u) {
+  const from=Float32Array.from(face), rest=Float32Array.from(points), to=finder(from,Array.from({length:from.length/3},(_,i)=>i),1.5*u);
+  const who=[],much=[],mine=[];
+  for(let i=0;i<rest.length/3;i++) {
+    const f=to(rest[3*i],rest[3*i+1],rest[3*i+2],2), w=f<0 ? 0 : ease(3,0,to.d/u);
+    if(w>0) {mine.push(i);who.push(f);much.push(w);}
+  }
+  return (now,out)=>mine.forEach((i,q)=>{for(let k=0;k<3;k++) out[3*i+k]=rest[3*i+k]+much[q]*(now[3*who[q]+k]-from[3*who[q]+k]);});
+}
+/** About a centimetre in a fitted face's own units: the template's is 17.7 from the hairline to the chin. */
+export const unitOf=p=>Math.hypot(p[30]-p[456],p[31]-p[457],p[32]-p[458])/17.7;
+/** A head's colours (0..1, as seen) as a renderer mixes them with the grain picture. */
+export const mixed=v=>Math.min(1,linear(v)/linear(LEVEL/255));
+/** The same head for a file: only the corners in use, colours as a renderer mixes them, `width` cm to a grain picture. */
+export function compact({positions,normals,indices,colors,uvs},width) {
+  const seat=new Int32Array(positions.length/3).fill(-1), used=[];
+  const triangles=indices.map(i=>{if(seat[i]<0) {seat[i]=used.length;used.push(i);}return seat[i];});
+  const take=(a,k,f=v=>v)=>Float32Array.from({length:k*used.length},(_,o)=>f(a[k*used[o/k|0]+o%k]));
+  return {positions:take(positions,3),normals:take(normals,3),triangles,colors:take(colors,3,mixed),uvs:take(uvs,2,v=>v/width)};
+}
+// ---- where hair grows -------------------------------------------------------------------------------------------------
+export const degrees=(x,z)=>Math.atan2(Math.abs(x),z+5.7)*180/Math.PI;
+export const HAIRLINE=[[0,8.9],[14,8.9],[26,8.4],[38,7.4],[46,5.6],[56,4.6],[63,3.2],[67,.8],[70,.6],[74,3.9],[95,4.9],[108,3.4],[116,-.5],[128,-4],[150,-5.4],[180,-5.6]];
+/** How surely hair grows at a point of the skin, 0..1. */
+export function scalp(x,y,z) {return ease(-.5,.7,y-along(HAIRLINE,degrees(x,z)));}
+// Combed back, the hairline itself is seen. It is uneven, a little higher in front, and thins out over a finger's width.
+export const inside=(x,y,z)=>{
+  const a=degrees(x,z),s=x<0 ? 1.7 : 0;
+  return y-along(HAIRLINE,a)-.55*ease(52,30,a)-.55*ease(16,34,a)*ease(50,38,a)
+    -.30*Math.sin(.33*a+s)-.20*Math.sin(.81*a+2.3*s)-.12*Math.sin(1.9*a+s);
+};
+export const thick=(x,y,z)=>.05+.95*ease(-.1,2.3,inside(x,y,z));
+

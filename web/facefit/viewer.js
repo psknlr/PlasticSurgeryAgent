@@ -1,6 +1,7 @@
 // Local-only review of a normalized face. No ruler, diagnostic overlays or device storage.
 import * as T from "../vendor/three/three.min.js";
 import { parseTwinGlb } from "../js/twin_evidence.js";
+import { carrier, edgeFade, unitOf } from "./head.js?v=head1";
 
 const active = new WeakMap();
 const views = {
@@ -18,7 +19,7 @@ const views = {
 const modes = {
   color: ["融合原色", "直接查看融合贴图。拍摄时的光影和色差可能保留在纹理中。"],
   clay: ["素模", "关闭贴图，通过模拟光照检查推断的表面起伏。"],
-  coverage: ["纹理来源", "颜色覆盖仅表示顶点附近是否有照片取样，不能证明几何精度。"],
+  coverage: ["纹理来源", "颜色覆盖仅表示顶点附近是否有照片取样，不能证明几何精度。灰色为通用头颈，没有测量。"],
 };
 
 const template = `
@@ -289,7 +290,7 @@ function attachMorph($, geometry, experiment, draw) {
 export async function showModel(element, glb, stats = {}) {
   active.get(element)?.();
   const root = element.shadowRoot || element.attachShadow({ mode: "open" });
-  let disposed = false, frame = 0, bitmap, hairBitmap, renderer, controls, observer, wig;
+  let disposed = false, frame = 0, bitmap, hairBitmap, grainBitmap, renderer, controls, observer, wig;
   const owned = [];
   function dispose() {
     if (disposed) return;
@@ -303,6 +304,7 @@ export async function showModel(element, glb, stats = {}) {
     renderer?.forceContextLoss();
     bitmap?.close();
     hairBitmap?.close();
+    grainBitmap?.close();
     root.replaceChildren();
     active.delete(element);
   }
@@ -317,13 +319,14 @@ export async function showModel(element, glb, stats = {}) {
     }
     bitmap = await createImageBitmap(g.albedo, { premultiplyAlpha: "none" });
     if (g.hair && !disposed) hairBitmap = await createImageBitmap(g.hair.albedo, { premultiplyAlpha: "none" });
-    if (disposed) { bitmap.close(); hairBitmap?.close(); return dispose; }
+    if (g.head && !disposed) grainBitmap = await createImageBitmap(g.head.albedo, { premultiplyAlpha: "none" });
+    if (disposed) { bitmap.close(); hairBitmap?.close(); grainBitmap?.close(); return dispose; }
     root.innerHTML = template;
     const $ = (selector) => root.querySelector(selector);
     const canvas = $("canvas");
     renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     // The styles come with the page's own code; a preview works without them.
-    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=style2", import.meta.url)).catch(() => null);
+    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=head1", import.meta.url)).catch(() => null);
     if (disposed) return dispose;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     const geometry = new T.BufferGeometry(), texture = new T.Texture(bitmap);
@@ -339,7 +342,12 @@ export async function showModel(element, glb, stats = {}) {
     else geometry.computeVertexNormals();
     const colors = new Float32Array(g.positions.length), yes = new T.Color(0x087f76), no = new T.Color(0xe4a24f);
     g.observed.forEach((value, i) => (value === 1 ? yes : no).toArray(colors, 3 * i));
-    geometry.setAttribute("color", new T.BufferAttribute(colors, 3));
+    const source = new T.BufferAttribute(colors, 3);
+    // Over its last centimetre the face gives way to the head under it, so that the skin runs on without a line.
+    const unit = unitOf(g.positions), soft = new Float32Array(4 * g.positions.length / 3).fill(1);
+    if (g.head) edgeFade(g.positions, g.indices, .95 * unit).forEach((v, i) => { soft[4 * i + 3] = v; });
+    const fade = new T.BufferAttribute(soft, 4);
+    geometry.setAttribute("color", source);
     geometry.computeBoundingSphere();
     // Preserve the camera centre when toggling between original and deformed geometry, and hair on and off.
     const face0 = geometry.boundingSphere.clone(), whole = face0.clone();
@@ -365,12 +373,35 @@ export async function showModel(element, glb, stats = {}) {
       shape.computeBoundingSphere();
       whole.union(shape.boundingSphere);
     }
+    // What moves with the face's edge when the face is reshaped: the head, and the one a style is tried on.
+    const followers = new Map();
+    const follows = (shape) => followers.set(shape, { points: shape.attributes.position, move: carrier(g.positions, shape.attributes.position.array, unit) });
+    let head = null;
+    if (g.head) {
+      const h = g.head, shape = new T.BufferGeometry(), grain = new T.Texture(grainBitmap);
+      owned.push(shape, grain);
+      Object.assign(grain, { colorSpace: T.SRGBColorSpace, flipY: false, anisotropy: texture.anisotropy, needsUpdate: true,
+        wrapS: T.MirroredRepeatWrapping, wrapT: T.MirroredRepeatWrapping });
+      for (const [name, data, size] of [["position", h.positions, 3], ["normal", h.normals, 3], ["uv", h.uvs, 2], ["color", h.colors, 3]])
+        shape.setAttribute(name, new T.BufferAttribute(data, size));
+      shape.setIndex(new T.BufferAttribute(h.indices, 1));
+      const looks = {
+        color: new T.MeshBasicMaterial({ map: grain, vertexColors: true }),
+        clay: new T.MeshStandardMaterial({ color: 0xe0dacf, roughness: .82 }),
+        coverage: new T.MeshBasicMaterial({ color: 0x9aa5a2 }),
+      };
+      owned.push(...Object.values(looks));
+      head = { mesh: new T.Mesh(shape, looks.color), looks, grain: h.grain };
+      follows(shape);
+      shape.computeBoundingSphere();
+      whole.union(shape.boundingSphere);
+    }
     let { radius, center } = whole, seen = "front";
     if (stats.synthetic) delete available.back;
     if (!(radius > 0 && Number.isFinite(radius))) throw new Error("面部几何范围异常。");
     const materials = {
-      color: new T.MeshBasicMaterial({ map: texture }),
-      clay: new T.MeshStandardMaterial({ color: 0xe0dacf, roughness: .82 }),
+      color: new T.MeshBasicMaterial({ map: texture, vertexColors: true, transparent: !!head }),
+      clay: new T.MeshStandardMaterial({ color: 0xe0dacf, roughness: .82, vertexColors: true, transparent: !!head }),
       coverage: new T.MeshBasicMaterial({ vertexColors: true }),
     };
     owned.push(...Object.values(materials));
@@ -379,12 +410,13 @@ export async function showModel(element, glb, stats = {}) {
     const rim = new T.DirectionalLight(0xe3f2ff, 1.4);
     rim.position.set(.9, .28, -.48);
     if (hair) scene.add(hair.mesh);
+    if (head) scene.add(head.mesh);
     scene.add(face, key, rim, new T.HemisphereLight(0xfffaf5, 0xcadcf9, 1.02));
     const camera = new T.OrthographicCamera(-1, 1, 1, -1, .01 * radius, 12 * radius);
     controls = new T.OrbitControls(camera, canvas);
     Object.assign(controls, {
       enablePan: false, rotateSpeed: .54, zoomSpeed: .86, minZoom: .65, maxZoom: 5 * radius / face0.radius,
-      ...hair ? {} : { minAzimuthAngle: -Math.PI / 2, maxAzimuthAngle: Math.PI / 2 }, minPolarAngle: .42, maxPolarAngle: 2.86,
+      ...hair || head ? {} : { minAzimuthAngle: -Math.PI / 2, maxAzimuthAngle: Math.PI / 2 }, minPolarAngle: .42, maxPolarAngle: 2.86,
     });
     function draw() {
       if (disposed || frame) return;
@@ -436,7 +468,9 @@ export async function showModel(element, glb, stats = {}) {
       $("#orientation").textContent = label;
     }
     function mode(id) {
+      geometry.setAttribute("color", id === "coverage" ? source : fade);
       face.material = materials[id];
+      if (head) head.mesh.material = head.looks[id];
       if (hair) hair.mesh.material = hair.looks[id];
       wig?.mode(id);
       $("#legend").hidden = id !== "coverage";
@@ -469,10 +503,10 @@ export async function showModel(element, glb, stats = {}) {
       key.position.set(Math.sin(a), .57, Math.cos(a));
       draw();
     };
-    // What the view has to hold: the face, its own hair, or a head with a style on.
-    function reframe(sphere) {
-      ({ radius, center } = sphere || whole);
-      const round = !!(hair || sphere);
+    // What the view has to hold: the face alone, with its own head and hair, or with a style on.
+    function reframe(sphere, alone = false) {
+      ({ radius, center } = alone ? face0 : sphere || whole);
+      const round = !alone && !!(hair || head || sphere);
       Object.assign(controls, { maxZoom: 5 * radius / face0.radius,
         minAzimuthAngle: round ? -Infinity : -Math.PI / 2, maxAzimuthAngle: round ? Infinity : Math.PI / 2 });
       camera.near = .01 * radius; camera.far = 12 * radius;
@@ -480,13 +514,22 @@ export async function showModel(element, glb, stats = {}) {
       resize();
       select(!round && seen === "back" ? "front" : seen);
     }
+    function reshaped() {
+      const now = geometry.attributes.position.array;
+      for (const [shape, f] of followers) {
+        f.move(now, f.points.array);
+        f.points.needsUpdate = true;
+      }
+      draw();
+    }
     const sampled = g.observed.reduce((sum, value) => sum + value, 0);
     $("#facts").textContent = "有照片取色的顶点占比 " + (100 * sampled / g.observed.length).toFixed(1) + "%" +
       (hair ? "。头发按轮廓重建，约 " + Math.round(100 * g.hair.observed.reduce((s, v) => s + v, 0) / g.hair.observed.length) +
-        "% 在视频中可见，其余（多为后脑）为推测" : "");
-    if (stats?.experiment) attachMorph($, geometry, stats.experiment, draw);
+        "% 在视频中可见，其余（多为后脑）为推测" : "") +
+      (head ? "。耳朵、颈部和头骨为通用模型，按面部边缘衔接，并非测量结果" : "");
+    if (stats?.experiment) attachMorph($, geometry, stats.experiment, reshaped);
     light.oninput();
-    if (styling) wig = styling.attachWig({ T, $, g, bitmap, scene, hair: hair?.mesh, reframe, draw, alive: () => !disposed,
+    if (styling) wig = styling.attachWig({ T, $, g, bitmap, scene, hair: hair?.mesh, head, follows, reframe, draw, alive: () => !disposed,
       template: () => fetch(new URL("./canonical_face.json", import.meta.url), { mode: "same-origin", redirect: "error" }).then(r => {
         if (!r.ok) throw new Error("template"); return r.json(); }) });
     reframe(null);

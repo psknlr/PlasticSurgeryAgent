@@ -2,7 +2,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {STYLES,COLORS,RIM,fitHead,makeBust,groom,wear,skin} from "../../web/facefit/styles.js";
+import {STYLES,COLORS,groom,wear} from "../../web/facefit/styles.js";
+import {RIM,fitHead,makeBust,skin} from "../../web/facefit/head.js";
 
 const model=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
 const flat=model.positions.flat(), grown=Object.fromEntries(Object.keys(STYLES).map(id=>[id,groom(id)]));
@@ -99,20 +100,21 @@ test("a style and its head follow the face they are put on",()=>{
     const points=model.positions.map(change), warp=fitHead(flat,points.flat()), unit=warp.size;
     if(who==="same") assert.ok(Math.abs(unit-1)<.01);
     if(who==="tiny") assert.ok(Math.abs(unit-1/40)<.001);
-    const bust=makeBust(flat,warp,()=>[.8,.6,.5]);
+    const face={positions:points.flat(),triangles:Uint32Array.from(model.triangles.flat())};
+    const bust=makeBust(flat,warp,()=>[.8,.6,.5],{face}), used=new Set(bust.indices);
     assert.ok(bust.positions.every(Number.isFinite) && bust.colors.every(v=>v>=0 && v<=1));
     // The head meets the face along the face's edge: no gap that the background shows through.
     let worst=0;
     for(const i of RIM) {
       const p=points[i];let best=Infinity;
-      for(let k=0;k<bust.positions.length;k+=3) best=Math.min(best,Math.hypot(bust.positions[k]-p[0],bust.positions[k+1]-p[1],bust.positions[k+2]-p[2]));
+      for(let k=0;k<bust.positions.length;k+=3) if(used.has(k/3)) best=Math.min(best,Math.hypot(bust.positions[k]-p[0],bust.positions[k+1]-p[1],bust.positions[k+2]-p[2]));
       worst=Math.max(worst,best/unit);
     }
     assert.ok(worst<.75,who+" rim gap "+worst.toFixed(2));
     // And no nose, eye or lip is buried in it.
     for(const i of [1,4,33,263,61,291,0,17,159,386]) {
       const p=points[i];let front=-Infinity;
-      for(let k=0;k<bust.positions.length;k+=3) if(Math.hypot(bust.positions[k]-p[0],bust.positions[k+1]-p[1])<.5*unit) front=Math.max(front,bust.positions[k+2]);
+      for(let k=0;k<bust.positions.length;k+=3) if(used.has(k/3) && Math.hypot(bust.positions[k]-p[0],bust.positions[k+1]-p[1])<.5*unit) front=Math.max(front,bust.positions[k+2]);
       assert.ok(front<p[2],who+" "+i+" is behind the stand-in head");
     }
     const w=wear(grown.kubire,warp);

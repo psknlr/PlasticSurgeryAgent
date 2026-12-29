@@ -14,6 +14,7 @@ release. Reconstruction files have separate access controls and do not constitut
 The [public capture page](https://plasti.impf.ai/) runs face detection and preview generation in the browser.
 From one video of a head turning, recorded there or imported, it picks the frames and builds the model by itself.
 The same video gives the hair, from its outlines; the part no view saw is marked as a guess.
+A generic head with ears and a neck is joined to the face's edge, in its own skin tone; it is marked as not measured.
 Twenty-four Japanese and Korean hairstyles can be tried on over the fitted face, as a preview only.
 Its photograph mode takes each picture by itself once the head has been at the right angle and still for half a second.
 The [synthetic face lab](https://plasti.impf.ai/static/facefit/generator.html) generates a surface without a camera.

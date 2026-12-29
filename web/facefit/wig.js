@@ -1,6 +1,7 @@
 // Trying a hairstyle on in the preview: the buttons, the strands' look, and the plain head under them.
 // Nothing here changes the reconstruction or the download.
-import {STYLES,COLORS,fitHead,makeBust,groom,wear} from "./styles.js?v=style2";
+import {STYLES,COLORS,groom,wear} from "./styles.js?v=head1";
+import {fitHead,makeBust,mixed} from "./head.js?v=head1";
 
 const vertex=`
 attribute vec4 along; attribute vec4 tone; varying vec3 vN,vT; varying vec2 vTone;
@@ -35,59 +36,60 @@ const toneAt=(T,bitmap,uvs)=>{                        // the face's own colour a
   };
 };
 
-/** `own` shows or hides the reconstructed hair; `reframe` tells the view what it has to hold. */
-export function attachWig({T,$,g,bitmap,scene,hair,mode,reframe,draw,alive,template}) {
+/** hair: the reconstructed hair, to show or hide; head: the file's generic head, {mesh,looks,grain}, which gives way to one
+ * without the hair's marks; `reframe` tells the view what it has to hold; `follows` ties a head to the face's edge. */
+export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,alive,template}) {
   const disposables=[], small=Math.min(screen.width,screen.height)<700;
-  let bust=null, warp=null, worn=null, current=hair ? "own" : "none", tint=null, look="color", turn=0;
+  let bust=null, warp=null, worn=null, current=hair ? "own" : "none", dressed=null, tint=null, look="color", turn=0;
   const buttons=new Map(), tints=new Map();
   const button=(parent,id,label,press,list)=>{
     const b=document.createElement("button");
     b.type="button";b.dataset.hair=id;b.append(label);
     b.onclick=press;$(parent).append(b);list.set(id,b);
   };
-  const skin=new T.MeshBasicMaterial({vertexColors:true}), clay=new T.MeshStandardMaterial({color:0xe0dacf,roughness:.82});
+  const skin=head ? head.looks.color : new T.MeshBasicMaterial({vertexColors:true}), clay=new T.MeshStandardMaterial({color:0xe0dacf,roughness:.82});
   const strands=new T.ShaderMaterial({vertexShader:vertex,fragmentShader:fragment,side:T.DoubleSide,
     uniforms:{color:{value:new T.Color()},plain:{value:0}}});
-  disposables.push(skin,clay,strands);
+  disposables.push(clay,strands,...head ? [] : [skin]);
 
   async function base() {
     if(bust) return;
     const canonical=(await template()).positions.flat();
     if(!alive()) return;
     warp=fitHead(canonical,g.positions);
-    const made=makeBust(canonical,warp,toneAt(T,bitmap,g.uvs)), geometry=new T.BufferGeometry();
+    const made=makeBust(canonical,warp,toneAt(T,bitmap,g.uvs),{face:{positions:g.positions,triangles:g.indices}}), geometry=new T.BufferGeometry();
     geometry.setAttribute("position",new T.BufferAttribute(made.positions,3));
     geometry.setAttribute("normal",new T.BufferAttribute(made.normals,3));
     geometry.setAttribute("color",new T.BufferAttribute(new Float32Array(made.colors.length),3));
+    if(head) geometry.setAttribute("uv",new T.BufferAttribute(made.uvs.map(v=>v/head.grain),2));
     geometry.setIndex(new T.BufferAttribute(made.indices,1));
     geometry.computeBoundingSphere();
     disposables.push(geometry);
     bust={mesh:new T.Mesh(geometry,skin),made};
-    bust.mesh.visible=false;scene.add(bust.mesh);
+    bust.mesh.visible=false;scene.add(bust.mesh);follows(geometry);
   }
   function paint() {                                    // the scalp under the hair takes its colour
-    const [,rgb]=COLORS[tint], out=bust.mesh.geometry.attributes.color, c=new T.Color();
+    const style=STYLES[current], rgb=style ? COLORS[tint][1] : [0,0,0], out=bust.mesh.geometry.attributes.color, c=new T.Color();
     strands.uniforms.color.value.setRGB(...(look==="color" ? rgb : look==="clay" ? [.30,.24,.19] : [.42,.42,.42]));
     strands.uniforms.plain.value=look==="color" ? 0 : 1;
-    const roots=STYLES[current].soft ? bust.made.thin : bust.made.scalp;
+    const {colors,thin,scalp}=bust.made, roots=style?.soft ? thin : scalp, rate=head ? mixed : v=>c.setRGB(v,v,v,T.SRGBColorSpace).r;
     for(let i=0;i<roots.length;i++) {
-      const w=roots[i];
-      c.setRGB(bust.made.colors[3*i],bust.made.colors[3*i+1],bust.made.colors[3*i+2],T.SRGBColorSpace);
-      if(look==="coverage") c.setRGB(.42,.42,.42);
-      out.setXYZ(i,c.r*(1-w)+.6*w*rgb[0],c.g*(1-w)+.6*w*rgb[1],c.b*(1-w)+.6*w*rgb[2]);
+      const w=style ? roots[i] : 0;
+      out.setXYZ(i,...[0,1,2].map(k=>rate(colors[3*i+k])*(1-w)+.6*w*rgb[k]));
     }
     out.needsUpdate=true;
-    bust.mesh.material=look==="clay" ? clay : skin;
+    bust.mesh.material=look==="clay" ? clay : look==="coverage" && head ? head.looks.coverage : skin;
     tints.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===tint)));
   }
   function mark() {
     const styled=!!STYLES[current];
     buttons.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===current)));
     $("#tints").hidden=!styled;
-    $("#wigNote").textContent=styled ? "试戴预览，不是本人的头发，也不代表剪发或造型后的效果。头颈为通用模型，下载的 GLB 不含试戴发型。" : "";
+    $("#wigNote").textContent=styled ? "试戴预览，不是本人的头发，也不代表剪发或造型后的效果。头颈为通用模型，下载的 GLB 不含试戴发型。" :
+      current!=="face" && (head || bust) ? "耳朵、颈部和头骨为通用模型，不是本人的形状。点「仅面部」只看重建结果。" : "";
   }
   async function choose(id) {
-    const mine=++turn, style=STYLES[id];
+    const mine=++turn, style=STYLES[id], plain=id==="none" && !!hair && !!head;       // its own scalp is dyed like the hair
     if(style) {
       $("#wigNote").textContent="正在生成发型…";
       try {
@@ -109,19 +111,28 @@ export function attachWig({T,$,g,bitmap,scene,hair,mode,reframe,draw,alive,templ
         if(mine===turn) $("#wigNote").textContent="无法生成发型，请稍后重试。";
         return;
       }
-    } else take();
+    } else {
+      if(plain) try {await base();} catch {}
+      if(mine!==turn || !alive()) return;
+      take();
+    }
     current=id;
+    const dummy=!!bust && (!!style || plain);
     if(hair) hair.visible=id==="own";
-    if(bust) bust.mesh.visible=!!style;
-    if(style) paint();
+    if(bust) bust.mesh.visible=dummy;
+    if(head) head.mesh.visible=!dummy && id!=="face";
+    if(dummy) paint();
+    dressed=dummy ? bust.mesh : null;
     mark();
-    reframe(style ? bust.mesh.geometry.boundingSphere.clone().union(worn.geometry.boundingSphere) : null);
+    const round=mesh=>mesh.geometry.boundingSphere;
+    reframe(style ? round(bust.mesh).clone().union(round(worn)) : id!=="own" && head ? round(dressed || head.mesh) : null,id==="face");
     draw();
   }
   function take() {if(worn) {scene.remove(worn);worn.geometry.dispose();worn=null;}}
 
   if(hair) button("#ownHair","own","本人头发",()=>choose("own"),buttons);
-  button("#ownHair","none",hair ? "不显示" : "不试戴",()=>choose("none"),buttons);
+  button("#ownHair","none",head ? "不加头发" : hair ? "不显示" : "不试戴",()=>choose("none"),buttons);
+  if(head) button("#ownHair","face","仅面部",()=>choose("face"),buttons);
   for(const [id,{name,note}] of Object.entries(STYLES)) {
     const [from,who]=note.split(" · ");
     button((from==="日系" ? "#japan" : "#korea")+(who==="女" ? "Women" : "Men"),id,name,()=>choose(id),buttons);
@@ -131,7 +142,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,mode,reframe,draw,alive,templ
   if(hair) hair.visible=true;
   mark();
   return {
-    mode(id) {look=id;if(STYLES[current]) {paint();draw();}},
+    mode(id) {look=id;if(dressed) {paint();draw();}},
     dispose() {turn++;take();for(const d of disposables) d.dispose();},
   };
 }

@@ -7,7 +7,7 @@ modules run unchanged; only decoding differs outside a browser.
 |---|---|
 | `render.py` | Renders a 13 s, 1080 × 1920 H.264 video of a turning head (or of a phone moving round one), with highlights, motion blur, exposure drift and sensor noise, and writes the true cameras and surface |
 | `detect.py` | Finds landmarks in every frame, with the model file the page loads |
-| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, or `--fast`), or takes the stills of the guided mode (`--stills 9`) |
+| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), or takes the stills of the guided mode (`--stills 9`) |
 | `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
 | `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
@@ -88,6 +88,32 @@ were closer than 20 on five of the seven and further on `h1` and `r1`. They cost
 2.1 GHz thread against 3.8 s (2.5 s before), about twice as many looks at a file, and up to about 115 MB of face crops,
 cut to 640 pixels tall. Whether more views help on a real face, with blinking and an unsteady hand, is not known.
 
+## 162 views and a smoother surface, 29 December 2026
+
+`--finest` keeps up to 162 views. With more than 100, each vertex compares 40 of them instead of 24 and neighbouring
+vertices take different ones; before that, about 18 of the 162 were held by too few points and dropped. All runs below
+also end with a light fairing (`fair` in `photometric.js`), chosen on `d1`, `d2` and `d4`.
+
+| Video | 81, no fairing | 81 | 162 |
+|---|---:|---:|---:|
+| h1 | 0.330 | 0.330 | 0.312 |
+| h2 | 0.310 | 0.311 | 0.309 |
+| h3 | 0.255 | 0.258 | 0.271 |
+| h4 | 0.498 | 0.497 | 0.488 |
+| r1 | 0.406 | 0.405 | 0.412 |
+| r2 | 0.295 | 0.298 | 0.305 |
+| r3 | 0.307 | 0.304 | 0.317 |
+| **Mean** | **0.343** | **0.343** | **0.345** |
+
+So 162 views are no closer than 81 here, nor sharper: the median angle to the true surface was 8.8 degrees with both
+before fairing, and the texture's fine contrast was the same. They cost about 2.3 times the calculation (24 against 10.6 s,
+two runs side by side) and twice the memory. A real video is noisier than these; whether it gains is not known. The
+page starts with 162 on a computer and with 81 on a phone.
+
+The fairing moves the surface by 0.1 mm on average. On `d1` and `d4` it took the median angle from 7.8 to 7.4 and from
+10.5 to 10.1 degrees without changing the distance, and over the seven videos above from 8.75 to 8.25; ten times as much brought the distance up by 0.01 to 0.02 mm, a
+hundred times by 0.12 to 0.14 mm.
+
 ## Hair, 29 December 2026
 
 `render.py --hair short|bob|long|curly` grows strands from the scan's own scalp (`hair.py`, made up here, no library
@@ -100,14 +126,16 @@ the head. "Reached" is the share of the true hair surface with a model surface w
 
 | Video | Head, movement, hair, distance | Seen, mean | Seen, 90 % below | Guessed, mean | Reached, front and sides | Reached, back |
 |---|---|---:|---:|---:|---:|---:|
-| k1 | original, turn, short, 480 mm | 3.9 | 7.4 | 3.8 | 78 % | 66 % |
-| k2 | hump, turn, long, 560 mm | 4.5 | 10.6 | 7.1 | 69 % | 58 % |
-| j1 | wide, turn, bob, 520 mm | 4.3 | 8.8 | 8.2 | 69 % | 60 % |
-| j2 | asym, orbit, curly, 560 mm | 3.7 | 6.8 | 5.0 | 70 % | 73 % |
-| j3 | hump, orbit, short, 560 mm | 3.1 | 6.4 | 4.9 | 77 % | 67 % |
-| j4 | original, turn, long, 600 mm | 4.1 | 8.6 | 7.8 | 74 % | 59 % |
+| k1 | original, turn, short, 480 mm | 3.5 | 6.2 | 3.9 | 77 % | 65 % |
+| k2 | hump, turn, long, 560 mm | 4.2 | 9.9 | 6.5 | 68 % | 55 % |
+| j1 | wide, turn, bob, 520 mm | 3.6 | 6.9 | 6.0 | 67 % | 57 % |
+| j2 | asym, orbit, curly, 560 mm | 3.1 | 6.0 | 3.6 | 69 % | 71 % |
+| j3 | hump, orbit, short, 560 mm | 2.8 | 5.6 | 4.0 | 77 % | 64 % |
+| j4 | original, turn, long, 600 mm | 3.9 | 7.9 | 6.4 | 71 % | 55 % |
 
-Over `j1` to `j4` that is 3.8 mm where the video saw the hair and 6.5 mm where it did not. Long hair is ragged below the
+Over `j1` to `j4` that is 3.3 mm where the video saw the hair and 5.0 mm where it did not (3.8 and 6.5 before small
+holes behind the ears were closed, the surface smoothed further and its edge let down onto the skin; that was judged on
+pictures of these same videos). A little less of the back is reached. Long hair is ragged below the
 chin, where shoulders and the edge of the picture cut its outline.
 
 It takes about 2 to 2.4 s of calculation on one 2.1 GHz thread and 32 looks of the 0.8 MB hair model at 25 ms each. Three
@@ -117,8 +145,8 @@ The face is computed first and never changed by the hair. But skin that hair cov
 was 0.7 to 3 mm off, against 0.4 to 0.7 mm on two bald heads. Leaving hair-covered points out of the matching made no
 real difference (0.60 against 0.64 mm on `k2`, 0.48 against 0.45 mm on `j1`) and was not kept.
 
-What it does not do: single strands, fringes thinner than a few millimetres, hollows no outline shows, ears, the neck,
-or anything outside the picture. Real hair has not been tried.
+What it does not do: single strands, fringes thinner than a few millimetres, hollows no outline shows, or anything outside the
+picture. The ears, neck and skull in the result are generic (`web/facefit/head.js`), not measured. Real hair has not been tried.
 
 ## What this cannot show
 

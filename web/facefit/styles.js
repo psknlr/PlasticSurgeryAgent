@@ -3,142 +3,12 @@
 // the fitted face, together with a plain head and neck that stand in for what the pictures did not measure.
 //
 // Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
-import {surfaceNets,facing} from "./hair.js?v=style2";
+import {clamp,mix,ease,along,head,skin,ear,slope,degrees,HAIRLINE,scalp,inside,thick} from "./head.js?v=head1";
 
-const clamp=(v,a,b)=>v<a?a:v>b?b:v, mix=(a,b,t)=>a+t*(b-a);
-const ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
-const along=(knots,x)=>{
-  if(x<=knots[0][0]) return knots[0][1];
-  for(let i=1;i<knots.length;i++) if(x<=knots[i][0]) {
-    const [a,u]=knots[i-1],[b,v]=knots[i];return mix(u,v,(x-a)/(b-a));
-  }
-  return knots.at(-1)[1];
-};
 const dice=seed=>()=>{                                // mulberry32: the same style every time
   seed=seed+0x6d2b79f5|0;let t=Math.imul(seed^seed>>>15,1|seed);
   t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;
 };
-
-// ---- the stand-in head ------------------------------------------------------------------------------------------
-const egg=(x,y,z,c,r)=>{
-  const a=(x-c[0])/r[0],b=(y-c[1])/r[1],d=(z-c[2])/r[2],k=Math.hypot(a,b,d);
-  return k*(k-1)/(Math.hypot(a/r[0],b/r[1],d/r[2])||1e-6);
-};
-const blend=(a,b,k)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25;};
-/** Signed distance to the skin of a plain head without ears or nose, on the template's scale. */
-export function skin(x,y,z) {
-  const skull=egg(x,y,z,[0,6.1,-5.7],[8.35,9.35,10.7]);
-  const jaw=blend(egg(x,y,z,[0,-.6,-2.2],[7.55,8.1,6.6]),egg(x,y,z,[0,-6.4,1.7],[4.2,3.35,3.7]),1.6);
-  const t=clamp((-3-y)/16,0,1), neck=Math.hypot(x,(z+8+1.6*t)*.92)-mix(5.7,6.3,t*t);
-  return blend(blend(skull,jaw,3),Math.max(neck,y+1),2.6);
-}
-const ear=(x,y,z,shade=false)=>{
-  const c=z+5.6-.16*(y-1),b=y-1.0-.10*c,a=Math.abs(x)-8.35+.32*c;           // turned out towards the back
-  const shell=egg(a,b,c,[0,0,0],[1.0,3.0,1.8]), hollow=egg(a,b,c,[1.0,.35,.35],[.75,2.0,1.0]);
-  if(shade) return 1-.30*ease(.25,-.12,hollow)*ease(.6,.2,shell)-.16*ease(1.1,.1,shell)*ease(.3,-1.2,c+1.4);
-  return Math.max(shell,-hollow);
-};
-const slope=(x,y,z,out)=>{
-  const h=.05,a=skin(x+h,y,z)-skin(x-h,y,z),b=skin(x,y+h,z)-skin(x,y-h,z),c=skin(x,y,z+h)-skin(x,y,z-h),n=Math.hypot(a,b,c)||1;
-  out[0]=a/n;out[1]=b/n;out[2]=c/n;return out;
-};
-const FLOOR=-15.5;
-let bald=null;
-/** The stand-in head as a mesh, made once. */
-function head() {
-  if(bald) return bald;
-  const cell=.42,low=[-11.2,-16.4,-17.6],n=[54,80,63],field=new Float32Array(n[0]*n[1]*n[2]);
-  for(let k=0,i=0;k<n[2];k++) for(let j=0;j<n[1];j++) for(let h=0;h<n[0];h++,i++) {
-    const x=low[0]+h*cell,y=low[1]+j*cell,z=low[2]+k*cell;
-    field[i]=.5-Math.max(blend(skin(x,y,z),ear(x,y,z),.5),FLOOR-y)*.5;
-  }
-  const {p,t}=surfaceNets(field,n);
-  for(let i=0;i<p.length;i++) p[i]=low[i%3]+cell*p[i];
-  return bald={p,t,n:facing(p,t)};
-}
-
-// ---- from the template's head to this face --------------------------------------------------------------------------
-export const RIM=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
-const BROW=[9,151,108,337,69,299,104,333,68,298,71,301,107,336,105,334,63,293,70,300];
-/** `model`: the template's 468 points; `points`: the same points of the fitted face, in any units and place. */
-export function fitHead(model,points) {
-  const ids=[...RIM,...BROW], m=ids.length, mean=q=>[0,1,2].map(k=>ids.reduce((s,i)=>s+q[3*i+k],0)/m);
-  const a=mean(model),b=mean(points);
-  // Its own width, height and depth, and the lean of the whole.
-  const S=[0,1,2].map(r=>[0,1,2].map(c=>ids.reduce((s,i)=>s+(model[3*i+r]-a[r])*(model[3*i+c]-a[c]),0)));
-  const Q=[0,1,2].map(r=>[0,1,2].map(c=>ids.reduce((s,i)=>s+(points[3*i+r]-b[r])*(model[3*i+c]-a[c]),0)));
-  // Diagonal: a sheared head would lean its hair. Sizes stay near one another, since a face says little of its skull.
-  const own=[0,1,2].map(k=>Q[k][k]/S[k][k]), even=Math.cbrt(own[0]*own[1]*own[2]);
-  const size=own.map(v=>even*clamp(v/even,.9,1.1));
-  const at=[0,1,2], place=(x,y,z,k)=>b[k]+size[k]*([x,y,z][k]-a[k]);
-  // What is left at the rim and brow is passed on to what lies near it.
-  const from=new Float32Array(3*m),left=new Float32Array(3*m),g=[0,0,0];
-  ids.forEach((i,q)=>{
-    let x=model[3*i],y=model[3*i+1],z=model[3*i+2];
-    for(let s=0;s<4;s++) {const d=skin(x,y,z);slope(x,y,z,g);x-=d*g[0];y-=d*g[1];z-=d*g[2];}
-    from.set([x,y,z],3*q);for(const k of at) left[3*q+k]=points[3*i+k]-place(x,y,z,k);
-  });
-  const R=2*2.1**2;
-  return Object.assign((x,y,z,out)=>{
-    let s=.05,u=0,v=0,w=0;
-    for(let q=0;q<m;q++) {
-      const d=(x-from[3*q])**2+(y-from[3*q+1])**2+(z-from[3*q+2])**2;
-      if(d>40) continue;
-      const e=Math.exp(-d/R);s+=e;u+=e*left[3*q];v+=e*left[3*q+1];w+=e*left[3*q+2];
-    }
-    out[0]=place(x,y,z,0)+u/s;out[1]=place(x,y,z,1)+v/s;out[2]=place(x,y,z,2)+w/s;return out;
-  },{size:even});
-}
-
-/** The stand-in head on this face. `tone(point index)` gives the face's colour at a landmark, [r,g,b] in 0..1. */
-export function makeBust(model,warp,tone) {
-  const {p,t,n}=head(), count=p.length/3, at=[0,0,0], keep=[], moved=new Float32Array(p.length), colors=new Float32Array(p.length);
-  const rim=RIM.map(i=>[model[3*i],model[3*i+1],model[3*i+2]]);
-  const middle=(list,q=.5)=>[0,1,2].map(k=>list.map(c=>c[k]).sort((a,b)=>a-b)[list.length*q|0]);
-  // The rim itself is seen at a slant and often has hair on it, so its tone is taken a little further in.
-  const paint=rim.map(r=>middle(Array.from({length:468},(_,j)=>j).filter(j=>{
-    const d=Math.hypot(model[3*j]-r[0],model[3*j+1]-r[1],model[3*j+2]-r[2]);return d>.7 && d<2.9;}).map(tone)));
-  const usual=middle(paint,.6);
-  for(let i=0;i<count;i++) {
-    let [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], s=.35, c=usual.map(v=>.35*v), near=Infinity;
-    rim.forEach((r,q)=>{
-      const d=(x-r[0])**2+(y-r[1])**2+(z-r[2])**2, e=Math.exp(-d/9);
-      near=Math.min(near,d);s+=e;for(let k=0;k<3;k++) c[k]+=e*paint[q][k];
-    });
-    // Behind the face it steps back, so that only the face shows.
-    const inside=z>-2.6 && inRim(x,y), deep=inside ? 1.3*ease(.1,1.6,Math.sqrt(near))*ease(-.1,.4,n[3*i+2]) : .04;
-    x-=deep*n[3*i];y-=deep*n[3*i+1];z-=deep*n[3*i+2];
-    warp(x,y,z,at);moved.set(at,3*i);
-    const light=.90+.10*clamp(.45*n[3*i+1]+.6*n[3*i+2]+.4,0,1)-.22*ease(-7,-10,y)*ease(-9,-3,z), fold=light*ear(p[3*i],p[3*i+1],p[3*i+2],true);
-    for(let k=0;k<3;k++) colors[3*i+k]=fold*c[k]/s;
-  }
-  for(let q=0;q<t.length;q+=3) keep.push(t[q],t[q+1],t[q+2]);
-  const scalped=new Float32Array(count);
-  const thin=new Float32Array(count);
-  for(let i=0;i<count;i++) {
-    scalped[i]=scalp(p[3*i],p[3*i+1],p[3*i+2]);
-    thin[i]=.85*ease(-.2,3.2,inside(p[3*i],p[3*i+1],p[3*i+2]));
-  }
-  return {positions:moved,normals:facing(moved,Uint32Array.from(keep)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin};
-}
-function inRim(x,y) {
-  // The template's outline, seen from the front.
-  const w=along([[-9.4,0],[-8.9,2.4],[-7.9,4.1],[-6.2,5.9],[-4.8,6.7],[-1,7.5],[2.4,7.7],[4.1,7.5],[5.4,7.1],[7.2,5],[8.2,2],[8.3,0]],y);
-  return y>-9.4 && y<8.3 && Math.abs(x)<w;
-}
-
-// ---- where hair grows -------------------------------------------------------------------------------------------------
-const degrees=(x,z)=>Math.atan2(Math.abs(x),z+5.7)*180/Math.PI;
-const HAIRLINE=[[0,8.9],[14,8.9],[26,8.4],[38,7.4],[46,5.6],[56,4.6],[63,3.2],[67,.8],[70,.6],[74,3.9],[95,4.9],[108,3.4],[116,-.5],[128,-4],[150,-5.4],[180,-5.6]];
-/** How surely hair grows at a point of the skin, 0..1. */
-export function scalp(x,y,z) {return ease(-.5,.7,y-along(HAIRLINE,degrees(x,z)));}
-// Combed back, the hairline itself is seen. It is uneven, a little higher in front, and thins out over a finger's width.
-const inside=(x,y,z)=>{
-  const a=degrees(x,z),s=x<0 ? 1.7 : 0;
-  return y-along(HAIRLINE,a)-.55*ease(52,30,a)-.55*ease(16,34,a)*ease(50,38,a)
-    -.30*Math.sin(.33*a+s)-.20*Math.sin(.81*a+2.3*s)-.12*Math.sin(1.9*a+s);
-};
-const thick=(x,y,z)=>.05+.95*ease(-.1,2.3,inside(x,y,z));
 
 // ---- the styles ---------------------------------------------------------------------------------------------------------
 // part: where the hair divides (x, cm), or null when it falls all round from the crown. ends: how far down it goes, by
@@ -235,11 +105,12 @@ export const COLORS={black:["自然黑",[.022,.019,.019]],dark:["深棕",[.056,.
 const OPEN=[[-12,3.6],[-9,5.6],[-5,6.9],[0,7.5],[4,7.2],[6.2,5.6],[8,2.4],[9.2,0]];
 
 function plant(style,random,count) {
-  const {p,t}=head(), sum=[], pick=[];
+  const {p,t,first}=head(), sum=[], pick=[];
   let total=0;
   for(let q=0;q<t.length;q+=3) {
+    if(t[q]>=first) continue;                            // an ear
     const c=[0,1,2].map(k=>(p[3*t[q]+k]+p[3*t[q+1]+k]+p[3*t[q+2]+k])/3);
-    if(Math.abs(c[0])>8.55 && c[1]<4.6 && c[2]>-9 || !(scalp(...c)>.5)) continue;                       // an ear
+    if(!(scalp(...c)>.5)) continue;
     const u=[0,1,2].map(k=>p[3*t[q+1]+k]-p[3*t[q]+k]),v=[0,1,2].map(k=>p[3*t[q+2]+k]-p[3*t[q]+k]);
     total+=Math.hypot(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]);
     sum.push(total);pick.push(q);
@@ -310,8 +181,11 @@ function lay(style,{r,side,fringe,zone},random,phase) {
       const w=along(OPEN,y)-(zone?.inset??0)-(1.0*v), miss=w-side*x;
       if(miss>0 && miss<6) x+=side*Math.min(.5*miss,.42);
     }
-    const deep=.12+.10*u-skin(x,y,z);
-    if(deep>0) {slope(x,y,z,g);x+=deep*g[0];y+=deep*g[1];z+=deep*g[2];}
+    for(let r=0;r<2;r++) {                              // twice: under the skull the distance reads short
+      const deep=.12+.10*u-skin(x,y,z);
+      if(deep<=0) break;
+      slope(x,y,z,g);x+=deep*g[0];y+=deep*g[1];z+=deep*g[2];
+    }
     if(!last) {                                          // no lock leaves the outline it belongs to
       const over=skin(x,y,z)-1.12*want-.12;
       if(over>0) {slope(x,y,z,g);const e=Math.min(.4*over,.4);x-=e*g[0];y-=e*g[1];z-=e*g[2];}
@@ -472,6 +346,10 @@ export function groom(id,{share:amount=1}={}) {
       for(const k of [0,1,2]) at[k]+=s1*(b0*b[k]+n0*n[k])+loose*fuzz[k]+(i===0 ? s.r[k]-l.r[k]-b0*b[k]-n0*n[k] : 0);
       const cover=skin(at[0],at[1],at[2]);
       if(i && cover<.08) for(const k of [0,1,2]) at[k]+=(.08-cover)*g[k];
+      if(i && cover<-.1) {                              // under the skull the lock's own way out is not the shortest
+        const left=.04-skin(at[0],at[1],at[2]);
+        if(left>0) {slope(at[0],at[1],at[2],g);for(const k of [0,1,2]) at[k]+=left*g[k];}
+      }
       if(i) overEar(style,at,0);
       const outer=along(style.body,at[1])*(l.zone?.body??1)+.2;
       let shade=clamp(.34+.66*ease(.05,.9,cover/outer),0,1)*(.86+.14*ease(0,.3,r));

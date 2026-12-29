@@ -101,3 +101,44 @@ export function vertexNormals(p,triangles) {
   }
   return out;
 }
+
+// The surface that meets measured offsets along its normals and otherwise keeps the detail of `rest`, the surface
+// the landmarks gave: conjugate gradients on the displacement from it. Weights are inverse variances; the
+// smoothness term compares each vertex with its ring. Offsets that disagree with what their neighbours agree on
+// lose their weight.
+export function follow(p,rest,normal,offset,weight,ring,stiffness,scale,rounds=20,passes=2) {
+  const n=weight.length, {start,index,weight:share}=ring, L=new Float64Array(n), out=new Float64Array(n);
+  const r=new Float64Array(n),z=new Float64Array(n),d=new Float64Array(n), w=weight.slice(), moved=p.slice();
+  const multiply=x=>{
+    for(let i=0;i<n;i++) {let s=x[i];for(let k=start[i];k<start[i+1];k++) s-=share[k]*x[index[k]];L[i]=s;}
+    for(let i=0;i<n;i++) out[i]=(w[i]+1e-4)*x[i]+stiffness*L[i];
+    for(let i=0;i<n;i++) {const s=stiffness*L[i];for(let k=start[i];k<start[i+1];k++) out[index[k]]-=share[k]*s;}
+  };
+  for(let pass=0;pass<passes;pass++) {
+    for(let axis=0;axis<3;axis++) {
+      const x=new Float64Array(n);
+      for(let i=0;i<n;i++) x[i]=moved[3*i+axis]-rest[3*i+axis];
+      multiply(x);
+      let rz=0,b2=0;
+      for(let i=0;i<n;i++) {
+        const b=w[i]*(p[3*i+axis]-rest[3*i+axis]+offset[i]*normal[3*i+axis]);
+        r[i]=b-out[i];z[i]=d[i]=r[i]/(w[i]+1.2*stiffness);rz+=r[i]*z[i];b2+=b*b/(w[i]+1.2*stiffness);
+      }
+      for(let k=0;k<rounds && rz>1e-7*b2;k++) {
+        multiply(d);
+        let dAd=0,next=0;
+        for(let i=0;i<n;i++) dAd+=d[i]*out[i];
+        const a=rz/dAd;
+        for(let i=0;i<n;i++) {x[i]+=a*d[i];r[i]-=a*out[i];z[i]=r[i]/(w[i]+1.2*stiffness);next+=r[i]*z[i];}
+        const b=next/rz;rz=next;
+        for(let i=0;i<n;i++) d[i]=z[i]+b*d[i];
+      }
+      for(let i=0;i<n;i++) moved[3*i+axis]=rest[3*i+axis]+x[i];
+    }
+    if(pass<passes-1) for(let i=0;i<n;i++) if(weight[i]) {
+      const e=offset[i]-((moved[3*i]-p[3*i])*normal[3*i]+(moved[3*i+1]-p[3*i+1])*normal[3*i+1]+(moved[3*i+2]-p[3*i+2])*normal[3*i+2]);
+      w[i]=weight[i]/(1+(e/scale)**2)**2;
+    }
+  }
+  return moved;
+}

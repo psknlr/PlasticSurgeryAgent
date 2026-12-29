@@ -98,3 +98,68 @@ test("the file carries hair as a second mesh in the face's units, and reads back
   assert.ok(Math.abs((g.hair.positions[1]-g.positions[31])-unit*(9-top[1]))<1e-5);
   assert.equal((await read(null)).hair,undefined);
 });
+
+test("a head is joined to the face: under its edge, closed all round, with ears, and it moves with the face",async()=>{
+  const {wholeHead,carrier,edgeOf,skin,unitOf}=await import("../../web/facefit/head.js");
+  const {denseSurface}=await import("../../web/facefit/shape.js"), {vertexNormals}=await import("../../web/facefit/surface.js");
+  const dense=denseSurface({positions:model.positions,triangles:model.triangles,uvs:model.uvs});
+  const positions=Float64Array.from(dense.positions.flat()), triangles=Uint32Array.from(dense.triangles.flat());
+  const size=256, pixels=new Uint8ClampedArray(4*size*size).map((_,i)=>[200,160,140,255][i%4]);
+  const h=wholeHead({model:model.positions.flat(),positions,uvs:model.uvs.flat(),triangles,texture:{pixels,size},hair:null});
+  const n=h.positions.length/3;
+  assert.ok(h.positions.every(Number.isFinite) && h.normals.every(Number.isFinite) && Math.max(...h.triangles)===n-1);
+  assert.ok(h.colors.every(v=>v>=0 && v<=1) && h.grain.pixels.length===4*h.grain.size**2 && h.grain.width>.5 && h.grain.width<20);
+  // Even skin in, even skin out: the tone goes on, and the grain changes nothing.
+  assert.ok(h.grain.pixels.every((v,i)=>i%4===3 || Math.abs(v-228)<=1));
+  // Every point of the face's edge has the head close under it.
+  let gap=0;
+  for(const i of edgeOf(triangles)) {
+    let best=Infinity;
+    for(let q=0;q<3*n;q+=3) best=Math.min(best,Math.hypot(h.positions[q]-positions[3*i],h.positions[q+1]-positions[3*i+1],h.positions[q+2]-positions[3*i+2]));
+    gap=Math.max(gap,best);
+  }
+  assert.ok(gap<.45,"gap at the edge "+gap);
+  // Nothing of it comes out through the face: seen from the front, the face is ahead of it.
+  const up=vertexNormals(positions,triangles);let out=0;
+  for(let q=0;q<3*n;q+=21) {
+    if(h.positions[q+2]<-3) continue;
+    let best=Infinity,at=0;
+    for(let i=0;i<positions.length;i+=12) {const d=(h.positions[q]-positions[i])**2+(h.positions[q+1]-positions[i+1])**2+(h.positions[q+2]-positions[i+2])**2;if(d<best) {best=d;at=i;}}
+    if(best<.09) out=Math.max(out,[0,1,2].reduce((s,k)=>s+(h.positions[q+k]-positions[at+k])*up[at+k],0));
+  }
+  assert.ok(out<.08,"above the face by "+out);
+  let left=0,right=0;
+  for(let q=0;q<3*n;q+=3) {const x=h.positions[q],y=h.positions[q+1],z=h.positions[q+2];if(y>-2.5 && y<4.6 && z<-3 && z>-9 && skin(x,y,z)>.8) x>0 ? left++ : right++;}
+  assert.ok(left>300 && right>300,"ears "+left+" "+right);
+  assert.ok(Math.abs(unitOf(positions)-1)<.05);
+  const pull=carrier(positions,h.positions,1), moved=positions.map((v,i)=>i%3===1 ? v-.3 : v), after=h.positions.slice();
+  pull(moved,after);
+  const shift=Array.from({length:n},(_,i)=>after[3*i+1]-h.positions[3*i+1]);
+  assert.ok(Math.min(...shift)<-.28 && Math.max(...shift)===0);
+  pull(positions,after);
+  assert.ok(after.every((v,i)=>Math.abs(v-h.positions[i])<1e-6),"and back");
+  // In the file it is a mesh of its own, called what it is.
+  const jpg=new Uint8Array([255,216,255,217,0]), texture={size:4,seen:new Uint8Array(16).fill(1),image:jpg,textureViews:3};
+  const read=async(hair)=>parseTwinGlb(await encodeFace(model,texture,{},hair,{...h,grain:{...h.grain,image:jpg}}).arrayBuffer());
+  const g=await read(null);
+  assert.equal(g.head.positions.length,3*n);assert.equal(g.hair,undefined);assert.match(g.extras.head,/Nothing about them was measured/);
+  const hair={positions:Float32Array.from([0,9,0,1,9,0,0,10,0]),normals:Float32Array.from([0,1,0,0,1,0,0,1,0]),uvs:new Float32Array(6),
+    triangles:Uint32Array.from([0,1,2]),seen:Uint8Array.from([1,0,1]),image:jpg};
+  const both=await read(hair);
+  assert.ok(both.hair && both.head && both.head.albedo && both.hair.albedo);
+});
+
+test("the edge of the hair comes down onto the skin and closes its small holes",async()=>{
+  const {tuck}=await import("../../web/facefit/head.js");
+  // A sheet of hair 1 cm over a plain, and the plain.
+  const grid=(m,step,y)=>{
+    const p=[],t=[];
+    for(let a=0;a<m;a++) for(let b=0;b<m;b++) p.push(a*step,y,b*step);
+    for(let a=0;a<m-1;a++) for(let b=0;b<m-1;b++) {const i=a*m+b;t.push(i,i+1,i+m,i+1,i+m+1,i+m);}
+    return {positions:Float32Array.from(p),normals:Float32Array.from(p,(_,i)=>i%3===1 ? 1 : 0),triangles:Uint32Array.from(t)};
+  };
+  const hair=grid(21,.5,1), ground=grid(41,.4,0);
+  tuck(hair,[ground],1);
+  const at=(a,b)=>hair.positions[3*(a*21+b)+1];
+  assert.ok(Math.abs(at(0,10)-.05)<.01 && at(1,10)<.6 && Math.abs(at(10,10)-1)<1e-6,[at(0,10),at(1,10),at(10,10)].join());
+});

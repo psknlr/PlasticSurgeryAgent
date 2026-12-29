@@ -1,28 +1,12 @@
-import { dot, normals, project } from "./fit_geometry.js";
+import { dot, normals, project } from "./fit_geometry.js?v=video1";
 
-// Use a bounded subset of the fitting views for texture. The UI retains
-// compressed blobs; one decoded view at a time bounds mobile memory.
+// Use a bounded subset of the fitting views for texture.
 function sources(cams) {
   const targets = [[0,0],[-34,0],[34,0],[-66,0],[66,0],[0,-18],[0,18],[-42,-16],[42,-16],[-42,20],[42,20]];
   return [...new Set(targets.map(([y,p])=>{
     const score = c=>Math.hypot(y-c.angle,p-c.pitch)+18*c.error;
     return cams.reduce((a,b)=>score(a)<score(b)?a:b);
   }))];
-}
-
-async function decode(frame) {
-  const image=await createImageBitmap(frame.blob);
-  const canvas=document.createElement("canvas");
-  try {
-    if (image.width !== frame.width || image.height !== frame.height) throw Error("照片与取景信息不一致，请重新拍摄。");
-    const s=Math.min(1,1920/Math.max(frame.width,frame.height));
-    canvas.width=Math.round(image.width*s); canvas.height=Math.round(image.height*s);
-    const g=canvas.getContext("2d",{willReadFrequently:true});
-    g.drawImage(image,0,0,canvas.width,canvas.height);
-    return g.getImageData(0,0,canvas.width,canvas.height);
-  } finally {
-    image.close(); canvas.width=0; canvas.height=0;
-  }
 }
 
 // Barycentric rasterizer in pixel-centre coordinates.
@@ -50,7 +34,8 @@ function projectCage(cam,mesh,N,primary) {
   const pv=mesh.positions.map((p,i)=>{
     const [u,v,d]=project(cam,p);
     const px=.5+u*f/width, py=.5-v*f/height;
-    const [x,y]=cam.xy[i];
+    // Refined cameras and surface already meet the photographs. Only the landmark fit is pulled to its landmarks.
+    const [x,y]=cam.xy?.[i] || [u,v];
     const err=d*Math.hypot(x-u,y-v);
     // Anchor facial features to image landmarks, but cap far-side hallucinations.
     const t=Math.min(1,.62/Math.max(.001,err));
@@ -73,9 +58,10 @@ function projectCage(cam,mesh,N,primary) {
   return {pv,depths};
 }
 
-function contribute(img,cam,mesh,N,uv,values,size,primary) {
+function contribute(cam,mesh,N,uv,values,size,primary) {
   const {pv,depths}=projectCage(cam,mesh,N,primary);
-  const {data,width,height}=img;
+  // The crop of the photograph around the face: its corner and its pixels per photograph pixel.
+  const {data,width,height,x0,y0,scale}=cam.frame.crop, W=cam.frame.width*scale,H=cam.frame.height*scale;
   for (const [i,j,k] of mesh.triangles) {
     const a=pv[i],b=pv[j],c=pv[k];
     // A front-facing triangle in image space (positive y down) has negative area.
@@ -83,8 +69,8 @@ function contribute(img,cam,mesh,N,uv,values,size,primary) {
     raster(size,uv[i],uv[j],uv[k],(idx,u,v,w)=>{
       const weight=u*a.weight+v*b.weight+w*c.weight;
       if (weight<.004) return;
-      const x=width*(u*a.u+v*b.u+w*c.u)-.5;
-      const y=height*(u*a.v+v*b.v+w*c.v)-.5;
+      const x=W*(u*a.u+v*b.u+w*c.u)-x0*scale-.5;
+      const y=H*(u*a.v+v*b.v+w*c.v)-y0*scale-.5;
       if (x<0 || y<0 || x>=width-1 || y>=height-1) return;
       const zx=Math.round(u*a.z[0]+v*b.z[0]+w*c.z[0]);
       const zy=Math.round(u*a.z[1]+v*b.z[1]+w*c.z[1]);
@@ -123,35 +109,40 @@ function fill(values,n) {
   }
 }
 
-export async function bake(mesh,size,onProgress) {
+/** Blend the views' colours in texture space. Every camera's frame carries its face crop. Pure: no canvas. */
+export function fuse(mesh,size,onProgress=()=>{}) {
   const views=sources(mesh.cams), N=normals(mesh.positions,mesh.triangles);
   const uv=mesh.uvs.map(([u,v])=>[u*size-.5,v*size-.5]);
   const values=new Float32Array(4*size*size);
   for (let n=0;n<views.length;n++) {
     onProgress("正在融合可见纹理 · "+(n+1)+" / "+views.length);
-    const img=await decode(views[n].frame);
-    contribute(img,views[n],mesh,N,uv,values,size,n===0);
-    await new Promise(resolve=>setTimeout(resolve,0));
+    contribute(views[n],mesh,N,uv,values,size,n===0);
   }
   const seen=new Uint8Array(size*size);
+  let count=0;
   for(let i=0;i<values.length;i+=4) if (values[i+3]>.004) {
-    seen[i>>2]=1;
+    seen[i>>2]=1;count++;
     for(let k=0;k<3;k++) values[i+k]/=values[i+3];
   }
-  if (seen.reduce((a,b)=>a+b,0)<.3*size*size) throw Error("可见纹理不足，请补拍正面和左右斜面。");
+  if (count<.3*size*size) throw Error("可见纹理不足，请补拍正面和左右斜面。");
   fill(values,size);
+  const pixels=new Uint8ClampedArray(4*size*size);
+  for(let i=0;i<values.length;i+=4) {
+    for(let k=0;k<3;k++) pixels[i+k]=values[i+k];
+    pixels[i+3]=255;
+  }
+  return {pixels,size,seen,textureViews:views.length};
+}
+
+export async function encodeTexture({pixels,size}) {
   const canvas=document.createElement("canvas");
   canvas.width=canvas.height=size;
   try {
-    const ctx=canvas.getContext("2d");
-    const pixels=ctx.createImageData(size,size);
-    for(let i=0;i<values.length;i+=4) {
-      for(let k=0;k<3;k++) pixels.data[i+k]=values[i+k];
-      pixels.data[i+3]=255;
-    }
-    ctx.putImageData(pixels,0,0);
+    const ctx=canvas.getContext("2d"), image=ctx.createImageData(size,size);
+    image.data.set(pixels);
+    ctx.putImageData(image,0,0);
     const jpg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.95));
     if (!jpg || jpg.type!=="image/jpeg") throw Error("未能导出 JPEG 贴图。");
-    return {image:new Uint8Array(await jpg.arrayBuffer()),size,seen,textureViews:views.length};
+    return new Uint8Array(await jpg.arrayBuffer());
   } finally {canvas.width=0;canvas.height=0;}
 }

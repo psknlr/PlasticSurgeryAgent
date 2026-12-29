@@ -12,7 +12,8 @@ release. Reconstruction files have separate access controls and do not constitut
   metric 3D twins of the face reconstructed from phone photographs.
 
 The [public capture page](https://plasti.impf.ai/) runs face detection and preview generation in the browser.
-It takes each photograph by itself once the head has been at the right angle and still for half a second.
+From one video of a head turning, recorded there or imported, it picks the frames and builds the model by itself.
+Its photograph mode takes each picture by itself once the head has been at the right angle and still for half a second.
 The [synthetic face lab](https://plasti.impf.ai/static/facefit/generator.html) generates a surface without a camera.
 You can compare six shape edits and export a separate, unscaled OBJ. The [experimental shape prior](tools/face_prior/README.md)
 is opt-in for multiview reconstruction. These previews cannot predict surgical outcomes.
@@ -126,7 +127,9 @@ When framing and pose are stable, the indicator turns green and the page says �
 Choose 用公开头模试建 to try five rendered thumbnails of a public head scan (a real person, CC BY 3.0). Only the demo scales
 those thumbnails to twice their original dimensions. Personal inputs retain the native resolution checks.
 The separate static app uses on-device detection,
-multi-view fitting and texture projection. Photos stay in this tab until the user saves a file.
+multi-view fitting, matching of skin detail and profiles between the views, and texture projection
+([how close it comes](tools/face_video/README.md), on rendered videos only). Photos and video stay in this tab, and a
+recording is never stored; the user saves the model.
 The GLB is an **unscaled, inferred surface**. For reconstruction with physical references, export a
 three-ring capture with three independent checks and run it on the private workstation.
 See [capture steps, limitations and build instructions](design/browser_capture_zh.md).
@@ -428,6 +431,7 @@ covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thing local
 | Frame checks, consent, clinical holds, role restrictions and capture retention | `demo/test_capture_quality.py`, `demo/test_twin_api.py`, `demo/js/capture.test.mjs` |
 | Pose, surface integrity, withheld measurements, camera and grade evidence | `demo/test_twin.py`, `demo/test_surface_fidelity.py`, `demo/test_twin_quality.py`, `demo/js/twin_evidence.test.mjs` |
 | Nonmetric preview and clinical photo safeguards | `demo/test_photo_preview.py`, `demo/test_clinical_photo_safety.py` |
+| A video becomes a model on the device, with few enough frames, refusal of weak evidence and no upload | `demo/js/sweep.test.mjs`, `demo/js/photometric.test.mjs`, CI job `capture-page` |
 | Only signed-in impf.ai accounts reach the workspace and API; the server answers its gateway alone, and a browser cannot name the account | `demo/test_signin.py`, `deploy/cloudflare/test/gate.test.mjs` |
 
 ## Repository layout

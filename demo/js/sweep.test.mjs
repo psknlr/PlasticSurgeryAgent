@@ -1,0 +1,205 @@
+// Video to model without a browser: which frames are kept, when a sweep is enough, and the panel that runs it.
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {createSweep,coverage,schedule,between,APART,MOST} from "../../web/facefit/sweep.js";
+import {separation} from "../../web/facefit/policy.js";
+import {faceWindow} from "../../web/facefit/crop.js";
+import {createSweepPanel,advice} from "../../web/facefit/sweep_panel.js";
+import {take,readVideo} from "../../web/facefit/video.js";
+
+const view=(yaw,pitch=0,sharpness=10,time=0,extra={})=>({ok:true,yaw,pitch,roll:0,sharpness,time,...extra});
+const turn=(fps=10)=>{                               // front, one side, the other, front, chin up, chin down
+  const knots=[[0,0,0],[2500,-68,0],[7000,68,0],[9500,0,0],[10800,0,-18],[12600,0,18]];
+  const out=[];
+  for(let t=0;t<=12600;t+=1000/fps) {
+    const i=Math.max(1,knots.findIndex(k=>k[0]>=t)),[a,b]=[knots[i-1],knots[i]],s=(t-a[0])/(b[0]-a[0]);
+    out.push(view(a[1]+s*(b[1]-a[1]),a[2]+s*(b[2]-a[2]),10,t));
+  }
+  return out;
+};
+
+test("a head turn gives one frame per direction, spread over all of it",()=>{
+  const sweep=createSweep();
+  for(const v of turn()) sweep.offer(v);
+  const kept=sweep.frames(), state=sweep.state();
+  assert.ok(kept.length>=18 && kept.length<=MOST,String(kept.length));
+  for(const [i,a] of kept.entries()) for(const b of kept.slice(i+1)) assert.ok(separation(a,b)>=APART-1e-6);
+  assert.ok(state.ready && state.complete && state.next===null);
+  assert.ok(state.left>58 && state.right>58);
+});
+
+test("a sharper look at a kept direction replaces it, a blurred, unusable or merely equal one does not",()=>{
+  const sweep=createSweep();
+  assert.ok(sweep.offer(view(0,0,10,0)));
+  assert.equal(sweep.offer(view(1,0,10.5,1000)),null);
+  assert.equal(sweep.offer(view(1,0,4,2000)),null);
+  assert.ok(sweep.offer(view(1,0,20,3000)));
+  assert.equal(sweep.frames().length,1);
+  assert.equal(sweep.frames()[0].sharpness,20);
+  for(const bad of [view(30,0,99,0,{ok:false}),view(NaN),view(30,0,NaN),view(88),view(30,45),view(30,0,99,0,{roll:40}),null])
+    assert.equal(sweep.offer(bad),null);
+  assert.equal(sweep.frames().length,1);
+});
+
+test("the same sharpness counts for less while the head is moving fast",()=>{
+  const sweep=createSweep();
+  sweep.offer(view(-20,0,10,0));sweep.offer(view(0,0,10,200));      // 100 degrees a second
+  const blurred=sweep.frames().find(v=>v.yaw===0);
+  assert.ok(blurred.speed>90);
+  assert.ok(sweep.offer(view(0,0,10,5000)),"held still, as sharp as before: preferred");
+});
+
+test("memory is bounded however long and wild the video is",()=>{
+  const sweep=createSweep();
+  for(let i=0;i<4000;i++) sweep.offer(view(80*Math.sin(i*.37),34*Math.sin(i*.11),10+i%7,i*700));
+  assert.ok(sweep.frames().length<=MOST);
+  assert.ok(sweep.state().complete);
+});
+
+test("coverage needs a front, both sides and no gap the matching cannot bridge, and names the next direction",()=>{
+  const at=(...yaws)=>coverage(yaws.map(y=>view(y)));
+  assert.equal(at().next,"front");
+  assert.equal(at(-60,-45,-30,30,45,60).ready,false);
+  const oneSide=at(0,-15,-30,-45,-60);
+  assert.equal(oneSide.ready,false);
+  assert.equal(oneSide.next,"left");
+  assert.equal(at(0,-15,-30,15,30).ready,true);
+  assert.equal(at(0,-15,-30,60,70).ready,false,"a jump from 0 to 60 is not a side");
+  assert.equal(at(0,-20,-40,-60,20,40,60).next,"low");
+});
+
+test("a file is looked at evenly, then again where the head moved between two looks",()=>{
+  const even=schedule(12);
+  assert.ok(even.length>=60 && even[0]>0 && even.at(-1)<12);
+  assert.ok(schedule(280).length<=64 && schedule(1).length>=8);
+  const extra=between([view(0,0,1,0),view(2,0,1,200),view(25,0,1,400),view(26,0,1,600)]);
+  assert.ok(extra.length>=2 && extra.every(t=>t>200 && t<400));
+  assert.deepEqual(between([view(0,0,1,0),view(1,0,1,200)]),[]);
+});
+
+test("the face window stays inside the photograph and keeps large faces to a bounded size",()=>{
+  const face=(l,t,r,b)=>Array.from({length:478},(_,i)=>({x:i%2?l:r,y:i%3?t:b}));
+  const w=faceWindow(face(.3,.2,.7,.8),3000,4000);
+  assert.ok(w.x0<900 && w.x1>2100 && w.y0<800 && w.y1>3200);
+  assert.ok((w.y1-w.y0)*w.scale<=960.01);
+  const edge=faceWindow(face(-.1,-.1,1.1,1.1),640,480);
+  assert.deepEqual([edge.x0,edge.y0,edge.x1,edge.y1],[0,0,640,480]);
+  assert.equal(faceWindow(face(.5,.5,.51,.51),640,480),null);
+});
+
+// ------------------------------------------------------------------------------------------------ the panel
+const html=readFileSync(new URL("../../web/facefit/index.html",import.meta.url),"utf8");
+const flush=async(n=6)=>{for(let i=0;i<n;i++) await new Promise(resolve=>setImmediate(resolve));};
+function panel(t,{views=turn(),fail,facing}={}) {
+  const el=Object.fromEntries([...html.matchAll(/\bid="(sweep[^"]*|reach[^"]*)"/g)].map(m=>{
+    const node={style:{},attrs:{},classList:{toggle(name,on){this[name]=!!on;}},setAttribute(k,v){this.attrs[k]=v;},play:async()=>{},click(){this.clicked=true;}};
+    return [m[1],node];
+  }));
+  const log={shown:[],cues:[],busy:[],stops:0,built:[],requests:[]};
+  const track={readyState:"live",label:"",getSettings:()=>({facingMode:facing||"user"}),stop(){log.stops++;}};
+  const media={getTracks:()=>[track],getVideoTracks:()=>[track]};
+  const env={navigator:{mediaDevices:{getUserMedia:async r=>{log.requests.push(r);if(fail==="camera") throw Object.assign(Error(),{name:"NotAllowedError"});return media;}}},isSecureContext:true};
+  for(const [k,v] of Object.entries(env)) {
+    const old=Object.getOwnPropertyDescriptor(globalThis,k);
+    Object.defineProperty(globalThis,k,{value:v,configurable:true});
+    t.after(()=>{if(old) Object.defineProperty(globalThis,k,old);else delete globalThis[k];});
+  }
+  let release;const gate=new Promise(resolve=>{release=resolve;});
+  const sweepOf=list=>{const s=createSweep();for(const v of list) s.offer(v);return s;};
+  const tools=async()=>({
+    estimator:{close(){log.closed=true;}},
+    video:{
+      async watchCamera(video,estimator,{onLook,live,finished}) {
+        const sweep=createSweep();
+        for(const v of views) {if(!live()) return null;if(finished()) break;sweep.offer(v);onLook({...v,reasons:v.reasons},sweep.state());}
+        if(fail==="wait") {await gate;if(!live()) return null;}
+        return sweep;
+      },
+      async readVideo(file,estimator,{onLook,stopped}) {
+        onLook(.5,sweepOf(views).state());
+        if(fail==="file") throw Error("无法读取这段视频。");
+        if(fail==="wait") {await gate;if(stopped()) return null;}
+        return sweepOf(views);
+      },
+    },
+    async buildFace(frames,progress,prior){log.built.push(frames);progress("…");assert.equal(prior,false);return {glb:"glb",stats:{views:frames.length}};},
+  });
+  const page={consent:false,authorize(run){this.consent=true;run();},consented(){return this.consent;},cueFor:()=>"face",
+    busy:on=>log.busy.push(on),present:async(r,origin)=>{log.shown.push([r,origin]);},
+    voice:{state:false,on(){return this.state;},toggle(){this.state=!this.state;},disable(){this.state=false;},cue:k=>log.cues.push(k)}};
+  const control=createSweepPanel(id=>el[id],page,tools);
+  const choose=file=>{el.sweepImport.onclick();el.sweepFile.files=[file];el.sweepFile.onchange();};
+  return {el,log,page,control,release,choose};
+}
+
+test("one take goes from the camera to the preview with no further tap, and the camera is off before the build",async t=>{
+  const {el,log}=panel(t);
+  el.sweepRecord.onclick();await flush();
+  assert.equal(log.requests[0].audio,false);
+  assert.equal(log.built.length,1);
+  assert.ok(log.built[0].length>=18);
+  assert.equal(log.stops,1);
+  assert.equal(log.shown.length,1);
+  assert.equal(log.busy.at(-1),false);
+  for(const cue of ["faceLeft","faceRight","faceUp","faceDown","done"]) assert.ok(log.cues.includes(cue),cue);
+});
+
+test("a file goes the same way without opening a camera, and the picker is emptied",async t=>{
+  const {el,log,choose}=panel(t);
+  choose({size:1e6});await flush();
+  assert.equal(el.sweepFile.value,"");
+  assert.equal(log.requests.length,0);
+  assert.equal(log.shown.length,1);
+  assert.match(log.shown[0][1],/视频/);
+});
+
+test("too little turning is said in terms of what to do, and nothing is built",async t=>{
+  const {el,log,choose}=panel(t,{views:[0,-8,-16,-24,-32,-40].map((y,i)=>view(y,0,10,i*300))});
+  choose({size:1e6});await flush();
+  assert.equal(log.built.length,0);
+  assert.equal(el.sweepNotice.hidden,false);
+  assert.match(el.sweepNotice.textContent,/右转/);
+  assert.equal(el.sweepRecord.disabled,false);
+});
+
+test("a refused camera and an unreadable file leave the panel ready for the other way in",async t=>{
+  for(const fail of ["camera","file"]) {
+    const {el,log,choose}=panel(t,{fail});
+    if(fail==="camera") el.sweepRecord.onclick(); else choose({size:1e6});
+    await flush();
+    assert.ok(el.sweepNotice.textContent.length>4);
+    assert.equal(log.busy.at(-1),false);
+    assert.equal(el.sweepImport.disabled,false);
+    assert.equal(log.built.length,0);
+  }
+});
+
+test("stopping releases the camera and a late result changes nothing",async t=>{
+  const {el,log,control,release}=panel(t,{fail:"wait"});
+  el.sweepRecord.onclick();await flush();
+  assert.equal(control.active(),true);
+  el.sweepStop.onclick();
+  assert.equal(log.stops,1);
+  assert.equal(control.active(),false);
+  release();await flush();
+  assert.equal(log.built.length+log.shown.length,0);
+});
+
+test("directions are the subject's own in a selfie and the camera's when someone else films",()=>{
+  const state=coverage([view(0),view(-20),view(-40),view(-60)]);
+  assert.equal(advice(state,"user").key,"faceRight");
+  assert.equal(advice(state,"environment").key,"left");
+});
+
+test("a frame and its landmarks come from one look; a face cut off at capture is not kept",()=>{
+  const marks=Array.from({length:478},()=>({x:.5,y:.5}));      // too small to cut out
+  const sweep=createSweep();
+  take(sweep,{look:()=>({...view(0),landmarks:marks})},{},640,480,0);
+  assert.equal(sweep.frames().length,0);
+});
+
+test("oversized files are refused before anything is opened",async()=>{
+  await assert.rejects(readVideo({size:3*1024**3},{}),/2 GB/);
+  await assert.rejects(readVideo(null,{}),/2 GB/);
+});

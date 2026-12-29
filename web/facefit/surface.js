@@ -1,0 +1,103 @@
+// Loop subdivision of a fixed topology as sparse matrices. The connectivity of the face never changes, so its
+// stencils are built once and a surface costs one matrix product per level. Positions are flat Float64Arrays.
+export const flat=points=>points instanceof Float64Array ? points : Float64Array.from(points.flat());
+export const unflat=p=>Array.from({length:p.length/3},(_,i)=>[p[3*i],p[3*i+1],p[3*i+2]]);
+
+function csr(rows) {
+  const start=new Uint32Array(rows.length+1);
+  rows.forEach((r,i)=>{start[i+1]=start[i]+r.length;});
+  const index=new Uint32Array(start.at(-1)), weight=new Float64Array(index.length);
+  rows.forEach((r,i)=>r.forEach(([j,w],k)=>{index[start[i]+k]=j;weight[start[i]+k]=w;}));
+  return {start,index,weight,n:rows.length};
+}
+export function apply({start,index,weight,n},x,width=3) {
+  const out=new Float64Array(n*width);
+  for(let i=0;i<n;i++) for(let k=start[i];k<start[i+1];k++) {
+    const w=weight[k], j=index[k]*width;
+    for(let c=0;c<width;c++) out[i*width+c]+=w*x[j+c];
+  }
+  return out;
+}
+
+// One level: the triangles after the split, the smoothing rule for positions and the midpoint rule for texture
+// coordinates. Vertex order matches subdivide() in fit_geometry.js, so indices 0 to 467 stay the landmarks.
+function split(triangles,n) {
+  const edges=new Map(), ring=Array.from({length:n},()=>new Set()), rim=Array.from({length:n},()=>[]);
+  const next=[];
+  let count=n;
+  const mid=(a,b,c)=>{
+    const key=Math.min(a,b)*n+Math.max(a,b), e=edges.get(key);
+    if(e) {e.d=c;return e.id;}
+    ring[a].add(b);ring[b].add(a);
+    edges.set(key,{a,b,c,id:count});
+    return count++;
+  };
+  for(let t=0;t<triangles.length;t+=3) {
+    const a=triangles[t],b=triangles[t+1],c=triangles[t+2], x=mid(a,b,c),y=mid(b,c,a),z=mid(c,a,b);
+    next.push(a,x,z,b,y,x,c,z,y,x,y,z);
+  }
+  const rows=Array(count), tex=Array(count);
+  for(const {a,b,c,d,id} of edges.values()) {
+    if(d===undefined) {rim[a].push(b);rim[b].push(a);}
+    rows[id]=d===undefined ? [[a,.5],[b,.5]] : [[a,.375],[b,.375],[c,.125],[d,.125]];
+    tex[id]=[[a,.5],[b,.5]];
+  }
+  for(let i=0;i<n;i++) {
+    const ns=rim[i].length?rim[i]:[...ring[i]], m=ns.length;
+    const beta=rim[i].length ? .125 : (.625-(.375+.25*Math.cos(2*Math.PI/m))**2)/m;
+    rows[i]=[[i,1-beta*m],...ns.map(j=>[j,beta])];
+    tex[i]=[[i,1]];
+  }
+  return {triangles:Uint32Array.from(next),smooth:csr(rows),tex:csr(tex)};
+}
+
+function rings(triangles,n) {
+  const ring=Array.from({length:n},()=>new Set());
+  for(let t=0;t<triangles.length;t+=3) for(let k=0;k<3;k++) {
+    const a=triangles[t+k],b=triangles[t+(k+1)%3];
+    ring[a].add(b);ring[b].add(a);
+  }
+  return csr(ring.map(s=>[...s].map(j=>[j,1/s.size])));
+}
+
+const cache=new WeakMap();
+/** Levels 0 (the cage) to 3 of a triangle list, built on first use and shared by every later face. */
+export function hierarchy(triangles) {
+  let levels=cache.get(triangles);
+  if(!levels) {
+    let t=Uint32Array.from(triangles.flat()), n=1+t.reduce((a,b)=>Math.max(a,b),0);
+    levels=[{triangles:t,n}];
+    for(let k=0;k<3;k++) {
+      const step=split(t,n);
+      t=step.triangles;n=step.smooth.n;
+      levels.push({...step,n});
+    }
+    cache.set(triangles,levels);
+  }
+  return levels;
+}
+export const neighbours=level=>level.ring??=rings(level.triangles,level.n);
+export function refineTo(levels,points,from,to) {
+  for(let k=from+1;k<=to;k++) points=apply(levels[k].smooth,points);
+  return points;
+}
+export function textureAt(levels,uvs,to) {
+  let uv=Float64Array.from(uvs.flat());
+  for(let k=1;k<=to;k++) uv=apply(levels[k].tex,uv,2);
+  return uv;
+}
+
+export function vertexNormals(p,triangles) {
+  const out=new Float64Array(p.length);
+  for(let t=0;t<triangles.length;t+=3) {
+    const a=3*triangles[t],b=3*triangles[t+1],c=3*triangles[t+2];
+    const x1=p[b]-p[a],y1=p[b+1]-p[a+1],z1=p[b+2]-p[a+2],x2=p[c]-p[a],y2=p[c+1]-p[a+1],z2=p[c+2]-p[a+2];
+    const x=y1*z2-z1*y2,y=z1*x2-x1*z2,z=x1*y2-y1*x2;
+    for(const i of [a,b,c]) {out[i]+=x;out[i+1]+=y;out[i+2]+=z;}
+  }
+  for(let i=0;i<out.length;i+=3) {
+    const s=Math.hypot(out[i],out[i+1],out[i+2])||1;
+    out[i]/=s;out[i+1]/=s;out[i+2]/=s;
+  }
+  return out;
+}

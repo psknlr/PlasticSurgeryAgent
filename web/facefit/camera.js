@@ -24,8 +24,8 @@ export function cameraDenied(error) {
 
 // A preference permits a single-camera device to start. An explicit live swap
 // must change lenses. On older browsers use a *labelled* video input only.
-export async function openCamera(devices, facing, {previous, pin, active}) {
-  const video={width:{ideal:3840},height:{ideal:2160}};
+export async function openCamera(devices, facing, {previous, pin, active, size={width:{ideal:3840},height:{ideal:2160}}}) {
+  const video=size;
   async function attempt(selection, knownFacing=null) {
     if (!active()) return null;
     const media=await devices.getUserMedia({audio:false, video:{...video,...selection}});

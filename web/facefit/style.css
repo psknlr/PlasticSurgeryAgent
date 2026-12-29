@@ -218,3 +218,15 @@ dialog input{margin-top:3px}
 .generator .footnote a{display:inline}
 .generator #status{color:#84511e}
 @media(max-width:580px){.generator .seedbar{gap:8px}.generator .seedbar button{flex:1;padding:8px}.generator .seedbar a{width:100%}.generator .seedbar input{width:85px}.nav nav{gap:9px}.nav nav a{font-size:12px;white-space:nowrap}.nav nav svg{display:none}}
+
+.sweep{position:static;max-width:720px;margin:auto;padding:10px}
+#sweepVideo{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#0b2727}
+#sweepVideo.mirrored{transform:scaleX(-1)}
+#sweepIdle{position:absolute;inset:0;display:grid;place-items:center}
+#sweepIdle svg{width:min(70%,320px)}
+#sweepLens{pointer-events:auto;min-height:42px;padding:7px 12px;font-size:13px;color:#f0fff9;background:#071e1fda;border:1px solid #ffffff75;border-radius:12px}
+#sweepLens:disabled{opacity:.55}
+.reach{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 10px;font-size:12px;color:var(--muted)}
+.reach label{display:grid;gap:4px}
+.reach i{display:block;height:6px;border-radius:4px;background:#e3ebe8;overflow:hidden}
+.reach b{display:block;height:100%;width:0;background:#178a72;transition:width .2s}

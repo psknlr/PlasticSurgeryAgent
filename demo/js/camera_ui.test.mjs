@@ -105,6 +105,7 @@ function fixture(t){
     const fire=queued;queued=null;clock+=270;
     await fire();await flush();
   }
+  el.quick.onclick();                                 // the page opens on the video tab (sweep.test.mjs)
   return {el,click,open,frame,selected,requests,events,tracks,saved,tries,stream,document,
     intercept:handler=>{override=handler;},defer:p=>{pendingPreview=p;},refuse:n=>{refusals=n;},
     running:()=>!!queued};

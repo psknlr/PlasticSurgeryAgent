@@ -199,7 +199,7 @@ const blank=reason=>({ok:false,reasons:reason?[reason]:[],yaw:null,pitch:null,ro
 
 function assess(model, points, image, tile) {
   if (points.length!==478 || points.some(p=>![p.x,p.y,p.z].every(Number.isFinite))) return blank("人脸定位不稳定");
-  const out=blank(), {width,height}=image;
+  const out=blank(), {width,height}=image, pixels=image.image || image;
   const [x,y,w,h]=out.face_box=faceBox(points);
   if (x<.018 || y<.018 || x+w>.982 || y+h>.982) out.reasons.push("请完整保留前额、下颌和面部轮廓");
   if (h*height < Math.max(145,.22*Math.max(width,height))) out.reasons.push("面部太小，请保持焦段并向前靠近");
@@ -208,7 +208,7 @@ function assess(model, points, image, tile) {
   if (!pose) { out.reasons.push("面部定位不稳定，请调整相机角度"); return out; }
   if (Math.abs(pose.yaw)>89 || Math.abs(pose.pitch)>47) out.reasons.push("角度过大，请向正面移动");
   if (Math.abs(pose.roll)>15) out.reasons.push("请竖直握持手机，避免画面倾斜");
-  tile.drawImage(image,x*width,y*height,w*width,h*height,0,0,W,H);
+  tile.drawImage(pixels,x*width,y*height,w*width,h*height,0,0,W,H);
   const {reasons,...stats}=quality(tile.getImageData(0,0,W,H).data);
   out.reasons.push(...reasons);
   return {...out,...pose,...stats,landmarks:points,ok:out.reasons.length===0};
@@ -225,7 +225,7 @@ function unwarp(landmarks, matrix, flip, model, width, height) {
   });
 }
 
-export async function createEstimator() {
+export async function createEstimator({moving=false}={}) {
   const [{FilesetResolver, FaceLandmarker},model] = await Promise.all([
     import("./vision_bundle.mjs"),
     fetch(asset("./canonical_face.json"),{mode:"same-origin",redirect:"error"}).then(r=>{
@@ -236,7 +236,7 @@ export async function createEstimator() {
   const files=await FilesetResolver.forVisionTasks(asset("./wasm"));
   const task=await FaceLandmarker.createFromOptions(files,{
     baseOptions:{modelAssetPath:asset("./face_landmarker.task"),delegate:"CPU"},
-    runningMode:"IMAGE",numFaces:2,minFaceDetectionConfidence:.26,minFacePresenceConfidence:.34,
+    runningMode:moving ? "VIDEO" : "IMAGE",numFaces:moving ? 1 : 2,minFaceDetectionConfidence:.26,minFacePresenceConfidence:.34,
   });
   const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d",{willReadFrequently:true});
   const tile=document.createElement("canvas");
@@ -244,7 +244,23 @@ export async function createEstimator() {
   const tileCtx=tile.getContext("2d",{willReadFrequently:true});
   tileCtx.imageSmoothingQuality="high";
   let closed=false;
+  let ticks=0;
   return {
+    /** One look at a moving view (a video element or a bitmap of width x height). The detector follows the face from
+     * the look before, one inference in place of up to twelve. Blur is reported, not refused: the caller compares. */
+    look(source,sourceWidth,sourceHeight) {
+      if (closed || !moving) throw Error("检测器不可用");
+      const s=Math.min(1,960/Math.max(sourceWidth,sourceHeight));
+      const width=Math.round(sourceWidth*s), height=Math.round(sourceHeight*s);
+      if (canvas.width!==width || canvas.height!==height) {canvas.width=width;canvas.height=height;}
+      ctx.resetTransform();
+      ctx.drawImage(source,0,0,width,height);
+      const face=task.detectForVideo(canvas,ticks+=33).faceLandmarks[0];   // its clock must rise even when a seek goes back
+      if (!face || face.length!==478) return blank("未检测到人脸，请调整光线并让面部完整入镜");
+      const seen=assess(model,face.map(({x,y,z})=>({x,y,z})),{image:canvas,width,height},tileCtx);
+      const blocking=seen.reasons.filter(reason=>!/模糊/.test(reason));
+      return {...seen,ok:seen.yaw!=null && !blocking.length,reasons:blocking,sharpness:seen.detail};
+    },
     async inspect(image) {
       if (closed) throw Error("检测器已关闭");
       if (!image || Math.min(image.width,image.height)<240) return blank("图像过小，请使用原始照片");

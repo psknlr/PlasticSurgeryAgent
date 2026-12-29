@@ -1,0 +1,119 @@
+// The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
+// "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
+// under the page's own content policy, and the preview.
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90]
+// DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
+// screenshots, and prints times. Needs Chrome and ffmpeg, no npm package.
+import {createServer} from "node:http";
+import {spawn,execFileSync} from "node:child_process";
+import {existsSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {extname,join,normalize,resolve} from "node:path";
+import {parseArgs} from "node:util";
+import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
+
+const {values:o}=parseArgs({options:{site:{type:"string"},dir:{type:"string"},chrome:{type:"string",default:"google-chrome"},
+  limit:{type:"string",default:"90"},print:{type:"boolean",default:false}}});
+const site=resolve(o.site), dir=resolve(o.dir), work=mkdtempSync(join(tmpdir(),"facefit-")), limit=1000*Number(o.limit);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",
+  ".json":"application/json",".wasm":"application/wasm"};
+const outside=[];
+const server=createServer((req,res)=>{
+  const path=normalize(decodeURIComponent(new URL(req.url,"http://x").pathname)), file=join(site,path.endsWith("/")?path+"index.html":path);
+  if(!file.startsWith(site) || !existsSync(file)) {res.writeHead(404).end();return;}
+  if(req.method!=="GET") outside.push(req.method+" "+path);
+  res.writeHead(200,{"content-type":TYPES[extname(file)]||"application/octet-stream"});res.end(readFileSync(file));
+});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+const home=`http://127.0.0.1:${server.address().port}/`;
+// The pretend camera is a computer's: a landscape picture with the head and shoulders in the middle.
+execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-vf","crop=1080:1240,scale=-2:1080,pad=1920:1080:-1:-1:gray","-c:v","mjpeg","-q:v","3","-an",join(work,"camera.mjpeg")]);
+const chrome=spawn(o.chrome,["--headless=new","--no-sandbox","--no-first-run","--disable-gpu-sandbox","--enable-unsafe-swiftshader",
+  "--window-size=1200,1000","--remote-debugging-port=0",`--user-data-dir=${join(work,"profile")}`,"--use-fake-ui-for-media-stream",
+  "--use-fake-device-for-media-stream",`--use-file-for-fake-video-capture=${join(work,"camera.mjpeg")}`,"about:blank"],{stdio:"ignore"});
+let failed=0;
+try {
+  const portFile=join(work,"profile/DevToolsActivePort");
+  for(let i=0;i<150 && !existsSync(portFile);i++) await sleep(200);
+  await sleep(300);
+  const port=readFileSync(portFile,"utf8").split("\n")[0];
+  const target=(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t=>t.type==="page");
+  const socket=new WebSocket(target.webSocketDebuggerUrl), waiting=new Map(), complaints=[];
+  await new Promise((r,j)=>{socket.onopen=r;socket.onerror=j;});
+  let id=0;
+  socket.onmessage=({data})=>{
+    const m=JSON.parse(data);
+    if(m.id) {const {yes,no}=waiting.get(m.id);waiting.delete(m.id);m.error?no(Error(m.error.message)):yes(m.result);}
+    if(m.method==="Runtime.exceptionThrown") complaints.push("exception: "+(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text));
+    if(m.method==="Log.entryAdded" && m.params.entry.level==="error") complaints.push(m.params.entry.text+" "+(m.params.entry.url||""));
+    if(m.method==="Network.requestWillBeSent") {const u=m.params.request.url;if(!/^(blob:|data:)/.test(u) && !u.startsWith(home)) outside.push(u);}
+  };
+  const send=(method,params={})=>new Promise((yes,no)=>{waiting.set(++id,{yes,no});socket.send(JSON.stringify({id,method,params}));});
+  const ask=async expression=>{
+    const r=await send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true,userGesture:true});
+    if(r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const until=async(expression,what,ms=limit)=>{
+    for(const end=Date.now()+ms;Date.now()<end;await sleep(100)) {const v=await ask(expression);if(v) return v;}
+    throw Error("timed out: "+what);
+  };
+  const shot=async name=>{
+    writeFileSync(join(dir,name),Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+    if(o.print) console.log("SHOT",name,(await send("Page.captureScreenshot",{format:"jpeg",quality:45})).data);
+  };
+  for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
+  await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
+
+  for(const way of ["file","live"]) {
+    const from=complaints.length;
+    try {
+      await send("Page.navigate",{url:home});
+      await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
+      if(way==="file") await shot("browser_page.png");
+      const start=Date.now();
+      await ask(`document.getElementById("${way==="file"?"sweepImport":"sweepRecord"}").click()`);
+      await ask(`(()=>{const a=document.getElementById("agree");a.checked=true;a.onchange();document.getElementById("yes").click();})()`);
+      if(way==="file") {
+        const {root}=await send("DOM.getDocument"), {nodeId}=await send("DOM.querySelector",{nodeId:root.nodeId,selector:"#sweepFile"});
+        await send("DOM.setFileInputFiles",{nodeId,files:[join(dir,"video.mp4")]});
+      }
+      const look=`(()=>{const $=id=>document.getElementById(id), v=$("sweepVideo");
+        if($("sweepSignal").textContent.includes("生成三维")) globalThis.__b??=Date.now();
+        return {done:!$("review").hidden && $("details").textContent,notice:!$("sweepNotice").hidden && $("sweepNotice").textContent,
+          says:[$("sweepSignal").textContent,$("sweepHint").textContent,$("sweepCount").textContent,v.videoWidth+"x"+v.videoHeight].join(" | ")};})()`;
+      let seen,said="";const story=[];
+      for(const end=Date.now()+limit;Date.now()<end;await sleep(150)) {
+        seen=await ask(look);
+        if(seen.says!==said) story.push(((Date.now()-start)/1000).toFixed(1)+"s "+(said=seen.says));
+        if(seen.done || seen.notice) break;
+      }
+      if(!seen.done && !seen.notice) throw Error("timed out. It said:\n  "+story.slice(-25).join("\n  "));
+      if(seen.notice) throw Error("the page said: "+seen.notice);
+      const building=await ask("globalThis.__b||0");
+      const total=Date.now()-start;
+      await until(`!document.getElementById("back").disabled`,"the preview",30000);
+      await sleep(600);await shot(`browser_${way}.png`);
+      const failedPreview=await ask(`!document.getElementById("modelError").hidden`);
+      for(const f of readdirSync(work)) if(f.endsWith(".glb")) rmSync(join(work,f));
+      await ask(`document.getElementById("save").click()`);
+      let glb;
+      for(let i=0;i<100 && !glb;i++) {await sleep(100);glb=readdirSync(work).find(f=>f.endsWith(".glb"));}
+      const bytes=readFileSync(join(work,glb)), mesh=parseTwinGlb(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));
+      const triples=v=>Array.from({length:v.length/3},(_,i)=>Array.from(v.subarray(3*i,3*i+3)));
+      writeFileSync(join(dir,`browser_${way}.json`),JSON.stringify({positions:triples(mesh.positions).map(p=>p.map(x=>20*x)),triangles:triples(mesh.indices)}));
+      const refined=/skin detail/.test(mesh.extras.geometry);
+      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,preview:!failedPreview}));
+      const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
+      if(!refined || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,failedPreview,errors});}
+    } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
+  }
+  if(outside.length) {failed++;console.error("requests beyond reading this site:",outside);}
+  socket.close();
+} finally {
+  chrome.kill();server.close();
+  await new Promise(r=>{chrome.exitCode!==null?r():chrome.once("exit",r);setTimeout(r,5000);});
+  rmSync(work,{recursive:true,force:true});
+}
+process.exitCode=failed?1:0;

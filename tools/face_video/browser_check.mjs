@@ -67,8 +67,8 @@ try {
   // Every hairstyle on this face: the time each takes, one of them on a slowed processor, and pictures from three sides.
   const tryStyles=async()=>{
     const inside=code=>ask(`(()=>{const r=document.getElementById("model").shadowRoot, press=q=>r.querySelector(q).click();${code}})()`);
-    const ids=await inside(`return [...r.querySelectorAll("#japan button,#korea button")].map(b=>b.dataset.hair)`), times={};
-    let wrong=ids.length===12 ? 0 : 1;
+    const ids=await inside(`return [...r.querySelectorAll("#wigs button")].map(b=>b.dataset.hair)`), times={};
+    let wrong=ids.length===24 ? 0 : 1;
     const wearing=async id=>{
       await inside(`delete r.querySelector("#wigs").dataset.ms;press('[data-hair="${id}"]')`);
       return Number(await until(`(()=>{const r=document.getElementById("model").shadowRoot,w=r.querySelector("#wigs"),p=r.querySelector("#wigNote").textContent;
@@ -89,7 +89,7 @@ try {
       if(look!=="color") writeFileSync(join(dir,`style_look_${look}.png`),Buffer.from((await send("Page.captureScreenshot",{format:"png",clip})).data,"base64"));
     }
     await send("Emulation.setCPUThrottlingRate",{rate:4});
-    const slow=await wearing("kubire");
+    const slow=await wearing("topbun");
     await send("Emulation.setCPUThrottlingRate",{rate:1});
     await inside(`press('[data-hair="own"],[data-hair="none"]');press('[data-view="front"]')`);
     const left=await inside(`return r.querySelector("#wigNote").textContent+r.querySelector("#tints").hidden`);

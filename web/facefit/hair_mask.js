@@ -1,5 +1,5 @@
 // Which pixels of a head are hair: MediaPipe's hair segmenter, on the device, from the files this site serves.
-import {spread} from "./hair.js?v=style1";
+import {spread} from "./hair.js?v=style2";
 
 export const ENOUGH=12;                                // fewer views than this cannot outline a head of hair
 const asset=name=>new URL(name,import.meta.url).href;

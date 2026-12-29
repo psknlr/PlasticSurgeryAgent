@@ -15,23 +15,24 @@ const people={
   tiny:([x,y,z])=>[x/40+.1,y/40-.02,z/40],
 };
 
-test("twelve styles, half for women and half for men, half Japanese and half Korean, with names and colours",()=>{
+test("24 styles, 18 for women and 6 for men, half Japanese and half Korean, with names and colours",()=>{
   const notes=Object.values(STYLES).map(s=>s.note);
-  assert.equal(notes.length,12);
-  for(const k of ["日系","韩系","女","男"]) assert.equal(notes.filter(n=>n.includes(k)).length,6,k);
-  assert.equal(new Set(Object.values(STYLES).map(s=>s.name)).size,12);
+  assert.equal(notes.length,24);
+  for(const [k,n] of [["日系 · 女",9],["韩系 · 女",9],["日系 · 男",3],["韩系 · 男",3]]) assert.equal(notes.filter(v=>v===k).length,n,k);
+  assert.equal(new Set(Object.values(STYLES).map(s=>s.name)).size,24);
   for(const s of Object.values(STYLES)) assert.ok(COLORS[s.color],s.color);
 });
 
 test("every style is grown whole, the same each time, on the outside of the head",()=>{
   for(const [id,g] of Object.entries(grown)) {
-    assert.ok(g.strands>7800,id+" "+g.strands);
+    assert.ok(g.strands>.97*(STYLES[id].strands||8200),id+" "+g.strands);
+    const tied=STYLES[id].ties;
     let inside=0,off=0;
     each(g,(x,y,z)=>{
       if(!Number.isFinite(x+y+z)) throw Error(id);
       const d=skin(x,y,z);
       if(d<-.05) inside++;
-      if(d>6.5) off++;
+      if(d>6.5 && !tied) off++;
     });
     const n=g.points.length/3;
     assert.ok(inside/n<.012,id+" in the head "+inside/n);
@@ -47,7 +48,7 @@ test("the shapes are what their names say",()=>{
   assert.ok(end("tassel")<-7.5 && end("tassel")>-11.5);
   assert.ok(end("kubire")<-15 && end("hush")<-13 && end("waves")<-20,"long");
   assert.ok(end("wolf")<-9 && end("wolf")>-13,"a long nape");
-  for(const id of ["feather","shadow","comma","twist"]) assert.ok(end(id)>-7,id+" is short: "+end(id));
+  for(const id of ["feather","shadow","comma","twist","bixie","handsome","micro"]) assert.ok(end(id)>-7,id+" is short: "+end(id));
   // A see-through waist: closer to the neck than the hair above and below it.
   const reach=(id,a,b)=>{const v=[];each(grown[id],(x,y,z)=>{if(y>a && y<b && z<-6) v.push(Math.abs(x));});v.sort((p,q)=>p-q);return v[v.length*.95|0];};
   assert.ok(reach("kubire",-10.5,-8.5)<reach("kubire",0,3)-1.5);
@@ -60,9 +61,34 @@ test("the shapes are what their names say",()=>{
   }
 });
 
+test("hair that is gathered goes to its tie, and only the rest hangs",()=>{
+  for(const id of ["twinbuns","pony","topbun","halfup"]) {
+    const {ties}=STYLES[id], g=grown[id];
+    let through=0;
+    for(let s=0;s<g.strands;s++) {
+      let near=9;
+      for(let r=0;r<g.rows;r++) for(const {at:[x,y,z]} of ties) {const o=3*(s*g.rows+r);near=Math.min(near,Math.hypot(g.points[o]-x,g.points[o+1]-y,g.points[o+2]-z));}
+      if(near<2.2) through++;
+    }
+    assert.ok(through/g.strands>(id==="halfup" ? .3 : .75),id+" "+(through/g.strands).toFixed(2));
+    let low=0,high=0;each(g,(x,y,z)=>{if(y<-7) low++;if(y>16.5) high++;});
+    assert.equal(low>300,id==="halfup",id+" hangs "+low);
+    if(id!=="halfup") assert.ok(high>2000,id+" stands "+high);
+  }
+});
+
+test("cuts in steps keep their steps",()=>{
+  // The hime cut's side pieces end at the jaw while the back is long; the jellyfish cut is a bowl over long, thin hair.
+  const ends=(id,where)=>{const v=[];const g=grown[id];for(let i=(g.rows-1);i<g.points.length/3;i+=g.rows) {const p=[g.points[3*i],g.points[3*i+1],g.points[3*i+2]];if(where(...p)) v.push(p[1]);}return v;};
+  const panel=ends("hime",(x,y,z)=>z>-3 && Math.abs(x)>6 && y>-7 && y<-3), back=ends("hime",(x,y,z)=>y<-14);
+  assert.ok(panel.length>250 && back.length>3000,panel.length+" "+back.length);
+  const bowl=ends("jelly",(x,y,z)=>y>-7 && y<-1.5).length, trail=ends("jelly",(x,y,z)=>y<-11).length, between=ends("jelly",(x,y,z)=>y<=-7 && y>=-11).length;
+  assert.ok(bowl>3500 && trail>700 && between<.1*bowl,[bowl,trail,between].join());
+});
+
 test("hair that falls past the ears covers them",()=>{
   // On a level through the ear, some strand is further out than the ear's rim (9.6 from the middle) on both sides.
-  for(const id of ["kubire","tassel","flick","hush","sharp","waves"]) for(const s of [1,-1]) {
+  for(const id of ["kubire","tassel","flick","hush","sharp","waves","jelly","wide","curlbob","hippie"]) for(const s of [1,-1]) {
     let out=0;each(grown[id],(x,y,z)=>{if(s*x>9.3 && y>-.5 && y<2.5 && z>-7.5 && z<-4) out++;});
     assert.ok(out>150,id+" "+s+" "+out);
   }

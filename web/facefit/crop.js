@@ -1,6 +1,6 @@
 // The part of a photograph or video frame that holds the face, as pixels in memory. A face taller than LIMIT is
 // reduced to it: finer skin than that costs time and memory and moves the surface by less than its own noise.
-import {headWindow} from "./hair.js?v=style1";
+import {headWindow} from "./hair.js?v=style2";
 const LIMIT=960;
 
 /** Where to cut: the landmarks' box and a margin, in photograph pixels, with the scale to keep it at. */

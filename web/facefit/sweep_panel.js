@@ -1,7 +1,7 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
-import {cameraDenied,openCamera,release} from "./camera.js?v=style1";
-import {phrases} from "./voice.js?v=style1";
-import {DENSE,FAST} from "./sweep.js?v=style1";
+import {cameraDenied,openCamera,release} from "./camera.js?v=style2";
+import {phrases} from "./voice.js?v=style2";
+import {DENSE,FAST} from "./sweep.js?v=style2";
 
 const HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
 const why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
@@ -19,7 +19,7 @@ export function advice(state,facing) {
 }
 
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=style1"),import("./video.js?v=style1"),import("./fit.js?v=style1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=style2"),import("./video.js?v=style2"),import("./fit.js?v=style2")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 

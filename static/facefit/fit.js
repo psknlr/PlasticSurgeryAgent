@@ -1,14 +1,14 @@
 // Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=head1";
-import {encodeTexture} from "./fit_texture.js?v=head1";
-import {cutFace,releaseCanvas} from "./crop.js?v=head1";
-import {findHair} from "./hair_mask.js?v=head1";
-import {flat,vertexNormals} from "./surface.js?v=head1";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=sides1";
+import {encodeTexture} from "./fit_texture.js?v=sides1";
+import {cutFace,releaseCanvas} from "./crop.js?v=sides1";
+import {findHair} from "./hair_mask.js?v=sides1";
+import {flat,vertexNormals} from "./surface.js?v=sides1";
 
 const padded = n=>Math.ceil(n/4)*4;
 /** `hair` (hair.js, with its atlas as a JPEG) becomes a second mesh in the same units, so that either can be hidden;
- * `head` (head.js, with its grain as a JPEG) a further one: ears, neck and the rest, which no picture measured. */
+ * `head` (head.js, with its grain as a JPEG) a further one: ears and neck, measured where the views show them, and a generic rest. */
 export function encodeFace(mesh,texture,stats,hair=null,head=null) {
   const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
   for (const p of mesh.positions) for (let j=0;j<3;j++) {
@@ -65,9 +65,10 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null) {
   }
   if(head) {
     const k=more.meshes.length+1;
-    more.nodes.push({mesh:k,name:"Generic head, ears and neck / not measured"});
-    more.meshes.push({name:"head",extras:{grain:head.grain.span},primitives:[{attributes:{POSITION:place(head.positions),NORMAL:add(head.normals,3),
-      TEXCOORD_0:add(head.uvs,2),COLOR_0:add(head.colors,3)},indices:add(head.triangles,1,true),material:k}]});
+    const {left,right,neck}=head.measured, some=left || right || neck>.2;
+    more.nodes.push({mesh:k,name:some ? "Ears and neck / measured where the video shows them, the rest generic" : "Generic head, ears and neck / not measured"});
+    more.meshes.push({name:"head",extras:{grain:head.grain.span,measured:{left,right,neck}},primitives:[{attributes:{POSITION:place(head.positions),NORMAL:add(head.normals,3),
+      TEXCOORD_0:add(head.uvs,2),COLOR_0:add(head.colors,3),_OBSERVED:add(head.seen,1)},indices:add(head.triangles,1,true),material:k}]});
     more.materials.push({pbrMetallicRoughness:{baseColorTexture:{index:k},metallicFactor:0,roughnessFactor:.8}});
     more.textures.push({source:k,sampler:0});more.images.push({mimeType:"image/jpeg",bufferView:put(head.grain.image)});
   }
@@ -86,7 +87,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null) {
       synthetic:!!stats.synthetic,shapePrior:stats.synthetic||stats.usedPrior?"plasticraft.synthetic-shape.v1":null,
       simulationIncluded:false,
       ...hair && {hair:"Volume inside the hair's outlines, painted from the views. _OBSERVED=0 was seen by no view and is a guess."},
-      ...head && {head:"Generic ears, neck and skull, bent to meet the face and coloured from its skin. Nothing about them was measured."},
+      ...head && {head:"A plain head bent to meet the face and coloured from its skin. _OBSERVED says how surely the views placed a corner of the ears or the neck, 0 to 1; 0 is an estimate, as the skull always is."},
       appearance:"_OBSERVED=1 means sampled colour, never measured shape.",purpose:"Visual preview only. Not for clinical measurements."},
   };
   const json=new TextEncoder().encode(JSON.stringify(doc));
@@ -99,8 +100,8 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null) {
 // Reconstruction in a worker keeps the page responsive. A browser without module workers does it here.
 async function compute(job,onProgress) {
   let worker;
-  try {worker=new Worker(new URL("./reconstruct_worker.js?v=head1",import.meta.url),{type:"module"});} catch {worker=null;}
-  const inline=async()=>(await import("./reconstruct.js?v=head1")).reconstruct(job,onProgress);
+  try {worker=new Worker(new URL("./reconstruct_worker.js?v=sides1",import.meta.url),{type:"module"});} catch {worker=null;}
+  const inline=async()=>(await import("./reconstruct.js?v=sides1")).reconstruct(job,onProgress);
   if(!worker) return inline();
   try {
     return await new Promise((resolve,reject)=>{

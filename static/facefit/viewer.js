@@ -1,7 +1,7 @@
 // Local-only review of a normalized face. No ruler, diagnostic overlays or device storage.
 import * as T from "../vendor/three/three.min.js";
-import { parseTwinGlb } from "../js/twin_evidence.js";
-import { carrier, edgeFade, unitOf } from "./head.js?v=head1";
+import { parseTwinGlb } from "../js/twin_evidence.js?v=sides1";
+import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=sides1";
 
 const active = new WeakMap();
 const views = {
@@ -19,7 +19,7 @@ const views = {
 const modes = {
   color: ["融合原色", "直接查看融合贴图。拍摄时的光影和色差可能保留在纹理中。"],
   clay: ["素模", "关闭贴图，通过模拟光照检查推断的表面起伏。"],
-  coverage: ["纹理来源", "颜色覆盖仅表示顶点附近是否有照片取样，不能证明几何精度。灰色为通用头颈，没有测量。"],
+  coverage: ["纹理来源", "颜色覆盖仅表示顶点附近是否有照片取样，不能证明几何精度。蓝色为视频测得形状的耳朵和颈部，灰色为估计的通用头颈。"],
 };
 
 const template = `
@@ -49,7 +49,10 @@ const template = `
   strong {font-size:15px}p{font-size:13px;color:#526b64;margin:0 0 12px;overflow-wrap:anywhere}
   #legend {display:flex;gap:16px;font-size:13px;margin:0 0 5px}
   #legend span::before {content:"";display:inline-block;width:10px;height:10px;border-radius:3px;background:#087F76;margin-right:6px}
+  #legend {flex-wrap:wrap}
   #legend span+span::before {background:#e4a24f}
+  #legend span:nth-child(3)::before {background:#3f7fc4}
+  #legend span:nth-child(4)::before {background:#9aa5a2}
   #light {display:flex;align-items:center;gap:10px;color:#42685d;font-size:13px;margin:7px 0}
   input {flex:1;min-width:0;accent-color:#066a5b;cursor:pointer}
   #wigs span {font-size:13px;color:#42685d}
@@ -106,7 +109,7 @@ const template = `
     </details>
     <strong>显示方式</strong>
     <div id="modes" class="choices" role="group" aria-label="显示方式"></div>
-    <div id="legend" hidden><span>照片取色</span><span>缺样或补色</span></div>
+    <div id="legend" hidden><span>照片取色</span><span>缺样或补色</span><span>视频测得的耳颈</span><span>估计的头颈</span></div>
     <label id="light" hidden>光照方向<input type="range" min="-80" max="80" value="-35" step="5"></label>
     <p id="note" aria-live="polite"></p>
     <div id="hairChoice" hidden><strong>头发与发型试戴</strong>
@@ -326,7 +329,7 @@ export async function showModel(element, glb, stats = {}) {
     const canvas = $("canvas");
     renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     // The styles come with the page's own code; a preview works without them.
-    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=head1", import.meta.url)).catch(() => null);
+    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=sides1", import.meta.url)).catch(() => null);
     if (disposed) return dispose;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     const geometry = new T.BufferGeometry(), texture = new T.Texture(bitmap);
@@ -390,10 +393,15 @@ export async function showModel(element, glb, stats = {}) {
       const looks = {
         color: new T.MeshBasicMaterial({ map: grain, vertexColors: true }),
         clay: new T.MeshStandardMaterial({ color: 0xe0dacf, roughness: .82 }),
-        coverage: new T.MeshBasicMaterial({ color: 0x9aa5a2 }),
+        coverage: new T.MeshBasicMaterial({ vertexColors: true }),
       };
       owned.push(...Object.values(looks));
-      head = { mesh: new T.Mesh(shape, looks.color), looks, grain: h.grain };
+      // Blue where the video placed it, grey where it is a guess.
+      const found = new T.Color(0x3f7fc4), guess = new T.Color(0x9aa5a2), mixed = new T.Color(), sure = new Float32Array(h.positions.length);
+      for (let i = 0; i < sure.length / 3; i++) mixed.lerpColors(guess, found, h.observed?.[i] || 0).toArray(sure, 3 * i);
+      const own = shape.attributes.color, evidence = new T.BufferAttribute(sure, 3);
+      const show = (id) => shape.setAttribute("color", id === "coverage" ? evidence : own);
+      head = { mesh: new T.Mesh(shape, looks.color), looks, show, sure, grain: h.grain, shape: h, measured: h.measured };
       follows(shape);
       shape.computeBoundingSphere();
       whole.union(shape.boundingSphere);
@@ -472,7 +480,7 @@ export async function showModel(element, glb, stats = {}) {
     function mode(id) {
       look = id; edge();
       face.material = materials[id];
-      if (head) head.mesh.material = head.looks[id];
+      if (head) { head.show(id); head.mesh.material = head.looks[id]; }
       if (hair) hair.mesh.material = hair.looks[id];
       wig?.mode(id);
       $("#legend").hidden = id !== "coverage";
@@ -529,7 +537,7 @@ export async function showModel(element, glb, stats = {}) {
     $("#facts").textContent = "有照片取色的顶点占比 " + (100 * sampled / g.observed.length).toFixed(1) + "%" +
       (hair ? "。头发按轮廓重建，约 " + Math.round(100 * g.hair.observed.reduce((s, v) => s + v, 0) / g.hair.observed.length) +
         "% 在视频中可见，其余（多为后脑）为推测" : "") +
-      (head ? "。耳朵、颈部和头骨为通用模型，按面部边缘衔接，并非测量结果" : "");
+      (head ? "。" + headNote(head.measured) : "");
     if (stats?.experiment) attachMorph($, geometry, stats.experiment, reshaped);
     light.oninput();
     if (styling) wig = styling.attachWig({ T, $, g, bitmap, scene, hair: hair?.mesh, head, follows, reframe, draw, alive: () => !disposed,

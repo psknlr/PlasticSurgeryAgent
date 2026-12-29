@@ -1,10 +1,10 @@
 // Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=dense1";
-import {encodeTexture} from "./fit_texture.js?v=dense1";
-import {cutFace,releaseCanvas} from "./crop.js?v=dense1";
-import {findHair} from "./hair_mask.js?v=dense1";
-import {flat,vertexNormals} from "./surface.js?v=dense1";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=hair1";
+import {encodeTexture} from "./fit_texture.js?v=hair1";
+import {cutFace,releaseCanvas} from "./crop.js?v=hair1";
+import {findHair} from "./hair_mask.js?v=hair1";
+import {flat,vertexNormals} from "./surface.js?v=hair1";
 
 const padded = n=>Math.ceil(n/4)*4;
 /** `hair` (hair.js, with its atlas as a JPEG) becomes a second mesh in the same units, so that either can be hidden. */
@@ -84,8 +84,8 @@ export function encodeFace(mesh,texture,stats,hair=null) {
 // Reconstruction in a worker keeps the page responsive. A browser without module workers does it here.
 async function compute(job,onProgress) {
   let worker;
-  try {worker=new Worker(new URL("./reconstruct_worker.js?v=dense1",import.meta.url),{type:"module"});} catch {worker=null;}
-  const inline=async()=>(await import("./reconstruct.js?v=dense1")).reconstruct(job,onProgress);
+  try {worker=new Worker(new URL("./reconstruct_worker.js?v=hair1",import.meta.url),{type:"module"});} catch {worker=null;}
+  const inline=async()=>(await import("./reconstruct.js?v=hair1")).reconstruct(job,onProgress);
   if(!worker) return inline();
   try {
     return await new Promise((resolve,reject)=>{

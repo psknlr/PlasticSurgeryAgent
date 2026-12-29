@@ -105,8 +105,12 @@ the head. "Reached" is the share of the true hair surface with a model surface w
 | j1 | wide, turn, bob, 520 mm | 4.3 | 8.8 | 8.2 | 69 % | 60 % |
 | j2 | asym, orbit, curly, 560 mm | 3.7 | 6.8 | 5.0 | 70 % | 73 % |
 | j3 | hump, orbit, short, 560 mm | 3.1 | 6.4 | 4.9 | 77 % | 67 % |
+| j4 | original, turn, long, 600 mm | 4.1 | 8.6 | 7.8 | 74 % | 59 % |
 
-It takes about 2.4 s of calculation on one 2.1 GHz thread and 32 looks of the 0.8 MB hair model at 25 ms each. Three
+Over `j1` to `j4` that is 3.8 mm where the video saw the hair and 6.5 mm where it did not. Long hair is ragged below the
+chin, where shoulders and the edge of the picture cut its outline.
+
+It takes about 2 to 2.4 s of calculation on one 2.1 GHz thread and 32 looks of the 0.8 MB hair model at 25 ms each. Three
 bald heads gave no hair, as they should.
 
 The face is computed first and never changed by the hair. But skin that hair covers is not seen: with hair the forehead

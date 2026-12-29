@@ -303,7 +303,9 @@ export function bend(bust,cloud,u,haired=false) {
     turn++;
     for(let s=-reach;s<=reach;s+=.5*u) for(const j of toPoint.near(x+s*a,y+s*b,z+s*c)) if(mark[j]!==turn) {mark[j]=turn;f(j);}
   };
-  const hold=i=>under[i] ? drop[i] ? 0 : 50 : -1, edge=i=>ease(0,1.4,away[i]);
+  // Above the ears nothing is measured, and under hair the skull was drawn in on purpose: there it stays as it is.
+  const low=Float32Array.from({length:first},(_,i)=>ease(9.5,4.2,plain[3*i+1])*(1-ease(3.8,5.5,plain[3*i+1])*ease(-5,-1.5,plain[3*i+2])));
+  const hold=i=>under[i] ? drop[i] ? 0 : 50 : low[i] ? -1 : 50, edge=i=>low[i]*ease(0,1.4,away[i]);
   const zone=Uint8Array.from({length:first},(_,i)=>ZONE(plain[3*i],plain[3*i+1],plain[3*i+2]) ? 1 : 0);
   // First without the ears: from both sides of where they may be, the skin is guessed to run on under them.
   let p=drape(base,base.slice(),skinT,ring,cloud,toPoint,u,[[2.6,40,.35,90],[1.3,20,.2,90]],hold,i=>zone[i] ? 0 : edge(i),seen);
@@ -386,7 +388,7 @@ export function bend(bust,cloud,u,haired=false) {
       // Of an ear half under hair the size is not known: it counts as hidden.
       const part=f=>{const l=outer.filter(a=>f(e[3*a+1]-mid[1]));return l.reduce((n,a)=>n+seen[from+a],0)/l.length;};
       const tall=outer.reduce(([l,h],a)=>[Math.min(l,now[3*a+1]),Math.max(h,now[3*a+1])],[Infinity,-Infinity]);
-      if(tall[1]-tall[0]<(haired ? 5 : 4.2)*u || haired && least>.78 || part(()=>true)<.45 || part(y=>y>.7*u)<.7) {found=false;now=e.slice();seen.fill(0,from,from+half);}
+      if(tall[1]-tall[0]<(haired ? 4.4 : 4.2)*u || haired && least>.78 && tall[1]-tall[0]<5.2*u || part(()=>true)<.45 || part(y=>y>.7*u)<.7) {found=false;now=e.slice();seen.fill(0,from,from+half);}
     }
     ears.push(found);shapes.push({now,found,from,e,mid,B});
   }
@@ -411,6 +413,8 @@ export function bend(bust,cloud,u,haired=false) {
     p=next;
   }
   skinN=vertexNormals(p,skinT);toSkin=finder(p,kept,u);
+  // What lies under the face stays just where it was, or it would come through.
+  for(let i=0;i<first;i++) if(under[i] || !low[i]) for(let r=0;r<3;r++) p[3*i+r]=rest[3*i+r];
   out.set(p);
   // An ear's root keeps to the skin.
   for(const {now,from} of shapes) for(let a=0;a<half;a++) {

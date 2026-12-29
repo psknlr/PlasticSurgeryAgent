@@ -78,8 +78,7 @@ const auricle=(x,y,z)=>{
   d=blend(d,egg(a,b,c,[.02,-.62,1.12],[.28,.52,.36]),.3);                                       // the knob in front
   d=blend(d,egg(a,b,c,[.10,-1.5,.25],[.24,.27,.36]),.25);                                       // and the one below
   d=-blend(-d,egg(a,b,c,[.20,-.55,.38],[.62,.72,.74]),.18);                                     // the hollow
-  d=blend(d,egg(a,b,c,[-1.05,-1.45,.75],[.85,1.1,.55]),.4);                                       // what it grows from
-  return blend(d,egg(a,b,c,[-1.05,-.1,.2],[1.05,1.9,1.15]),.5);
+  return blend(d,egg(a,b,c,[-1.05,-.1,.2],[1.05,1.9,1.15]),.5);                                  // what it grows from
 };
 export const slope=(x,y,z,out)=>{
   const h=.05,a=skin(x+h,y,z)-skin(x-h,y,z),b=skin(x,y+h,z)-skin(x,y-h,z),c=skin(x,y,z+h)-skin(x,y,z-h),n=Math.hypot(a,b,c)||1;

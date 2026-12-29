@@ -67,7 +67,8 @@ test("ears and neck come from the pictures, and what no picture shows stays an e
   assert.equal(after.seen.length,after.positions.length/3);assert.ok(after.seen.every(v=>v>=0 && v<=1));
   assert.ok(after.positions.every(Number.isFinite) && after.normals.every(Number.isFinite));
   // Under the face, where the two overlap, nothing has moved.
-  const same=before.triangles.length===after.triangles.length && before.positions.length===after.positions.length;assert.ok(same);
+  assert.equal(before.positions.length,after.positions.length);
+  let c=0;for(const i of kept) {if(plain.under[i]) for(let k=0;k<3;k++) assert.ok(Math.abs(after.positions[3*c+k]-before.positions[3*c+k])<1e-4);c++;}
   // The head that a hairstyle is tried on gets the same ears, and the hair goes along with them.
   const bust=makeBust(flat,warp,tone,{face}), way=asMeasured(bust,warp,after), at=[0,0,0], at0=[0,0,0];
   assert.ok(off({positions:bust.positions},ears)<.22);assert.equal(way.size,warp.size);

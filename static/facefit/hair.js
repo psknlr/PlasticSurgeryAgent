@@ -7,6 +7,8 @@
 // `seen` on a vertex says a view saw it; the rest, usually the back of the head, closes the shape and is a guess.
 const CELL=.45, LOW=[-20,-24,-27], HIGH=[20,26,15];
 const SKULL={centre:[0,5,-5.6],radius:[8.3,10.5,10.8]};          // a head behind a face of the template's size
+const HOLE=36;                                        // open corners round a gap that is closed, about a walnut's width
+const GAP=3;                                          // cells: gaps up to twice this are closed behind the ears
 const THIN=.35;                                       // hair closer to the scalp than this, cm, is not worth a surface
 
 /** The part of a picture that holds a head and its hair, from the face's landmarks: a window and its scale. */
@@ -177,6 +179,27 @@ function carve(views,face) {
       const near=field[i-1]+field[i+1]+field[i-nx]+field[i+nx]+field[i-step[2]]+field[i+step[2]];
       field[i]=(weight[i]*target[i]+STIFF*near)/(weight[i]+6*STIFF);
     }
+  // Hair behind the ears has no holes a finger wide; an ear's or a mask's edge can cut one. Grow, then shrink back.
+  const reach=(f,much)=>{
+    let from=field;
+    for(const [axis,by] of step.entries()) {
+      const out=from.slice();
+      for(let i=0;i<size;i++) {
+        const c=axis===0 ? i%nx : axis===1 ? Math.floor(i/nx)%ny : Math.floor(i/step[2]);
+        let v=from[i];
+        for(let d=1;d<=much;d++) {if(c>=d) v=f(v,from[i-d*by]);if(c<n[axis]-d) v=f(v,from[i+d*by]);}
+        out[i]=v;
+      }
+      from=out;
+    }
+    return from;
+  };
+  const open=field.slice();
+  field.set(reach(Math.max,GAP));field.set(reach(Math.min,GAP));
+  for(let i=0;i<size;i++) {
+    const back=Math.max(0,Math.min(1,(centre[2]-1-(LOW[2]+Math.floor(i/step[2])*CELL))/2));
+    field[i]=open[i]+back*Math.max(0,field[i]-open[i]);
+  }
   return {field,n,block,thick,wide};
 }
 
@@ -267,6 +290,33 @@ function largest(mesh) {
   return pick(mesh,i=>size[find(i)]>=.12*most);
 }
 
+// The hair's edge: loops of corners along open sides. Small ones are holes nothing asks for and are closed; the others
+// run in the grid's steps, which are evened out along the edge itself.
+function trim(shell) {
+  const n=shell.p.length/3, edges=new Map(), next=new Map();
+  for(let q=0;q<shell.t.length;q+=3) for(let a=0;a<3;a++) edges.set(shell.t[q+a]*n+shell.t[q+(a+1)%3],1);
+  for(const key of edges.keys()) {const a=Math.floor(key/n),b=key%n;if(!edges.has(b*n+a)) next.set(b,a);}
+  const p=Array.from(shell.p),t=Array.from(shell.t),from=shell.from.slice(),done=new Set(),beside=new Map();
+  for(const begin of next.keys()) {
+    if(done.has(begin)) continue;
+    const loop=[];
+    for(let i=begin;i!==undefined && !done.has(i);i=next.get(i)) {done.add(i);loop.push(i);}
+    if(next.get(loop.at(-1))!==begin || loop.length<3) continue;
+    if(loop.length<=HOLE) {
+      const mid=[0,1,2].map(k=>loop.reduce((m,i)=>m+shell.p[3*i+k],0)/loop.length), c=p.length/3;
+      p.push(...mid);from.push(from[loop[0]]);
+      loop.forEach((i,k)=>t.push(i,loop[(k+1)%loop.length],c));
+    } else loop.forEach((i,k)=>beside.set(i,[loop[(k+1)%loop.length],loop.at(k-1)]));
+  }
+  const all=rings(p.length/3,t), start=new Uint32Array(p.length/3+1), index=[];
+  for(let i=0;i<p.length/3;i++) {
+    if(beside.has(i)) index.push(...beside.get(i));
+    else for(let a=all.start[i];a<all.start[i+1];a++) index.push(all.index[a]);
+    start[i+1]=index.length;
+  }
+  return {p:smooth(Float32Array.from(p),{start,index},7),t:Uint32Array.from(t),from};
+}
+
 // Every triangle is painted from the one view that faces it best, so that strands stay strands. The views' pictures lie
 // side by side in the atlas; beyond the hair each repeats its nearest hair, so that no background shows at an edge.
 function paint(shell,views,lenses,cosines) {
@@ -345,7 +395,7 @@ export function growHair(face,views) {
   let mesh=surfaceNets(volume.field,volume.n);
   for(let i=0;i<mesh.p.length;i++) mesh.p[i]=LOW[i%3]+mesh.p[i]*CELL;
   mesh=largest(mesh);
-  mesh.p=smooth(mesh.p,rings(mesh.p.length/3,mesh.t),6);
+  mesh.p=smooth(mesh.p,rings(mesh.p.length/3,mesh.t),14);
   const carved=clock();
   const n=mesh.p.length/3, normal=facing(mesh.p,mesh.t), lenses=views.map(lens), at=[0,0,0];
   const best=new Int16Array(n).fill(-1), score=new Float32Array(n).fill(-9), hairy=new Float32Array(n), looks=new Float32Array(n);
@@ -398,6 +448,7 @@ export function growHair(face,views) {
   const {from:outer}=shell;
   shell=largest(shell);shell.from=shell.from.map(i=>outer[i]);
   if(shell.t.length<900) return null;
+  shell=trim(shell);
   const {triangles,from,uvs,atlas}=paint(shell,views,lenses,cosines);
   const flat=facing(shell.p,shell.t), m=from.length, positions=new Float32Array(3*m), normals=new Float32Array(3*m), seen=new Uint8Array(m);
   from.forEach((i,j)=>{

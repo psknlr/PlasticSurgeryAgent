@@ -1,14 +1,15 @@
 // Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=style2";
-import {encodeTexture} from "./fit_texture.js?v=style2";
-import {cutFace,releaseCanvas} from "./crop.js?v=style2";
-import {findHair} from "./hair_mask.js?v=style2";
-import {flat,vertexNormals} from "./surface.js?v=style2";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=head1";
+import {encodeTexture} from "./fit_texture.js?v=head1";
+import {cutFace,releaseCanvas} from "./crop.js?v=head1";
+import {findHair} from "./hair_mask.js?v=head1";
+import {flat,vertexNormals} from "./surface.js?v=head1";
 
 const padded = n=>Math.ceil(n/4)*4;
-/** `hair` (hair.js, with its atlas as a JPEG) becomes a second mesh in the same units, so that either can be hidden. */
-export function encodeFace(mesh,texture,stats,hair=null) {
+/** `hair` (hair.js, with its atlas as a JPEG) becomes a second mesh in the same units, so that either can be hidden;
+ * `head` (head.js, with its grain as a JPEG) a further one: ears, neck and the rest, which no picture measured. */
+export function encodeFace(mesh,texture,stats,hair=null,head=null) {
   const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
   for (const p of mesh.positions) for (let j=0;j<3;j++) {
     min[j]=Math.min(min[j],p[j]); max[j]=Math.max(max[j],p[j]);
@@ -47,24 +48,37 @@ export function encodeFace(mesh,texture,stats,hair=null) {
   const indices=add(triangles,1,true);
   const image=put(texture.image);
   const more={nodes:[],meshes:[],materials:[],textures:[],images:[]};
-  if(hair) {
-    const at=hair.positions.map((x,i)=>(x-(min[i%3]+max[i%3])*.5)/extent), box=[[],[]];
+  const place=points=>{
+    const at=points.map((x,i)=>(x-(min[i%3]+max[i%3])*.5)/extent), box=[[],[]];
     const corner=k=>at.filter((_,i)=>i%3===k).reduce(([a,b],x)=>[Math.min(a,x),Math.max(b,x)],[Infinity,-Infinity]);
     for(let k=0;k<3;k++) {const [a,b]=corner(k);box[0].push(a);box[1].push(b);}
-    const mine={POSITION:add(at,3),NORMAL:add(hair.normals,3),TEXCOORD_0:add(hair.uvs,2),_OBSERVED:add(Float32Array.from(hair.seen),1)};
-    Object.assign(accessors[mine.POSITION],{min:box[0],max:box[1]});
+    const id=add(at,3);
+    Object.assign(accessors[id],{min:box[0],max:box[1]});
+    return id;
+  };
+  if(hair) {
+    const mine={POSITION:place(hair.positions),NORMAL:add(hair.normals,3),TEXCOORD_0:add(hair.uvs,2),_OBSERVED:add(Float32Array.from(hair.seen),1)};
     more.nodes.push({mesh:1,name:"Hair / outline of the hair, partly guessed"});
     more.meshes.push({name:"hair",primitives:[{attributes:mine,indices:add(hair.triangles,1,true),material:1}]});
     more.materials.push({pbrMetallicRoughness:{baseColorTexture:{index:1},metallicFactor:0,roughnessFactor:.7},doubleSided:true});
     more.textures.push({source:1});more.images.push({mimeType:"image/jpeg",bufferView:put(hair.image)});
   }
+  if(head) {
+    const k=more.meshes.length+1;
+    more.nodes.push({mesh:k,name:"Generic head, ears and neck / not measured"});
+    more.meshes.push({name:"head",extras:{grain:head.grain.span},primitives:[{attributes:{POSITION:place(head.positions),NORMAL:add(head.normals,3),
+      TEXCOORD_0:add(head.uvs,2),COLOR_0:add(head.colors,3)},indices:add(head.triangles,1,true),material:k}]});
+    more.materials.push({pbrMetallicRoughness:{baseColorTexture:{index:k},metallicFactor:0,roughnessFactor:.8}});
+    more.textures.push({source:k,sampler:0});more.images.push({mimeType:"image/jpeg",bufferView:put(head.grain.image)});
+  }
   const doc={
     asset:{version:"2.0",generator:stats.synthetic?"PlastiCraft synthetic PCA":"PlastiCraft browser multiview fit",
       copyright:"Adapted and subdivided from the MediaPipe canonical face model (Apache-2.0, https://www.apache.org/licenses/LICENSE-2.0)"},
-    scene:0,scenes:[{nodes:hair?[0,1]:[0]}],nodes:[{mesh:0,name:"Inferred surface / no physical scale"},...more.nodes],
+    scene:0,scenes:[{nodes:[0,...more.nodes.map((_,i)=>i+1)]}],nodes:[{mesh:0,name:"Inferred surface / no physical scale"},...more.nodes],
     meshes:[{primitives:[{attributes,indices,material:0}]},...more.meshes],
     materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:.8}},...more.materials],
     textures:[{source:0},...more.textures],images:[{mimeType:"image/jpeg",bufferView:image},...more.images],
+    ...head && {samplers:[{wrapS:33648,wrapT:33648,minFilter:9987,magFilter:9729}]},
     buffers:[{byteLength:offset}],bufferViews,accessors,
     extras:{units:"normalized",metric:false,vertices:n,level:3,geometry:stats.synthetic?"Synthetic head generated from PCA modes, no physical scale.":
         stats.refined?"Template surface moved to agree with the photographs' skin detail and profiles, no physical scale.":
@@ -72,6 +86,7 @@ export function encodeFace(mesh,texture,stats,hair=null) {
       synthetic:!!stats.synthetic,shapePrior:stats.synthetic||stats.usedPrior?"plasticraft.synthetic-shape.v1":null,
       simulationIncluded:false,
       ...hair && {hair:"Volume inside the hair's outlines, painted from the views. _OBSERVED=0 was seen by no view and is a guess."},
+      ...head && {head:"Generic ears, neck and skull, bent to meet the face and coloured from its skin. Nothing about them was measured."},
       appearance:"_OBSERVED=1 means sampled colour, never measured shape.",purpose:"Visual preview only. Not for clinical measurements."},
   };
   const json=new TextEncoder().encode(JSON.stringify(doc));
@@ -84,8 +99,8 @@ export function encodeFace(mesh,texture,stats,hair=null) {
 // Reconstruction in a worker keeps the page responsive. A browser without module workers does it here.
 async function compute(job,onProgress) {
   let worker;
-  try {worker=new Worker(new URL("./reconstruct_worker.js?v=style2",import.meta.url),{type:"module"});} catch {worker=null;}
-  const inline=async()=>(await import("./reconstruct.js?v=style2")).reconstruct(job,onProgress);
+  try {worker=new Worker(new URL("./reconstruct_worker.js?v=head1",import.meta.url),{type:"module"});} catch {worker=null;}
+  const inline=async()=>(await import("./reconstruct.js?v=head1")).reconstruct(job,onProgress);
   if(!worker) return inline();
   try {
     return await new Promise((resolve,reject)=>{
@@ -125,10 +140,11 @@ export async function buildFace(frames,onProgress=()=>{},usePrior=false) {
   // Only what the fit reads crosses to the worker: no file, no thumbnail.
   const views=(await findHair(await withCrops(frames),onProgress)).map(({yaw,pitch,width,height,role,landmarks,crop,head})=>
     ({yaw,pitch,width,height,role,crop,...head && {head},landmarks:landmarks.map(({x,y})=>({x,y}))}));
-  const {dense,texture,hair,stats}=await compute({model,weights:m,frames:views,usePrior},onProgress);
+  const {dense,texture,hair,head,stats}=await compute({model,weights:m,frames:views,usePrior},onProgress);
   onProgress("正在导出 GLB…");
   const image=await encodeTexture(texture);
-  return {glb:encodeFace(dense,{...texture,image},stats,hair && {...hair,image:await encodeTexture(hair.atlas)}),stats};
+  return {glb:encodeFace(dense,{...texture,image},stats,hair && {...hair,image:await encodeTexture(hair.atlas)},
+    head && {...head,grain:{...head.grain,image:await encodeTexture(head.grain)}}),stats};
 }
 
 // Standalone, photo-free generation. The plain material is synthetic;

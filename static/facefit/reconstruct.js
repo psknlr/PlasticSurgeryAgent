@@ -1,11 +1,12 @@
 // One face from its views: the landmark fit, then the photographs' own evidence, then the texture. No canvas, no
 // network and no page: the same function runs in a worker, on the page and in Node.
-import {fitWithPrior,interpolating} from "./fit_geometry.js?v=style2";
-import {denseSurface,experiment} from "./shape.js?v=style2";
-import {pyramid,refineFace} from "./photometric.js?v=style2";
-import {flat,unflat,hierarchy} from "./surface.js?v=style2";
-import {fuse} from "./fit_texture.js?v=style2";
-import {growHair} from "./hair.js?v=style2";
+import {fitWithPrior,interpolating} from "./fit_geometry.js?v=head1";
+import {denseSurface,experiment} from "./shape.js?v=head1";
+import {pyramid,refineFace} from "./photometric.js?v=head1";
+import {flat,unflat,hierarchy} from "./surface.js?v=head1";
+import {fuse} from "./fit_texture.js?v=head1";
+import {growHair} from "./hair.js?v=head1";
+import {wholeHead} from "./head.js?v=head1";
 
 /** frames: [{yaw,pitch,width,height,landmarks,role,crop:{data,width,height,x0,y0,scale}, head?:{picture,mask}}]; the
  * views with a head window and its hair mask (hair.js) also give the hair, or null when there is none to show. */
@@ -47,11 +48,18 @@ export async function reconstruct({model,weights,frames,usePrior,size=1024},prog
     stats.hair=hair?.stats ?? null;
   }
   times.hair=clock()-t;t=clock();
+  let head=null;
+  progress("正在连接头部、耳朵和颈部…");
+  // A stand-in, not a measurement: the face stands without it.
+  try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),
+    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair});} catch {head=null;}
+  stats.head=!!head;
+  times.head=clock()-t;t=clock();
   if(weights) {
     progress("准备本机形变对照…");
     try {stats.experiment=await experiment(cage,dense,weights);} catch {stats.experiment=null;}
   }
   times.controls=clock()-t;
   stats.milliseconds={...times,total:clock()-start};
-  return {dense,texture,hair,stats};
+  return {dense,texture,hair,head,stats};
 }

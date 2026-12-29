@@ -1,9 +1,9 @@
 // The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
 // "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
 // under the page's own content policy, and the preview.
-//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90]
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--hair]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
-// screenshots, and prints times. Needs Chrome and ffmpeg, no npm package.
+// screenshots, and prints times; with --hair the video has some and the model must too. Needs Chrome and ffmpeg, no npm package.
 import {createServer} from "node:http";
 import {spawn,execFileSync} from "node:child_process";
 import {existsSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from "node:fs";
@@ -13,7 +13,7 @@ import {parseArgs} from "node:util";
 import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
 
 const {values:o}=parseArgs({options:{site:{type:"string"},dir:{type:"string"},chrome:{type:"string",default:"google-chrome"},
-  limit:{type:"string",default:"90"},print:{type:"boolean",default:false}}});
+  limit:{type:"string",default:"90"},hair:{type:"boolean",default:false},print:{type:"boolean",default:false}}});
 const site=resolve(o.site), dir=resolve(o.dir), work=mkdtempSync(join(tmpdir(),"facefit-")), limit=1000*Number(o.limit);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",
@@ -104,12 +104,19 @@ try {
       const bytes=readFileSync(join(work,glb)), mesh=parseTwinGlb(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));
       const triples=v=>Array.from({length:v.length/3},(_,i)=>Array.from(v.subarray(3*i,3*i+3)));
       writeFileSync(join(dir,`browser_${way}.json`),JSON.stringify({positions:triples(mesh.positions).map(p=>p.map(x=>20*x)),triangles:triples(mesh.indices)}));
+      const {hair}=mesh, seenHair=hair ? hair.observed.reduce((a,b)=>a+b,0)/hair.observed.length : 0;
+      if(hair) writeFileSync(join(dir,`browser_${way}_hair.json`),JSON.stringify({positions:Array.from(hair.positions,x=>20*x),
+        triangles:Array.from(hair.indices),seen:Array.from(hair.observed)}));
+      if(o.hair) {
+        await ask(`document.getElementById("model").shadowRoot.querySelector('[data-view="left45"]').click()`);
+        await sleep(400);await shot(`browser_${way}_hair.png`);
+      }
       const refined=/skin detail/.test(mesh.extras.geometry);
-      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,preview:!failedPreview}));
+      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,hair:Math.round(100*seenHair)/100,preview:!failedPreview}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
-      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60);
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60), bald=o.hair && !(seenHair>.3);
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
-      if(!refined || few || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,failedPreview,errors});}
+      if(!refined || few || bald || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,seenHair,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
   }
   if(outside.length) {failed++;console.error("requests beyond reading this site:",outside);}

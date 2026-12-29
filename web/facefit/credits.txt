@@ -1,5 +1,5 @@
 PlastiCraft • Face surface preview. Research use only.
-MediaPipe Face Landmarker model, @mediapipe/tasks-vision 0.10.32 and adapted MediaPipe canonical face mesh, Apache License 2.0. https://github.com/google-ai-edge/mediapipe
+MediaPipe Face Landmarker and Hair Segmenter models, @mediapipe/tasks-vision 0.10.32 and adapted MediaPipe canonical face mesh, Apache License 2.0. https://github.com/google-ai-edge/mediapipe
 Three.js 0.187.0, MIT licence.
 Public example photographs and reconstruction based on Infinite, 3D Head Scan by Lee Perry-Smith, Infinite Realities, distributed with three.js, scaled, rendered and reconstructed. CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
 Original https://github.com/mrdoob/three.js/tree/r187/examples/models/gltf/LeePerrySmith

@@ -10,6 +10,7 @@ const views = {
   right: ["右侧面", -90, 0, 1],
   basal: ["鼻底", 0, -56, 1.52, [1, 2, 129, 358]],
   left: ["左侧面", 90, 0, 1],
+  back: ["后脑", 180, 0, 1],
   eyes: ["眼周", 0, 0, 1.64, [33, 263]],
   nose: ["鼻部", 20, -8, 2.46, [1, 2, 168]],
   lips: ["口唇", 0, 0, 2.56, [61, 291]],
@@ -105,6 +106,9 @@ const template = `
     <div id="legend" hidden><span>照片取色</span><span>缺样或补色</span></div>
     <label id="light" hidden>光照方向<input type="range" min="-80" max="80" value="-35" step="5"></label>
     <p id="note" aria-live="polite"></p>
+    <div id="hairChoice" hidden><strong>头发</strong>
+      <div class="choices" role="group" aria-label="头发"><button type="button" id="withHair">显示</button>
+        <button type="button" id="noHair">隐藏</button></div></div>
     <strong>观察角度</strong>
     <div id="views" class="choices" role="group" aria-label="观察角度"></div>
     <p>拖动旋转，滚轮或双指缩放。左右以被摄者为准，镜像照片可能颠倒方向。</p>
@@ -277,7 +281,7 @@ function attachMorph($, geometry, experiment, draw) {
 export async function showModel(element, glb, stats = {}) {
   active.get(element)?.();
   const root = element.shadowRoot || element.attachShadow({ mode: "open" });
-  let disposed = false, frame = 0, bitmap, renderer, controls, observer;
+  let disposed = false, frame = 0, bitmap, hairBitmap, renderer, controls, observer;
   const owned = [];
   function dispose() {
     if (disposed) return;
@@ -289,10 +293,12 @@ export async function showModel(element, glb, stats = {}) {
     renderer?.dispose();
     renderer?.forceContextLoss();
     bitmap?.close();
+    hairBitmap?.close();
     root.replaceChildren();
     active.delete(element);
   }
   active.set(element, dispose);
+  const available = { ...views };
 
   try {
     const g = parseTwinGlb(await glb.arrayBuffer());
@@ -301,7 +307,8 @@ export async function showModel(element, glb, stats = {}) {
       throw new Error("仅能显示本次生成的无标尺面部模型。");
     }
     bitmap = await createImageBitmap(g.albedo, { premultiplyAlpha: "none" });
-    if (disposed) { bitmap.close(); return dispose; }
+    if (g.hair && !disposed) hairBitmap = await createImageBitmap(g.hair.albedo, { premultiplyAlpha: "none" });
+    if (disposed) { bitmap.close(); hairBitmap?.close(); return dispose; }
     root.innerHTML = template;
     const $ = (selector) => root.querySelector(selector);
     const canvas = $("canvas");
@@ -322,8 +329,32 @@ export async function showModel(element, glb, stats = {}) {
     g.observed.forEach((value, i) => (value === 1 ? yes : no).toArray(colors, 3 * i));
     geometry.setAttribute("color", new T.BufferAttribute(colors, 3));
     geometry.computeBoundingSphere();
-    // Preserve the camera centre when toggling between original and deformed geometry.
-    const { radius, center } = geometry.boundingSphere.clone();
+    // Preserve the camera centre when toggling between original and deformed geometry, and hair on and off.
+    const face0 = geometry.boundingSphere.clone(), whole = face0.clone();
+    let hair = null;
+    if (g.hair) {
+      const h = g.hair, shape = new T.BufferGeometry(), paint = new T.Texture(hairBitmap);
+      owned.push(shape, paint);
+      Object.assign(paint, { colorSpace: T.SRGBColorSpace, flipY: false, anisotropy: texture.anisotropy, needsUpdate: true });
+      shape.setAttribute("position", new T.BufferAttribute(h.positions, 3));
+      shape.setAttribute("normal", new T.BufferAttribute(h.normals, 3));
+      shape.setAttribute("uv", new T.BufferAttribute(h.uvs, 2));
+      shape.setIndex(new T.BufferAttribute(h.indices, 1));
+      const tint = new Float32Array(h.positions.length);
+      h.observed.forEach((value, i) => (value === 1 ? yes : no).toArray(tint, 3 * i));
+      shape.setAttribute("color", new T.BufferAttribute(tint, 3));
+      const looks = {
+        color: new T.MeshBasicMaterial({ map: paint, side: T.DoubleSide }),
+        clay: new T.MeshStandardMaterial({ color: 0xa08c7a, roughness: .9, side: T.DoubleSide }),
+        coverage: new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
+      };
+      owned.push(...Object.values(looks));
+      hair = { mesh: new T.Mesh(shape, looks.color), looks };
+      shape.computeBoundingSphere();
+      whole.union(shape.boundingSphere);
+    }
+    const { radius, center } = whole;
+    if (!hair) delete available.back;
     if (!(radius > 0 && Number.isFinite(radius))) throw new Error("面部几何范围异常。");
     const materials = {
       color: new T.MeshBasicMaterial({ map: texture }),
@@ -335,12 +366,13 @@ export async function showModel(element, glb, stats = {}) {
     const key = new T.DirectionalLight(0xfffaf5, 2.25);
     const rim = new T.DirectionalLight(0xe3f2ff, 1.4);
     rim.position.set(.9, .28, -.48);
+    if (hair) scene.add(hair.mesh);
     scene.add(face, key, rim, new T.HemisphereLight(0xfffaf5, 0xcadcf9, 1.02));
     const camera = new T.OrthographicCamera(-1, 1, 1, -1, .01 * radius, 12 * radius);
     controls = new T.OrbitControls(camera, canvas);
     Object.assign(controls, {
-      enablePan: false, rotateSpeed: .54, zoomSpeed: .86, minZoom: .65, maxZoom: 5,
-      minAzimuthAngle: -Math.PI / 2, maxAzimuthAngle: Math.PI / 2, minPolarAngle: .42, maxPolarAngle: 2.86,
+      enablePan: false, rotateSpeed: .54, zoomSpeed: .86, minZoom: .65, maxZoom: 5 * radius / face0.radius,
+      ...hair ? {} : { minAzimuthAngle: -Math.PI / 2, maxAzimuthAngle: Math.PI / 2 }, minPolarAngle: .42, maxPolarAngle: 2.86,
     });
     function draw() {
       if (disposed || frame) return;
@@ -385,13 +417,14 @@ export async function showModel(element, glb, stats = {}) {
         for (const i of ids) controls.target.add(new T.Vector3().fromArray(g.positions, 3 * i));
         controls.target.divideScalar(ids.length);
       } else controls.target.copy(center);
-      zoom(scale);
+      zoom(ids ? scale * radius / face0.radius : scale);
       orbit(T.MathUtils.degToRad(az), T.MathUtils.degToRad(el));
       selectView(id);
       $("#orientation").textContent = label;
     }
     function mode(id) {
       face.material = materials[id];
+      if (hair) hair.mesh.material = hair.looks[id];
       $("#legend").hidden = id !== "coverage";
       $("#light").hidden = id !== "clay";
       $("#note").textContent = modes[id][1];
@@ -399,7 +432,7 @@ export async function showModel(element, glb, stats = {}) {
       selectMode(id);
       draw();
     }
-    const selectView = controlsFor(root, "view", views, select);
+    const selectView = controlsFor(root, "view", available, select);
     const selectMode = controlsFor(root, "mode", modes, mode);
     const free = () => { selectView(null); $("#orientation").textContent = "自由视角"; };
     canvas.onpointermove = (e) => { if (e.buttons) free(); };
@@ -422,8 +455,22 @@ export async function showModel(element, glb, stats = {}) {
       key.position.set(Math.sin(a), .57, Math.cos(a));
       draw();
     };
+    if (hair) {
+      const show = on => {
+        hair.mesh.visible = on;
+        $("#withHair").setAttribute("aria-pressed", String(on));
+        $("#noHair").setAttribute("aria-pressed", String(!on));
+        draw();
+      };
+      $("#hairChoice").hidden = false;
+      $("#withHair").onclick = () => show(true);
+      $("#noHair").onclick = () => show(false);
+      show(true);
+    }
     const sampled = g.observed.reduce((sum, value) => sum + value, 0);
-    $("#facts").textContent = "有照片取色的顶点占比 " + (100 * sampled / g.observed.length).toFixed(1) + "%";
+    $("#facts").textContent = "有照片取色的顶点占比 " + (100 * sampled / g.observed.length).toFixed(1) + "%" +
+      (hair ? "。头发按轮廓重建，约 " + Math.round(100 * g.hair.observed.reduce((s, v) => s + v, 0) / g.hair.observed.length) +
+        "% 在视频中可见，其余（多为后脑）为推测" : "");
     if (stats?.experiment) attachMorph($, geometry, stats.experiment, draw);
     light.oninput();
     resize();

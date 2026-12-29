@@ -38,6 +38,8 @@ MEDIAPIPE = {  # @mediapipe/tasks-vision 0.10.32, Apache-2.0: the bytes Google p
 }
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/"
              "face_landmarker.task")  # the twin worker's pin, plasticraft/twin/models.py
+HAIR_URL = ("https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/1/"
+            "hair_segmenter.tflite")
 LIMIT = 32 * 1024 * 1024
 HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 CODE = (
@@ -46,10 +48,10 @@ CODE = (
     "style.css", "credits.txt", "voice.js", "voice_clips.js",
     "shape.js", "shape_prior.json", "generator.html", "generator.js",
     "surface.js", "photometric.js", "crop.js", "reconstruct.js", "reconstruct_worker.js",
-    "sweep.js", "video.js", "sweep_panel.js",
+    "sweep.js", "video.js", "sweep_panel.js", "hair.js", "hair_mask.js",
 )
 ASSETS = {
-    "face_landmarker.task", "guide.pdf", "sample.glb", "sample-views.json", "vision_bundle.mjs",
+    "face_landmarker.task", "hair_segmenter.tflite", "guide.pdf", "sample.glb", "sample-views.json", "vision_bundle.mjs",
     *(f"wasm/vision_wasm{suffix}_internal.{ext}" for suffix in ("", "_nosimd") for ext in ("wasm", "js")),
 }
 
@@ -100,6 +102,7 @@ def stage(root: Path, assets: Path | None, cname: str | None = None, workspace: 
     if assets is None:
         upstream = mediapipe_runtime(fetch(MEDIAPIPE["url"]))
         upstream["face_landmarker.task"] = fetch(MODEL_URL)
+        upstream["hair_segmenter.tflite"] = fetch(HAIR_URL)
     for name, expected in locked.items():
         if assets is not None:
             data = (assets / name).read_bytes()

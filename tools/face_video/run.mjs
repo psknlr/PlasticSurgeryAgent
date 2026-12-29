@@ -3,7 +3,7 @@
 // DIR holds video.mp4, truth.json (render.py) and landmarks.json (detect.py). Frames are picked by the page's
 // sweep.js, or, with --stills, are the N photographs its guided mode would take. Writes DIR/<method>.json (the mesh)
 // and DIR/<method>.png (its texture) and prints what it cost. ffmpeg only decodes the frames that are used.
-import {readFileSync,writeFileSync} from "node:fs";
+import {existsSync,openSync,readFileSync,readSync,writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {parseArgs} from "node:util";
 import {estimatePose,prepareModel,quality} from "../../web/facefit/pose.js";
@@ -11,6 +11,7 @@ import {createSweep,DENSE,FAST} from "../../web/facefit/sweep.js";
 import {targets} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {reconstruct} from "../../web/facefit/reconstruct.js";
+import {spread} from "../../web/facefit/hair.js";
 
 const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},fast:{type:"boolean"},look:{type:"string"}}});
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
@@ -61,9 +62,24 @@ if(o.stills) {
 }
 const get=decode(picked.map(v=>v.i));
 const frames=picked.map(v=>({...v,crop:cut(get(v.i),faceWindow(v.landmarks,W,H,Infinity))}));
-const {dense,texture,stats}=await reconstruct({model,weights,frames,usePrior:false});
+if(existsSync(dir+"/heads.json") && !o.stills) {        // segment.py has been here: the hair, as the page does it
+  const rows=read(dir+"/heads.json"),bin=openSync(dir+"/heads.bin");
+  for(const f of spread(frames)) {
+    const {at,width,height,x0,y0,scale}=rows[f.i],data=new Uint8Array(4*width*height);
+    readSync(bin,data,0,data.length,at);
+    const mask=Uint8Array.from({length:width*height},(_,i)=>data[4*i+3]);
+    for(let i=3;i<data.length;i+=4) data[i]=255;
+    f.head={picture:{data,width,height,x0,y0,scale},mask};
+  }
+}
+const {dense,texture,hair,stats}=await reconstruct({model,weights,frames,usePrior:false});
 const name=o.stills?"stills"+o.stills:o.fast?"fast":"video";
 writeFileSync(`${dir}/${name}.json`,JSON.stringify({positions:dense.positions,triangles:dense.triangles}));
 execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s","1024x1024","-i","-",`${dir}/${name}.png`],{input:Buffer.from(texture.pixels)});
+if(hair) {
+  const {positions,uvs,triangles,seen,atlas}=hair;
+  writeFileSync(`${dir}/${name}_hair.json`,JSON.stringify({positions:Array.from(positions),uvs:Array.from(uvs),triangles:Array.from(triangles),seen:Array.from(seen)}));
+  execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s",atlas.width+"x"+atlas.height,"-i","-",`${dir}/${name}_hair.png`],{input:Buffer.from(atlas.pixels),maxBuffer:2**28});
+}
 delete stats.experiment;
 console.log(JSON.stringify({run:name,frames:picked.length,...stats,trueFocal:read(dir+"/truth.json").focal/H}));

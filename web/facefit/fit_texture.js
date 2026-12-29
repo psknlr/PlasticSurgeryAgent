@@ -1,4 +1,4 @@
-import { dot, normals, project } from "./fit_geometry.js?v=dense1";
+import { dot, normals, project } from "./fit_geometry.js?v=hair1";
 
 // Use a bounded subset of the fitting views for texture.
 function sources(cams) {
@@ -134,11 +134,11 @@ export function fuse(mesh,size,onProgress=()=>{}) {
   return {pixels,size,seen,textureViews:views.length};
 }
 
-export async function encodeTexture({pixels,size}) {
+export async function encodeTexture({pixels,size,width=size,height=size}) {
   const canvas=document.createElement("canvas");
-  canvas.width=canvas.height=size;
+  canvas.width=width;canvas.height=height;
   try {
-    const ctx=canvas.getContext("2d"), image=ctx.createImageData(size,size);
+    const ctx=canvas.getContext("2d"), image=ctx.createImageData(width,height);
     image.data.set(pixels);
     ctx.putImageData(image,0,0);
     const jpg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.95));

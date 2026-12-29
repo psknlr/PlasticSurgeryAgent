@@ -57,6 +57,19 @@ test("memory is bounded however long and wild the video is",()=>{
   assert.ok(sweep.state().complete);
 });
 
+test("filming ends by itself when the head turns well but never quite far enough, and not before",()=>{
+  for(const plan of [FAST,DENSE]) {
+    const film=(side,ms)=>{                           // turning from side to side, never tilting
+      const sweep=createSweep(plan);
+      for(let t=0;t<ms;t+=150) {sweep.offer(view(side*Math.sin(t/1500),0,10,t));if(sweep.state().complete) return t;}
+      return null;
+    };
+    const done=film(55,60000);
+    assert.ok(done>10000 && done<45000,String(done));
+    assert.equal(film(35,60000),null,"35 degrees is left to the person to accept");
+  }
+});
+
 test("a dense sweep collects 81 views, and is done when it has them or when no more come",()=>{
   // A slow turn, looked at fifteen times a second: right, left, then up and down.
   const path=[],at=(yaw,pitch)=>path.push(view(yaw,pitch,10+path.length%5,66*path.length));
@@ -237,4 +250,18 @@ test("a frame and its landmarks come from one look; a face cut off at capture is
 test("oversized files are refused before anything is opened",async()=>{
   await assert.rejects(readVideo({size:3*1024**3},{}),/2 GB/);
   await assert.rejects(readVideo(null,{}),/2 GB/);
+});
+
+test("hair masks go to some thirty even views; without the model the face goes on without them",async()=>{
+  const {findHair,ENOUGH}=await import("../../web/facefit/hair_mask.js");
+  globalThis.ImageData??=class {constructor(data,width,height) {Object.assign(this,{data,width,height});}};
+  const frames=n=>Array.from({length:n},(_,i)=>({yaw:2*i-n,pitch:0,picture:{data:new Uint8ClampedArray(16),width:2,height:2}}));
+  let closed=0;
+  const load=async()=>({segment:()=>({confidenceMasks:[{close(){}},{getAsFloat32Array:()=>Float32Array.of(0,1,.5,2),close(){}}]}),close(){closed++;}});
+  const all=await findHair(frames(81),()=>{},load), some=all.filter(f=>f.head);
+  assert.equal(some.length,32);
+  assert.deepEqual(Array.from(some[0].head.mask),[0,255,128,255]);
+  assert.ok(all.every(f=>!("picture" in f)) && closed===1);
+  assert.ok((await findHair(frames(ENOUGH-1),()=>{},()=>assert.fail("not worth loading"))).every(f=>!f.head));
+  assert.ok((await findHair(frames(40),()=>{},async()=>{throw Error();})).every(f=>!f.head && !f.picture));
 });

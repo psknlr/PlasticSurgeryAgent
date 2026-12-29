@@ -47,6 +47,19 @@ export function parseTwinGlb(buf) {
     if (values && (values.length !== n || values.some((v) => !within(v, 0, max) ||
         (attr !== "confidence" && !Number.isInteger(v))))) throw new Error("Invalid face attribute: " + attr);
   }
+  // The capture page's hair: a second mesh in the same units.
+  const second = json.meshes[1];
+  if (second?.name === "hair") {
+    const p = second.primitives[0], a = p.attributes, m = json.materials[p.material];
+    const hair = { positions: read(a.POSITION, 3), normals: read(a.NORMAL, 3), uvs: read(a.TEXCOORD_0, 2), indices: read(p.indices),
+      observed: read(a._OBSERVED), albedo: image(m.pbrMetallicRoughness.baseColorTexture) };
+    const count = hair.positions.length / 3;
+    if (!count || hair.uvs?.length !== 2 * count || hair.normals?.length !== 3 * count || hair.observed?.length !== count ||
+        !hair.indices?.length || hair.indices.length % 3 || hair.indices.some((v) => v >= count) || !hair.albedo ||
+        ![hair.positions, hair.normals, hair.uvs].every((v) => v.every(Number.isFinite)) || !hair.observed.every((v) => v === 0 || v === 1))
+      throw new Error("Invalid hair geometry");
+    mesh.hair = hair;
+  }
   return mesh;
 }
 

@@ -619,6 +619,7 @@ export function main(createSession, sweepTools) {
     text("details",origin+stats.views+(filming ? " 个角度 · " : " 张拟合照 · ")+
       (stats.refined ? "已按皮肤细节校正，"+Math.round(100*stats.supported)+"% 的表面有多角度依据" :
         "仅按面部特征点拟合，形状较粗略，建议补充角度后重建")+
+      (stats.hair ? " · 含头发" : "")+
       (stats.usedPrior?" · 已应用统计先验":stats.priorRequested?" · 统计先验未采用":"")+(stats.experiment?"":" · 形变模型未加载"));
     $("tabs").hidden=true; $("captureArea").hidden=$("sweepArea").hidden=true; $("review").hidden=false;
     $("review").scrollIntoView?.({block:"start"});

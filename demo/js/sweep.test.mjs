@@ -238,3 +238,17 @@ test("oversized files are refused before anything is opened",async()=>{
   await assert.rejects(readVideo({size:3*1024**3},{}),/2 GB/);
   await assert.rejects(readVideo(null,{}),/2 GB/);
 });
+
+test("hair masks go to some thirty even views; without the model the face goes on without them",async()=>{
+  const {findHair,ENOUGH}=await import("../../web/facefit/hair_mask.js");
+  globalThis.ImageData??=class {constructor(data,width,height) {Object.assign(this,{data,width,height});}};
+  const frames=n=>Array.from({length:n},(_,i)=>({yaw:2*i-n,pitch:0,picture:{data:new Uint8ClampedArray(16),width:2,height:2}}));
+  let closed=0;
+  const load=async()=>({segment:()=>({confidenceMasks:[{close(){}},{getAsFloat32Array:()=>Float32Array.of(0,1,.5,2),close(){}}]}),close(){closed++;}});
+  const all=await findHair(frames(81),()=>{},load), some=all.filter(f=>f.head);
+  assert.equal(some.length,32);
+  assert.deepEqual(Array.from(some[0].head.mask),[0,255,128,255]);
+  assert.ok(all.every(f=>!("picture" in f)) && closed===1);
+  assert.ok((await findHair(frames(ENOUGH-1),()=>{},()=>assert.fail("not worth loading"))).every(f=>!f.head));
+  assert.ok((await findHair(frames(40),()=>{},async()=>{throw Error();})).every(f=>!f.head && !f.picture));
+});

@@ -87,7 +87,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     const mine=++token;
     ok=enough=false;notice();
     show("loading");
-    text("sweepSignal","正在准备识别组件…");text("sweepHint","首次使用需下载约 15 MB，之后会快很多。");
+    text("sweepSignal","正在准备识别组件…");text("sweepHint","首次使用需下载约 16 MB，之后会快很多。");
     try {await work(mine);}
     catch(e) {if(mine===token) {off();show("idle");notice(why(e));}}
   }

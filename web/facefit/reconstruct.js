@@ -1,10 +1,10 @@
 // One face from its views: the landmark fit, then the photographs' own evidence, then the texture. No canvas, no
 // network and no page: the same function runs in a worker, on the page and in Node.
-import {fitWithPrior,interpolating} from "./fit_geometry.js?v=video1";
-import {denseSurface,experiment} from "./shape.js?v=video1";
-import {pyramid,refineFace} from "./photometric.js?v=video1";
-import {flat,unflat,hierarchy} from "./surface.js?v=video1";
-import {fuse} from "./fit_texture.js?v=video1";
+import {fitWithPrior,interpolating} from "./fit_geometry.js?v=dense1";
+import {denseSurface,experiment} from "./shape.js?v=dense1";
+import {pyramid,refineFace} from "./photometric.js?v=dense1";
+import {flat,unflat,hierarchy} from "./surface.js?v=dense1";
+import {fuse} from "./fit_texture.js?v=dense1";
 
 /** frames: [{yaw,pitch,width,height,landmarks,role,crop:{data,width,height,x0,y0,scale}}] */
 export async function reconstruct({model,weights,frames,usePrior,size=1024},progress=()=>{}) {
@@ -30,7 +30,7 @@ export async function reconstruct({model,weights,frames,usePrior,size=1024},prog
     const coarse=hierarchy(cage.triangles)[2], t2=coarse.triangles;
     skin={positions:dense.positions.slice(0,coarse.n),uvs:dense.uvs.slice(0,coarse.n),cams:refined.cams,
       triangles:Array.from({length:t2.length/3},(_,i)=>[t2[3*i],t2[3*i+1],t2[3*i+2]])};
-    Object.assign(stats,{refined:true,supported:refined.supported,focal:refined.focal,
+    Object.assign(stats,{refined:true,views:refined.cams.length,supported:refined.supported,focal:refined.focal,
       medianReprojectionPx:refined.medianReprojectionPx});
   }
   const texture=fuse(skin,size,progress);

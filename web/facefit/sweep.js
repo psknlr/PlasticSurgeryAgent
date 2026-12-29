@@ -1,43 +1,52 @@
 // Which frames of a moving view to keep. A video shows a face from everywhere between two profiles, most of it many
 // times over and some of it smeared; the reconstruction wants each direction once, sharp. Frames are offered as they
 // come, from a file or a live camera, and only the few being kept exist in memory.
-import {separation} from "./policy.js?v=video1";
+import {separation} from "./policy.js?v=dense1";
 
-export const APART=6.5, MOST=26;
+// `apart`: degrees between two kept views; `most`: how many are kept; `every`, `looks`, `extra`: how finely a file is
+// searched for them (seconds between looks, the first pass's limit, the second's); `tall`: the largest face crop.
+// Dense keeps every direction several times over, so that noise averages out. It asks more of a phone's memory and time.
+export const FAST={apart:6.5,most:26,every:.16,looks:64,extra:36,tall:960};
+export const DENSE={apart:1.2,most:81,every:.065,looks:220,extra:80,tall:640};
+const PATIENCE=2500;                                  // ms of filming that adds no view, after which enough is enough
 const usable=s=>s?.ok!==false && [s?.yaw,s?.pitch,s?.roll,s?.sharpness].every(Number.isFinite) &&
   Math.abs(s.yaw)<=84 && Math.abs(s.pitch)<=40 && Math.abs(s.roll)<=28;
 // The sharpness of the face crop, less what the head turned since the last look (a turning head is a smeared one).
 const worth=s=>s.sharpness/(1+(s.speed||0)/40);
 
-export function createSweep() {
+export function createSweep({apart,most}=FAST) {
   const kept=[];
-  let last=null, offered=0;
+  let last=null, offered=0, grown=0, now=0;
   /** Consider a view {yaw,pitch,roll,sharpness,time (ms)}: returns null, or a slot to fill with its pixels. */
   function offer(view) {
     offered++;
+    now=view?.time ?? now;
     if(!usable(view)) {last=null;return null;}
     const gap=last ? Math.abs(view.time-last.time) : 0;
     const speed=gap>0 && gap<600 ? 1000*separation(view,last)/gap : 0;
     last={yaw:view.yaw,pitch:view.pitch,time:view.time};
     const candidate={...view,speed};
-    const near=kept.filter(k=>separation(k,view)<APART);
+    const near=kept.filter(k=>separation(k,view)<apart);
     if(near.length>1) return null;                    // between two that are kept already
     if(near.length===1) {
       if(worth(candidate)<1.12*worth(near[0])) return null;
       kept.splice(kept.indexOf(near[0]),1);
-    } else if(kept.length>=MOST) {
+    } else if(kept.length>=most) {
       // Full: give up the most crowded view, unless the newcomer is the crowded one. The ring at eye level carries the
       // shape, so a view from well above or below gives way sooner.
       const crowd=v=>Math.min(...kept.filter(k=>k!==v).map(k=>separation(k,v)))*(Math.abs(v.pitch)>14?.4:1);
       const tight=kept.reduce((a,b)=>crowd(a)<crowd(b)?a:b);
       if(crowd(candidate)<=crowd(tight)) return null;
       kept.splice(kept.indexOf(tight),1);
-    }
+    } else grown=now;
     kept.push(candidate);
     return candidate;
   }
   const drop=slot=>{const i=kept.indexOf(slot);if(i>=0) kept.splice(i,1);};
-  return {offer,drop,frames:()=>[...kept].sort((a,b)=>a.yaw-b.yaw),state:()=>coverage(kept),get offered(){return offered;}};
+  // Every direction seen is enough for the fast sweep. The dense one also wants its views, or no more to be coming.
+  const full=()=>kept.length>=most || most<=FAST.most || now-grown>PATIENCE;
+  const state=()=>{const s=coverage(kept);return {...s,most,complete:s.complete && full()};};
+  return {offer,drop,frames:()=>[...kept].sort((a,b)=>a.yaw-b.yaw),state,get offered(){return offered;}};
 }
 
 /** How far round the views reach, whether that makes a model, whether more would help, and where to turn next. */
@@ -60,16 +69,16 @@ export function coverage(views) {
 }
 
 /** Times to look at in a file, evenly first; then `between` finds where the head moved too far between two looks. */
-export function schedule(duration,most=64) {
-  const n=Math.max(8,Math.min(most,Math.round(duration/.16)));
+export function schedule(duration,{every,looks}=FAST) {
+  const n=Math.max(8,Math.min(looks,Math.round(duration/every)));
   return Array.from({length:n},(_,i)=>(i+.5)*duration/n);
 }
-export function between(looks,budget=36) {
+export function between(looks,{apart,extra}=FAST) {
   const seen=looks.filter(usable).sort((a,b)=>a.time-b.time), out=[];
   for(let i=1;i<seen.length;i++) {
-    const a=seen[i-1],b=seen[i],gap=b.time-a.time, steps=Math.min(4,Math.floor(separation(a,b)/APART));
+    const a=seen[i-1],b=seen[i],gap=b.time-a.time, steps=Math.min(4,Math.floor(separation(a,b)/apart));
     if(gap<=60 || !steps) continue;
     for(let k=1;k<=steps;k++) out.push({time:a.time+gap*k/(steps+1),turn:separation(a,b)});
   }
-  return out.sort((a,b)=>b.turn-a.turn).slice(0,budget).map(x=>x.time).sort((a,b)=>a-b);
+  return out.sort((a,b)=>b.turn-a.turn).slice(0,extra).map(x=>x.time).sort((a,b)=>a-b);
 }

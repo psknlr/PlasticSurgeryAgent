@@ -66,16 +66,17 @@ try {
   for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
-  for(const way of ["file","live"]) {
+  for(const way of ["file","live","fast"]) {              // fast: the file again, in the quicker mode
     const from=complaints.length;
     try {
       await send("Page.navigate",{url:home});
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
       if(way==="file") await shot("browser_page.png");
+      if(way==="fast") await ask(`document.getElementById("sweepFast").click()`);
       const start=Date.now();
-      await ask(`document.getElementById("${way==="file"?"sweepImport":"sweepRecord"}").click()`);
+      await ask(`document.getElementById("${way==="live"?"sweepRecord":"sweepImport"}").click()`);
       await ask(`(()=>{const a=document.getElementById("agree");a.checked=true;a.onchange();document.getElementById("yes").click();})()`);
-      if(way==="file") {
+      if(way!=="live") {
         const {root}=await send("DOM.getDocument"), {nodeId}=await send("DOM.querySelector",{nodeId:root.nodeId,selector:"#sweepFile"});
         await send("DOM.setFileInputFiles",{nodeId,files:[join(dir,"video.mp4")]});
       }
@@ -105,8 +106,10 @@ try {
       writeFileSync(join(dir,`browser_${way}.json`),JSON.stringify({positions:triples(mesh.positions).map(p=>p.map(x=>20*x)),triangles:triples(mesh.indices)}));
       const refined=/skin detail/.test(mesh.extras.geometry);
       console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,preview:!failedPreview}));
+      // The dense mode must build from the views it shows as kept, not from a few of them.
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60);
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
-      if(!refined || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,failedPreview,errors});}
+      if(!refined || few || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
   }
   if(outside.length) {failed++;console.error("requests beyond reading this site:",outside);}
@@ -114,6 +117,12 @@ try {
 } finally {
   chrome.kill();server.close();
   await new Promise(r=>{chrome.exitCode!==null?r():chrome.once("exit",r);setTimeout(r,5000);});
-  rmSync(work,{recursive:true,force:true});
+  // Chrome's helper processes can outlive it for a moment and still write to the profile. A folder left behind in the
+  // temporary directory says nothing about the page, so it doesn't fail the check.
+  // (rmSync's own maxRetries retries at every level of the folder, and can take minutes.)
+  for(let i=0;i<10 && existsSync(work);i++) {
+    try {rmSync(work,{recursive:true,force:true});} catch {await sleep(300);}
+  }
+  if(existsSync(work)) console.warn("left behind:",work);
 }
 process.exitCode=failed?1:0;

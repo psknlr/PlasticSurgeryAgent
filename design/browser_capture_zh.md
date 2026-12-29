@@ -113,14 +113,14 @@ python -m plasticraft.twin run web-capture --out bench-result --truth bench52/tr
 
 ## 发型试戴
 
-预览中可在拟合好的面部上试戴 12 款日系、韩系发型（女士、男士各 6 款）和 4 种发色。默认仍显示本人头发。试戴仅为示意：不改变重建结果，不写入下载的 GLB，也不代表剪发或造型后的效果；头颈为通用模型。
+预览中可在拟合好的面部上试戴 24 款日系、韩系发型（女士 18 款，男士 6 款）和 6 种发色，包括姬发式、水母头等断层剪裁，以及马尾、丸子头等扎发。默认仍显示本人头发。试戴仅为示意：不改变重建结果，不写入下载的 GLB，也不代表剪发或造型后的效果；头颈为通用模型。
 
 款式依据 2026 至 2027 年的沙龙榜单与预测选取，未使用任何真人照片、发型素材或模型：
 
-- 日系：[minimo 对 159 名美发师的男士发型调查](https://minimodel.jp/room/mens/mens-hairstyletrend-2026ss)、[MENS HAIRSTYLE 2026 上半年榜单](https://mens-hairstyle.jp/blog/101819/)、[DEMI 2027 预测](https://www.demi.nicca.co.jp/media/3589/)、[AccessMoon 2027 女士发型](https://accessmoon.com/topics/womens-hair-trend-2027/)
-- 韩系：[Harper's BAZAAR Korea 2027 短发](https://www.harpersbazaar.co.kr/article/1913369)、[Marie Claire Korea 2026 秋冬男士](https://www.marieclairekorea.com/beauty/2026/09/2026-fw-mens-hair-trend/)、[tpick 2027 女士](https://tpick.co.kr/post/13560)
+- 日系：[minimo 对 159 名美发师的男士发型调查](https://minimodel.jp/room/mens/mens-hairstyletrend-2026ss)、[MENS HAIRSTYLE 2026 上半年榜单](https://mens-hairstyle.jp/blog/101819/)、[DEMI 2027 预测](https://www.demi.nicca.co.jp/media/3589/)、[AccessMoon 2027 女士发型](https://accessmoon.com/topics/womens-hair-trend-2027/)、[PEEK-A-BOO 2027 冬姬发层次剪](https://www.peek-a-boo.co.jp/columns/30778/)、[MAQUIA 2026 至 2027 冬 25 款](https://maquia.hpplus.jp/catalog/hair/124231/)、[ACROSS 2026 至 2027 冬女士](https://across-hair-design.com/blog/ladies-winter-hairstyles-2026-2027/)、[东京 2026 发型趋势（含水母头）](https://www.japan-salon-booking.com/en/articles/tokyo-hair-trends-2026)、[日系发型九例（含双丸子头）](https://japanesetaste.com/blogs/japanese-taste-blog/top-9-japanese-hairstyles-everyday-styles-celebrity-trends)
+- 韩系：[Harper's BAZAAR Korea 2027 短发](https://www.harpersbazaar.co.kr/article/1913369)、[Marie Claire Korea 2026 秋冬男士](https://www.marieclairekorea.com/beauty/2026/09/2026-fw-mens-hair-trend/)、[tpick 2027 女士](https://tpick.co.kr/post/13560)、[Allure Korea Bixie 与精灵短发](https://www.allurekorea.com/2026/09/04/%EB%8B%A8%EB%B0%9C%EC%9D%B4-%EC%A7%80%EA%B2%A8%EC%9B%8C%EC%A1%8C%EB%8B%A4%EB%A9%B4-%EC%88%8F%EC%BB%B7%EA%B3%BC-%EB%8B%A8%EB%B0%9C-%EC%82%AC%EC%9D%B4-%EC%9D%B4-%ED%97%A4%EC%96%B4%EA%B0%80-%EB%9C%B9/)、[Harper's BAZAAR Korea 长发烫（含嬉皮卷）](https://www.harpersbazaar.co.kr/article/1911025)、[bnt 2026 年 12 月扎发（高丸子头、高马尾、半扎）](https://www.bntnews.co.kr/article/view/bnt202612220186)、[Cosmopolitan Korea 半扎发](https://www.cosmopolitan.co.kr/article/1913263)
 
-每款由约二十个参数在页面内生成 8200 根发丝（`styles.js`），无需下载模型。按面部轮廓和眉部关键点贴合头型（`fitHead`）。在 4 种头模的 6 次重建面部上，嵌入皮肤的发丝点不超过 0.1%。Chrome 中每款约 0.35 秒，处理器降速 4 倍时约 1.5 秒。
+每款由约二十个参数在页面内生成 4600 至 8200 根发丝（`styles.js`），无需下载模型。按面部轮廓和眉部关键点贴合头型（`fitHead`）。在 4 种头模的 6 次重建面部上，嵌入皮肤的发丝点不超过 0.1%。Chrome 中每款约 0.35 秒，处理器降速 4 倍时约 1.5 秒。
 
 限制：发丝不会随风或转头摆动；额头已有本人刘海时，纹理中仍会看到；耳朵为简化形状；真人面部尚未验证。
 

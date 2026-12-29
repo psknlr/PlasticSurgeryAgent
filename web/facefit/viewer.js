@@ -53,8 +53,6 @@ const template = `
   input {flex:1;min-width:0;accent-color:#066a5b;cursor:pointer}
   #wigs span {font-size:13px;color:#42685d}
   #wigs .choices {margin:3px 0 7px}
-  #tints {grid-template-columns:repeat(4,minmax(0,1fr))}
-  button small {display:block;font-weight:500;font-size:11.5px;opacity:.75}
   .limits {border-top:1px solid #dce7e4;padding-top:11px;font-size:13px;line-height:1.65;color:#4f625f}
   #facts {color:#095e52;font-weight:650;margin-bottom:5px;font-variant-numeric:tabular-nums}
   #morph {margin:0 0 14px;padding:10px 12px;background:#f1f7f4;border-radius:12px}
@@ -112,8 +110,11 @@ const template = `
     <p id="note" aria-live="polite"></p>
     <div id="hairChoice" hidden><strong>头发与发型试戴</strong>
       <div id="ownHair" class="choices" role="group" aria-label="本人头发"></div>
-      <div id="wigs"><span>日系</span><div id="japan" class="choices" role="group" aria-label="日系发型"></div>
-        <span>韩系</span><div id="korea" class="choices" role="group" aria-label="韩系发型"></div></div>
+      <div id="wigs">
+        <span>日系 · 女士</span><div id="japanWomen" class="choices" role="group" aria-label="日系女士发型"></div>
+        <span>韩系 · 女士</span><div id="koreaWomen" class="choices" role="group" aria-label="韩系女士发型"></div>
+        <span>日系 · 男士</span><div id="japanMen" class="choices" role="group" aria-label="日系男士发型"></div>
+        <span>韩系 · 男士</span><div id="koreaMen" class="choices" role="group" aria-label="韩系男士发型"></div></div>
       <div id="tints" class="choices" role="group" aria-label="发色" hidden></div>
       <p id="wigNote" role="status"></p></div>
     <strong>观察角度</strong>
@@ -322,7 +323,7 @@ export async function showModel(element, glb, stats = {}) {
     const canvas = $("canvas");
     renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     // The styles come with the page's own code; a preview works without them.
-    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=style1", import.meta.url)).catch(() => null);
+    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=style2", import.meta.url)).catch(() => null);
     if (disposed) return dispose;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     const geometry = new T.BufferGeometry(), texture = new T.Texture(bitmap);

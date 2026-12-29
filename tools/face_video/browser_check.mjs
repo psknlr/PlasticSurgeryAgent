@@ -152,6 +152,7 @@ try {
       const bytes=readFileSync(join(work,glb)), mesh=parseTwinGlb(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));
       const triples=v=>Array.from({length:v.length/3},(_,i)=>Array.from(v.subarray(3*i,3*i+3)));
       writeFileSync(join(dir,`browser_${way}.json`),JSON.stringify({positions:triples(mesh.positions).map(p=>p.map(x=>20*x)),triangles:triples(mesh.indices)}));
+      writeFileSync(join(dir,`browser_${way}_skin.jpg`),Buffer.from(await mesh.albedo.arrayBuffer()));
       const {hair}=mesh, seenHair=hair ? hair.observed.reduce((a,b)=>a+b,0)/hair.observed.length : 0;
       if(hair) writeFileSync(join(dir,`browser_${way}_hair.json`),JSON.stringify({positions:Array.from(hair.positions,x=>20*x),
         triangles:Array.from(hair.indices),seen:Array.from(hair.observed)}));

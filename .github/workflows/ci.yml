@@ -75,7 +75,7 @@ jobs:
   # file and by a pretend camera, and the model is measured against the surface it was rendered from. Nobody's face.
   capture-page:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,6 +101,12 @@ jobs:
           python tools/face_video/render.py sides --head original --parts large --motion turn --seed 23 --seconds 9 --fps 15
           node tools/face_video/browser_check.mjs --site dist --dir sides --ways file --sides
           python tools/face_video/score_sides.py sides/truth.npz sides/browser_file.json sides/browser_file_head.json --worst 4
+      - name: Bangs, one hard lamp, blinks and an unseen crown in Chrome, with clean skin
+        run: |
+          python tools/face_video/render.py bangs --head hump --motion turn --seed 82 --seconds 9 --fps 12 --hair fringe --light hard --eyes --below 7 --away 520
+          node tools/face_video/browser_check.mjs --site dist --dir bangs --ways file --hair
+          python tools/face_video/score_skin.py bangs/browser_file_skin.jpg --hair .05 --borders 24
+          python tools/face_video/score.py bangs/truth.npz bangs/browser_file.json --worst 1.0
       - name: How close it came
         run: |
           python tools/face_video/score.py run/truth.npz run/browser_file.json run/browser_live.json run/browser_fast.json run/browser_finest.json --worst 1.0

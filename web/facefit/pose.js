@@ -197,12 +197,14 @@ export function quality(pixels) {
 const blank=reason=>({ok:false,reasons:reason?[reason]:[],yaw:null,pitch:null,roll:null,
   landmarks:[],face_box:null,card_corners:null,check_markers:null});
 
-function assess(model, points, image, tile) {
+// `least`: the smallest share of the long side a face may take up. A film keeps dozens of views and wants the hair in
+// the picture too, so its face may be smaller than a single photograph's.
+function assess(model, points, image, tile, least=.22) {
   if (points.length!==478 || points.some(p=>![p.x,p.y,p.z].every(Number.isFinite))) return blank("人脸定位不稳定");
   const out=blank(), {width,height}=image, pixels=image.image || image;
   const [x,y,w,h]=out.face_box=faceBox(points);
   if (x<.018 || y<.018 || x+w>.982 || y+h>.982) out.reasons.push("请完整保留前额、下颌和面部轮廓");
-  if (h*height < Math.max(145,.22*Math.max(width,height))) out.reasons.push("面部太小，请保持焦段并向前靠近");
+  if (h*height < Math.max(145,least*Math.max(width,height))) out.reasons.push("面部太小，请保持焦段并向前靠近");
   if (out.reasons.length) return out;
   const pose=estimatePose(model,points,width,height);
   if (!pose) { out.reasons.push("面部定位不稳定，请调整相机角度"); return out; }
@@ -257,7 +259,7 @@ export async function createEstimator({moving=false}={}) {
       ctx.drawImage(source,0,0,width,height);
       const face=task.detectForVideo(canvas,ticks+=33).faceLandmarks[0];   // its clock must rise even when a seek goes back
       if (!face || face.length!==478) return blank("未检测到人脸，请调整光线并让面部完整入镜");
-      const seen=assess(model,face.map(({x,y,z})=>({x,y,z})),{image:canvas,width,height},tileCtx);
+      const seen=assess(model,face.map(({x,y,z})=>({x,y,z})),{image:canvas,width,height},tileCtx,.15);
       const blocking=seen.reasons.filter(reason=>!/模糊/.test(reason));
       return {...seen,ok:seen.yaw!=null && !blocking.length,reasons:blocking,sharpness:seen.detail};
     },

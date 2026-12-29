@@ -8,6 +8,7 @@ modules run unchanged; only decoding differs outside a browser.
 | `render.py` | Renders a 13 s, 1080 × 1920 H.264 video of a turning head (or of a phone moving round one), with highlights, motion blur, exposure drift and sensor noise, and writes the true cameras and surface |
 | `detect.py` | Finds landmarks in every frame, with the model file the page loads |
 | `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, or `--fast`), or takes the stills of the guided mode (`--stills 9`) |
+| `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
 | `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
 
@@ -87,10 +88,38 @@ were closer than 20 on five of the seven and further on `h1` and `r1`. They cost
 2.1 GHz thread against 3.8 s (2.5 s before), about twice as many looks at a file, and up to about 115 MB of face crops,
 cut to 640 pixels tall. Whether more views help on a real face, with blinking and an unsteady hand, is not known.
 
+## Hair, 29 December 2026
+
+`render.py --hair short|bob|long|curly` grows strands from the scan's own scalp (`hair.py`, made up here, no library
+and no person), so that the outer surface of the hair is known. `segment.py` runs the page's hair model on every frame,
+`run.mjs` then builds the hair as the page does, and `score_hair.py` measures it after aligning the face alone.
+
+Millimetres to the true outer surface. "Seen" is what at least one view saw, "guessed" the rest, mostly the back of
+the head. "Reached" is the share of the true hair surface with a model surface within 10 mm. Settings were chosen on
+`k1` and `k2`; the others were only measured.
+
+| Video | Head, movement, hair, distance | Seen, mean | Seen, 90 % below | Guessed, mean | Reached, front and sides | Reached, back |
+|---|---|---:|---:|---:|---:|---:|
+| k1 | original, turn, short, 480 mm | 3.9 | 7.4 | 3.8 | 78 % | 66 % |
+| k2 | hump, turn, long, 560 mm | 4.5 | 10.6 | 7.1 | 69 % | 58 % |
+| j1 | wide, turn, bob, 520 mm | 4.3 | 8.8 | 8.2 | 69 % | 60 % |
+| j2 | asym, orbit, curly, 560 mm | 3.7 | 6.8 | 5.0 | 70 % | 73 % |
+| j3 | hump, orbit, short, 560 mm | 3.1 | 6.4 | 4.9 | 77 % | 67 % |
+
+It takes about 2.4 s of calculation on one 2.1 GHz thread and 32 looks of the 0.8 MB hair model at 25 ms each. Three
+bald heads gave no hair, as they should.
+
+The face is computed first and never changed by the hair. But skin that hair covers is not seen: with hair the forehead
+was 0.7 to 3 mm off, against 0.4 to 0.7 mm on two bald heads. Leaving hair-covered points out of the matching made no
+real difference (0.60 against 0.64 mm on `k2`, 0.48 against 0.45 mm on `j1`) and was not kept.
+
+What it does not do: single strands, fringes thinner than a few millimetres, hollows no outline shows, ears, the neck,
+or anything outside the picture. Real hair has not been tried.
+
 ## What this cannot show
 
 - One scan and shapes derived from it are not a population. Nothing here has been checked on a real face or a real phone.
-- The rendered head is bald and its eyes are closed. Hair over the forehead, glasses, beards and blinking are untested.
+- The rendered eyes are closed. Real hair, glasses, beards and blinking are untested.
 - The scale is unknown to the page, so size is removed before measuring. The figures say how well the shape agrees,
   never how well a length could be read.
 - The distance is to the nearest true surface. A vertex that slid along the skin costs nothing.

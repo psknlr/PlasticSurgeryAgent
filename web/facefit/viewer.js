@@ -346,7 +346,9 @@ export async function showModel(element, glb, stats = {}) {
     // Over its last centimetre the face gives way to the head under it, so that the skin runs on without a line.
     const unit = unitOf(g.positions), soft = new Float32Array(4 * g.positions.length / 3).fill(1);
     if (g.head) edgeFade(g.positions, g.indices, .95 * unit).forEach((v, i) => { soft[4 * i + 3] = v; });
-    const fade = new T.BufferAttribute(soft, 4);
+    const fade = new T.BufferAttribute(soft, 4), firm = new T.BufferAttribute(new Float32Array(soft.length).fill(1), 4);
+    let bare = false, look = "color";                    // the face alone keeps its edge
+    const edge = () => geometry.setAttribute("color", look === "coverage" ? source : bare ? firm : fade);
     geometry.setAttribute("color", source);
     geometry.computeBoundingSphere();
     // Preserve the camera centre when toggling between original and deformed geometry, and hair on and off.
@@ -468,7 +470,7 @@ export async function showModel(element, glb, stats = {}) {
       $("#orientation").textContent = label;
     }
     function mode(id) {
-      geometry.setAttribute("color", id === "coverage" ? source : fade);
+      look = id; edge();
       face.material = materials[id];
       if (head) head.mesh.material = head.looks[id];
       if (hair) hair.mesh.material = hair.looks[id];
@@ -506,6 +508,7 @@ export async function showModel(element, glb, stats = {}) {
     // What the view has to hold: the face alone, with its own head and hair, or with a style on.
     function reframe(sphere, alone = false) {
       ({ radius, center } = alone ? face0 : sphere || whole);
+      bare = alone; edge();
       const round = !alone && !!(hair || head || sphere);
       Object.assign(controls, { maxZoom: 5 * radius / face0.radius,
         minAzimuthAngle: round ? -Infinity : -Math.PI / 2, maxAzimuthAngle: round ? Infinity : Math.PI / 2 });

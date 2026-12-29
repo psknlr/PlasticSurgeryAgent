@@ -68,7 +68,7 @@ try {
   // The whole head from three sides, with and without its hair, as it is and as plain clay.
   const headShots=async way=>{
     const press=q=>ask(`document.getElementById("model").shadowRoot.querySelector('${q}').click()`);
-    for(const [name,hair,mode] of [["own","own","color"],["clay","own","clay"],["bare","none","color"],["bareclay","none","clay"]]) {
+    for(const [name,hair,mode] of [["own","own","color"],["clay","own","clay"],["bare","none","color"],["bareclay","none","clay"],["face","face","color"]]) {
       await press(`[data-hair="${hair}"]`);await press(`[data-mode="${mode}"]`);await sleep(900);
       for(const side of ["front","left45","left"]) {await press(`[data-view="${side}"]`);await sleep(350);await shot(`head_${way}_${name}_${side}.png`);}
     }

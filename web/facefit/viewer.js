@@ -51,6 +51,10 @@ const template = `
   #legend span+span::before {background:#e4a24f}
   #light {display:flex;align-items:center;gap:10px;color:#42685d;font-size:13px;margin:7px 0}
   input {flex:1;min-width:0;accent-color:#066a5b;cursor:pointer}
+  #wigs span {font-size:13px;color:#42685d}
+  #wigs .choices {margin:3px 0 7px}
+  #tints {grid-template-columns:repeat(4,minmax(0,1fr))}
+  button small {display:block;font-weight:500;font-size:11.5px;opacity:.75}
   .limits {border-top:1px solid #dce7e4;padding-top:11px;font-size:13px;line-height:1.65;color:#4f625f}
   #facts {color:#095e52;font-weight:650;margin-bottom:5px;font-variant-numeric:tabular-nums}
   #morph {margin:0 0 14px;padding:10px 12px;background:#f1f7f4;border-radius:12px}
@@ -106,9 +110,12 @@ const template = `
     <div id="legend" hidden><span>照片取色</span><span>缺样或补色</span></div>
     <label id="light" hidden>光照方向<input type="range" min="-80" max="80" value="-35" step="5"></label>
     <p id="note" aria-live="polite"></p>
-    <div id="hairChoice" hidden><strong>头发</strong>
-      <div class="choices" role="group" aria-label="头发"><button type="button" id="withHair">显示</button>
-        <button type="button" id="noHair">隐藏</button></div></div>
+    <div id="hairChoice" hidden><strong>头发与发型试戴</strong>
+      <div id="ownHair" class="choices" role="group" aria-label="本人头发"></div>
+      <div id="wigs"><span>日系</span><div id="japan" class="choices" role="group" aria-label="日系发型"></div>
+        <span>韩系</span><div id="korea" class="choices" role="group" aria-label="韩系发型"></div></div>
+      <div id="tints" class="choices" role="group" aria-label="发色" hidden></div>
+      <p id="wigNote" role="status"></p></div>
     <strong>观察角度</strong>
     <div id="views" class="choices" role="group" aria-label="观察角度"></div>
     <p>拖动旋转，滚轮或双指缩放。左右以被摄者为准，镜像照片可能颠倒方向。</p>
@@ -281,7 +288,7 @@ function attachMorph($, geometry, experiment, draw) {
 export async function showModel(element, glb, stats = {}) {
   active.get(element)?.();
   const root = element.shadowRoot || element.attachShadow({ mode: "open" });
-  let disposed = false, frame = 0, bitmap, hairBitmap, renderer, controls, observer;
+  let disposed = false, frame = 0, bitmap, hairBitmap, renderer, controls, observer, wig;
   const owned = [];
   function dispose() {
     if (disposed) return;
@@ -289,6 +296,7 @@ export async function showModel(element, glb, stats = {}) {
     cancelAnimationFrame(frame);
     observer?.disconnect();
     controls?.dispose();
+    wig?.dispose();
     for (const obj of owned) obj.dispose();
     renderer?.dispose();
     renderer?.forceContextLoss();
@@ -313,6 +321,9 @@ export async function showModel(element, glb, stats = {}) {
     const $ = (selector) => root.querySelector(selector);
     const canvas = $("canvas");
     renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    // The styles come with the page's own code; a preview works without them.
+    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=style1", import.meta.url)).catch(() => null);
+    if (disposed) return dispose;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     const geometry = new T.BufferGeometry(), texture = new T.Texture(bitmap);
     owned.push(geometry, texture);
@@ -353,8 +364,8 @@ export async function showModel(element, glb, stats = {}) {
       shape.computeBoundingSphere();
       whole.union(shape.boundingSphere);
     }
-    const { radius, center } = whole;
-    if (!hair) delete available.back;
+    let { radius, center } = whole, seen = "front";
+    if (stats.synthetic) delete available.back;
     if (!(radius > 0 && Number.isFinite(radius))) throw new Error("面部几何范围异常。");
     const materials = {
       color: new T.MeshBasicMaterial({ map: texture }),
@@ -417,6 +428,7 @@ export async function showModel(element, glb, stats = {}) {
         for (const i of ids) controls.target.add(new T.Vector3().fromArray(g.positions, 3 * i));
         controls.target.divideScalar(ids.length);
       } else controls.target.copy(center);
+      seen = id;
       zoom(ids ? scale * radius / face0.radius : scale);
       orbit(T.MathUtils.degToRad(az), T.MathUtils.degToRad(el));
       selectView(id);
@@ -425,6 +437,7 @@ export async function showModel(element, glb, stats = {}) {
     function mode(id) {
       face.material = materials[id];
       if (hair) hair.mesh.material = hair.looks[id];
+      wig?.mode(id);
       $("#legend").hidden = id !== "coverage";
       $("#light").hidden = id !== "clay";
       $("#note").textContent = modes[id][1];
@@ -455,17 +468,16 @@ export async function showModel(element, glb, stats = {}) {
       key.position.set(Math.sin(a), .57, Math.cos(a));
       draw();
     };
-    if (hair) {
-      const show = on => {
-        hair.mesh.visible = on;
-        $("#withHair").setAttribute("aria-pressed", String(on));
-        $("#noHair").setAttribute("aria-pressed", String(!on));
-        draw();
-      };
-      $("#hairChoice").hidden = false;
-      $("#withHair").onclick = () => show(true);
-      $("#noHair").onclick = () => show(false);
-      show(true);
+    // What the view has to hold: the face, its own hair, or a head with a style on.
+    function reframe(sphere) {
+      ({ radius, center } = sphere || whole);
+      const round = !!(hair || sphere);
+      Object.assign(controls, { maxZoom: 5 * radius / face0.radius,
+        minAzimuthAngle: round ? -Infinity : -Math.PI / 2, maxAzimuthAngle: round ? Infinity : Math.PI / 2 });
+      camera.near = .01 * radius; camera.far = 12 * radius;
+      $('[data-view="back"]')?.toggleAttribute("hidden", !round);
+      resize();
+      select(!round && seen === "back" ? "front" : seen);
     }
     const sampled = g.observed.reduce((sum, value) => sum + value, 0);
     $("#facts").textContent = "有照片取色的顶点占比 " + (100 * sampled / g.observed.length).toFixed(1) + "%" +
@@ -473,8 +485,10 @@ export async function showModel(element, glb, stats = {}) {
         "% 在视频中可见，其余（多为后脑）为推测" : "");
     if (stats?.experiment) attachMorph($, geometry, stats.experiment, draw);
     light.oninput();
-    resize();
-    select("front");
+    if (styling) wig = styling.attachWig({ T, $, g, bitmap, scene, hair: hair?.mesh, reframe, draw, alive: () => !disposed,
+      template: () => fetch(new URL("./canonical_face.json", import.meta.url), { mode: "same-origin", redirect: "error" }).then(r => {
+        if (!r.ok) throw new Error("template"); return r.json(); }) });
+    reframe(null);
     if(stats.synthetic){
       $("#modes").hidden=true;
       $("#modes").previousElementSibling.hidden=true;

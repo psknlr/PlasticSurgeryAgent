@@ -3,7 +3,8 @@
 // under the page's own content policy, and the preview.
 //   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--hair]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
-// screenshots, and prints times; with --hair the video has some and the model must too. Needs Chrome and ffmpeg, no npm package.
+// screenshots, and prints times; with --hair the video has some and the model must too, and --styles
+// tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
 import {createServer} from "node:http";
 import {spawn,execFileSync} from "node:child_process";
 import {existsSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from "node:fs";
@@ -13,7 +14,7 @@ import {parseArgs} from "node:util";
 import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
 
 const {values:o}=parseArgs({options:{site:{type:"string"},dir:{type:"string"},chrome:{type:"string",default:"google-chrome"},
-  limit:{type:"string",default:"90"},hair:{type:"boolean",default:false},print:{type:"boolean",default:false}}});
+  limit:{type:"string",default:"90"},hair:{type:"boolean",default:false},styles:{type:"boolean",default:false},print:{type:"boolean",default:false}}});
 const site=resolve(o.site), dir=resolve(o.dir), work=mkdtempSync(join(tmpdir(),"facefit-")), limit=1000*Number(o.limit);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",
@@ -63,6 +64,41 @@ try {
     writeFileSync(join(dir,name),Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
     if(o.print) console.log("SHOT",name,(await send("Page.captureScreenshot",{format:"jpeg",quality:45})).data);
   };
+  // Every hairstyle on this face: the time each takes, one of them on a slowed processor, and pictures from three sides.
+  const tryStyles=async()=>{
+    const inside=code=>ask(`(()=>{const r=document.getElementById("model").shadowRoot, press=q=>r.querySelector(q).click();${code}})()`);
+    const ids=await inside(`return [...r.querySelectorAll("#japan button,#korea button")].map(b=>b.dataset.hair)`), times={};
+    let wrong=ids.length===12 ? 0 : 1;
+    const wearing=async id=>{
+      await inside(`delete r.querySelector("#wigs").dataset.ms;press('[data-hair="${id}"]')`);
+      return Number(await until(`(()=>{const r=document.getElementById("model").shadowRoot,w=r.querySelector("#wigs"),p=r.querySelector("#wigNote").textContent;
+        if(p.includes("无法")) throw Error(p);return p.includes("试戴预览") && w.dataset.ms;})()`,"the style "+id,30000));
+    };
+    await inside(`r.querySelector("canvas").scrollIntoView({block:"start"})`);
+    const clip=await inside(`const b=r.querySelector("canvas").getBoundingClientRect();return {x:b.x+scrollX,y:b.y+scrollY,width:b.width,height:b.height,scale:1}`);
+    for(const id of ids) {
+      times[id]=await wearing(id);
+      for(const side of ["front","left45","back"]) {
+        await inside(`press('[data-view="${side}"]')`);await sleep(500);
+        writeFileSync(join(dir,`style_${id}_${side}.png`),Buffer.from((await send("Page.captureScreenshot",{format:"png",clip})).data,"base64"));
+        if(o.print) console.log("SHOT",`style_${id}_${side}`,(await send("Page.captureScreenshot",{format:"jpeg",quality:72,clip:{...clip,scale:.75}})).data);
+      }
+    }
+    for(const look of ["clay","coverage","color"]) {
+      await inside(`press('[data-mode="${look}"]')`);await sleep(400);
+      if(look!=="color") writeFileSync(join(dir,`style_look_${look}.png`),Buffer.from((await send("Page.captureScreenshot",{format:"png",clip})).data,"base64"));
+    }
+    await send("Emulation.setCPUThrottlingRate",{rate:4});
+    const slow=await wearing("kubire");
+    await send("Emulation.setCPUThrottlingRate",{rate:1});
+    await inside(`press('[data-hair="own"],[data-hair="none"]');press('[data-view="front"]')`);
+    const left=await inside(`return r.querySelector("#wigNote").textContent+r.querySelector("#tints").hidden`);
+    if(left!=="true") wrong++;
+    const all=Object.values(times).sort((a,b)=>a-b);
+    console.log(JSON.stringify({styles:ids.length,milliseconds:{median:all[all.length>>1],most:all.at(-1),fourTimesSlower:slow}}));
+    if(wrong) console.error("styles problems:",ids,left);
+    return wrong;
+  };
   for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
@@ -111,6 +147,7 @@ try {
         await ask(`document.getElementById("model").shadowRoot.querySelector('[data-view="left45"]').click()`);
         await sleep(400);await shot(`browser_${way}_hair.png`);
       }
+      if(o.styles && way==="file") failed+=await tryStyles();
       const refined=/skin detail/.test(mesh.extras.geometry);
       console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,hair:Math.round(100*seenHair)/100,preview:!failedPreview}));
       // The dense mode must build from the views it shows as kept, not from a few of them.

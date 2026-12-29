@@ -1,10 +1,10 @@
 // Local browser session. Pixels are read from in-memory blobs only. The three
 // independent checks are kept aside even when the operator builds a preview.
-import {evaluate, nearest, separation, targets} from "./policy.js?v=hair1";
-import {createEstimator} from "./pose.js?v=hair1";
-import {captureArchive} from "./archive.js?v=hair1";
-import {buildFace} from "./fit.js?v=hair1";
-import {measure} from "./pixels.js?v=hair1";
+import {evaluate, nearest, separation, targets} from "./policy.js?v=style1";
+import {createEstimator} from "./pose.js?v=style1";
+import {captureArchive} from "./archive.js?v=style1";
+import {buildFace} from "./fit.js?v=style1";
+import {measure} from "./pixels.js?v=style1";
 
 function fingerprint(image,check) {
   const c=document.createElement("canvas");

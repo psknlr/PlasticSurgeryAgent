@@ -48,7 +48,7 @@ CODE = (
     "style.css", "credits.txt", "voice.js", "voice_clips.js",
     "shape.js", "shape_prior.json", "generator.html", "generator.js",
     "surface.js", "photometric.js", "crop.js", "reconstruct.js", "reconstruct_worker.js",
-    "sweep.js", "video.js", "sweep_panel.js", "hair.js", "hair_mask.js",
+    "sweep.js", "video.js", "sweep_panel.js", "hair.js", "hair_mask.js", "styles.js", "wig.js",
 )
 ASSETS = {
     "face_landmarker.task", "hair_segmenter.tflite", "guide.pdf", "sample.glb", "sample-views.json", "vision_bundle.mjs",

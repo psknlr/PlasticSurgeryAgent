@@ -1,5 +1,5 @@
-import { dot, normals, project } from "./fit_geometry.js?v=sides1";
-import { eyeFaults } from "./eyes.js?v=sides1";
+import { dot, normals, project } from "./fit_geometry.js?v=clean1";
+import { eyeFaults } from "./eyes.js?v=clean1";
 
 // Barycentric rasterizer in pixel-centre coordinates.
 function raster(size,a,b,c,visit) {

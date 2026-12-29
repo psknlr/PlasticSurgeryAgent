@@ -53,7 +53,7 @@ function localMandarin(env) {
 }
 
 export function createVoice(status, {
-  env=globalThis, load=()=>import("./voice_clips.js?v=sides1"), now=()=>performance.now()
+  env=globalThis, load=()=>import("./voice_clips.js?v=clean1"), now=()=>performance.now()
 }={}) {
   let enabled=false, audible=false, voice=null, context=null, bank=null;
   let current=null, source=null, utterance=null, revision=0, watchdog;

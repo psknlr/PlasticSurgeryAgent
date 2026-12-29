@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f3f6f5">
   <title>PlastiCraft · 三维面部采集</title>
-  <link rel="stylesheet" href="./static/facefit/style.css?v=sides1">
-  <script type="module" src="./static/facefit/main.js?v=sides1"></script>
+  <link rel="stylesheet" href="./static/facefit/style.css?v=clean1">
+  <script type="module" src="./static/facefit/main.js?v=clean1"></script>
 </head>
 <body>
 <header>
@@ -62,6 +62,15 @@
       </div>
       <div id="model"></div>
       <p id="modelError" class="callout" hidden></p>
+      <details class="tips" id="checks" open><summary>下载前放大看这四处</summary>
+        <ul>
+          <li><b>头顶：</b>没有露出皮肤颜色的空缺。</li>
+          <li><b>发际线：</b>边缘平顺，额头上没有印着头发。</li>
+          <li><b>眼下和鼻侧：</b>颜色连续，没有方块或重影。</li>
+          <li><b>双耳：</b>形状完整，没有压扁或发黑。</li>
+        </ul>
+        <p>「本人头发」和试戴发型两种状态都看一遍。哪处不清楚，就按录制前的建议重拍一段。</p>
+      </details>
       <div class="spread export">
         <p>模型没有人体长度标定，深度与遮挡区来自拟合。文件包含可识别的面部信息，请妥善保管。</p>
         <a class="btn primary" id="save" download="PlastiCraft_Face.glb">下载 GLB 模型</a>
@@ -96,6 +105,13 @@
         <button id="sweepStop" hidden>停止</button>
       </div>
       <div class="callout" id="sweepNotice" role="status" hidden></div>
+      <details class="tips" open><summary>录制前先做这几件事，模型会清楚很多</summary>
+        <ol>
+          <li><b>露出发际线和耳朵：</b>用发带或发夹把刘海和两侧头发固定到后面，任何角度都能看到额头、眉毛和双耳。</li>
+          <li><b>光线均匀：</b>面对柔和的光源。避免头顶或侧面的强光，以免转头时眼下和鼻侧的影子移动。</li>
+          <li><b>慢慢转，看住一点：</b>匀速转头，最后低头，让镜头看到头顶。眼睛始终看同一处，少眨眼，表情放松。</li>
+        </ol>
+      </details>
     </section>
     <div id="captureArea" class="workspace" hidden>
       <section class="panel camera" aria-label="拍摄与照片导入">

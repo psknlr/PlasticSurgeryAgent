@@ -58,20 +58,25 @@ test("missing coverage, repeated views with invented yaw, and invalid landmarks 
 });
 
 test("UV fusion samples multiple views and keeps cosmetic fill out of the observed mask",()=>{
-  // One flat colour per camera: red on one side, green centrally and blue on the opposite side of a known surface.
-  const frames=[capture(-60),capture(0),capture(60)];
+  // The same grey skin from everywhere, with fine marks of each camera's own colour: red on one side, green in the
+  // middle, blue on the other. Low tones are shared between the views, so only the marks tell who painted what.
+  const frames=[capture(-60),capture(0),capture(60)], W=375,H=500;
   frames.forEach((f,k)=>{
-    const data=new Uint8ClampedArray(75*100*4);
-    for(let i=k;i<data.length;i+=4) data[i]=255;
-    f.crop={data,width:75,height:100,x0:0,y0:0,scale:.05};
+    const data=new Uint8ClampedArray(W*H*4).fill(130);
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++) data[4*(y*W+x)+k]+=((x>>2)+(y>>2))%2 ? 70 : -70;
+    f.crop={data,width:W,height:H,x0:0,y0:0,scale:.25};
   });
-  const texture=fuse(fitViews(model,frames),128), result=texture.pixels;
+  const size=256, texture=fuse(fitViews(model,frames),size), result=texture.pixels;
   assert.equal(texture.textureViews,3);
   assert.equal(texture.seen[0],0);
-  assert.ok(result[0]+result[1]+result[2]>120,"border texel is filled without claiming observation");
-  for (let k=0;k<3;k++) {
-    assert.ok(texture.seen.some((v,i)=>v===1 && result[4*i+k]>170),"each camera contributes in its most visible region");
+  assert.ok(result[0]+result[1]+result[2]>250,"border texel is filled without claiming observation");
+  const marks=[0,0,0];
+  for(let y=1;y<size-1;y++) for(let x=1;x<size-1;x++) {
+    const i=y*size+x;if(!texture.seen[i]) continue;
+    const rough=[0,1,2].map(k=>Math.abs(2*result[4*i+k]-result[4*i-4+k]-result[4*i+4+k])), k=rough.indexOf(Math.max(...rough));
+    if(rough[k]>40 && rough[k]>3*Math.max(...rough.filter((_,j)=>j!==k))) marks[k]++;
   }
+  assert.ok(marks.every(m=>m>150),"each camera contributes in its most visible region: "+marks);
 });
 
 test("the dense surface passes through the fitted points instead of shrinking inside them",()=>{

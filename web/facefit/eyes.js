@@ -51,9 +51,9 @@ export function watchEyes(memory=240) {
     const open=past.filter(e=>e.open>.7*usual);
     level=middle(open.map(e=>e.over));
     // Theil and Sen's line through where the irises stand at each yaw: glances aside do not bend it.
-    const slopes=[];
-    for(let i=0;i<open.length;i+=2) for(let j=1;j<open.length;j+=3) if(Math.abs(open[i].yaw-open[j].yaw)>6) slopes.push((open[i].along-open[j].along)/(open[i].yaw-open[j].yaw));
-    slope=slopes.length>8 ? middle(slopes) : 0;mid=middle(open.map(e=>e.along-slope*e.yaw));
+    const slopes=[], by=open.length<60 ? 1 : 3;
+    for(let i=0;i<open.length;i+=by) for(let j=i+1;j<open.length;j+=by) if(Math.abs(open[i].yaw-open[j].yaw)>6) slopes.push((open[i].along-open[j].along)/(open[i].yaw-open[j].yaw));
+    slope=slopes.length>5 ? middle(slopes) : 0;mid=middle(open.map(e=>e.along-slope*e.yaw));
   }
   return view=>{
     const e=eyesOf(view.landmarks,view.width||3,view.height||4);

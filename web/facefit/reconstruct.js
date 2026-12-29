@@ -30,7 +30,7 @@ export async function reconstruct({model,weights,frames,usePrior,size=1024},prog
     const coarse=hierarchy(cage.triangles)[2], t2=coarse.triangles;
     skin={positions:dense.positions.slice(0,coarse.n),uvs:dense.uvs.slice(0,coarse.n),cams:refined.cams,
       triangles:Array.from({length:t2.length/3},(_,i)=>[t2[3*i],t2[3*i+1],t2[3*i+2]])};
-    Object.assign(stats,{refined:true,supported:refined.supported,focal:refined.focal,
+    Object.assign(stats,{refined:true,views:refined.cams.length,supported:refined.supported,focal:refined.focal,
       medianReprojectionPx:refined.medianReprojectionPx});
   }
   const texture=fuse(skin,size,progress);

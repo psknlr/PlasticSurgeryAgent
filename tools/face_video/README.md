@@ -60,31 +60,32 @@ In that Chrome run the file's model was 0.38 mm from the true surface on average
 
 ## 81 views, 29 December 2026
 
-The page now keeps 81 views of a video by default, and offers the earlier 17 to 20 as a quicker mode. The calculation
-changed with it, for both: a vertex is compared with up to 16 views in place of 8, its patch is averaged with those of
-up to 8 views within 12°, the cameras are adjusted on every matching vertex in place of a third, and there is a fifth
-round. Mean distance in millimetres; settings were chosen on `d1` to `d4` alone.
+The page now builds from 81 views of a video by default, and offers the earlier 17 to 20 as a quicker mode. The
+calculation changed with it, for both: a vertex is compared with up to 24 views in place of 8, each 4° of direction
+once before any twice; its patch is averaged with those of up to 8 views within 12°; the cameras are adjusted on more
+matching vertices; a view with too few matches is left out in place of ending the refinement; and there is a fifth
+round. The landmark fit still takes its shape from views at least 4° apart; the others are then placed on it, so that
+all 81 reach the matching. Mean distance in millimetres; settings were chosen on `d1` to `d4` alone.
 
 | Video | 28 December, video | Now, 9 stills | Now, quick (17–20 views) | Now, 81 views |
 |---|---:|---:|---:|---:|
-| d1 | 0.32 | 0.36 | 0.25 | 0.25 |
+| d1 | 0.32 | 0.36 | 0.25 | 0.28 |
 | d2 | 0.43 | 0.53 | 0.40 | 0.36 |
 | d3 | 0.34 | 0.41 | 0.31 | 0.28 |
-| d4 | 0.62 | 0.60 | 0.48 | 0.45 |
-| h1 | 0.34 | 0.37 | 0.30 | 0.31 |
-| h2 | 0.45 | 0.41 | 0.37 | 0.38 |
-| h3 | 0.32 | 0.38 | 0.28 | 0.25 |
-| h4 | 0.73 | 0.68 | 0.55 | 0.53 |
-| r1 | 0.49 | 0.54 | 0.39 | 0.42 |
-| r2 | 0.38 | 0.41 | 0.33 | 0.30 |
-| r3 | 0.40 | 0.39 | 0.33 | 0.33 |
-| **Mean of the seven not tuned on** | **0.44** | **0.45** | **0.364** | **0.359** |
+| d4 | 0.62 | 0.60 | 0.48 | 0.43 |
+| h1 | 0.34 | 0.37 | 0.30 | 0.33 |
+| h2 | 0.45 | 0.41 | 0.37 | 0.31 |
+| h3 | 0.32 | 0.38 | 0.28 | 0.26 |
+| h4 | 0.73 | 0.68 | 0.55 | 0.50 |
+| r1 | 0.49 | 0.54 | 0.39 | 0.41 |
+| r2 | 0.38 | 0.41 | 0.33 | 0.29 |
+| r3 | 0.40 | 0.39 | 0.33 | 0.31 |
+| **Mean of the seven not tuned on** | **0.44** | **0.46** (h1 to h4) | **0.36** | **0.34** |
 
-So the calculation brought the improvement, about a fifth, and the number of views almost nothing on these videos: 81
-views were closer than 19 on `h3`, `h4`, `r2` and `r3` and further on `h1`, `h2` and `r1`. They cost time and memory:
-4.8 s against 3.8 s of calculation on one idle 2.1 GHz thread (2.5 s before), about twice as many looks at a file, and
-up to about 115 MB of face crops, cut to 640 pixels tall. Whether more views help on a real face, with blinking and
-an unsteady hand, is not known.
+Most of the improvement is the calculation's: it reaches 0.36 mm with about 20 views. All 81 take it to 0.34 mm, and
+were closer than 20 on five of the seven and further on `h1` and `r1`. They cost 8 s of calculation on one idle
+2.1 GHz thread against 3.8 s (2.5 s before), about twice as many looks at a file, and up to about 115 MB of face crops,
+cut to 640 pixels tall. Whether more views help on a real face, with blinking and an unsteady hand, is not known.
 
 ## What this cannot show
 

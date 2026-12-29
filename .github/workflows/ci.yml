@@ -93,7 +93,7 @@ jobs:
       - name: Build the site and render a face video
         run: |
           python tools/build_browser.py --out dist
-          python tools/face_video/render.py run --head wide --motion turn --seed 21 --seconds 11 --fps 12
+          python tools/face_video/render.py run --head wide --motion turn --seed 21 --seconds 11 --fps 15
       - name: From video to model in Chrome
         run: node tools/face_video/browser_check.mjs --site dist --dir run
       - name: How close it came

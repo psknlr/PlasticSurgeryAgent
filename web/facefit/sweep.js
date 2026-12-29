@@ -9,6 +9,9 @@ import {separation} from "./policy.js?v=hair1";
 export const FAST={apart:6.5,most:26,every:.16,looks:64,extra:36,tall:960};
 export const DENSE={apart:1.2,most:81,every:.065,looks:220,extra:80,tall:640};
 const PATIENCE=2500;                                  // ms of filming that adds no view, after which enough is enough
+// Not every neck or detector reaches 58 degrees or a tilt. From SIDES on both sides on, STUCK ms without a
+// degree more in any direction count as every direction; otherwise filming would never end by itself.
+const SIDES=45, STUCK=10000;
 const usable=s=>s?.ok!==false && [s?.yaw,s?.pitch,s?.roll,s?.sharpness].every(Number.isFinite) &&
   Math.abs(s.yaw)<=84 && Math.abs(s.pitch)<=40 && Math.abs(s.roll)<=28;
 // The sharpness of the face crop, less what the head turned since the last look (a turning head is a smeared one).
@@ -16,7 +19,7 @@ const worth=s=>s.sharpness/(1+(s.speed||0)/40);
 
 export function createSweep({apart,most}=FAST) {
   const kept=[];
-  let last=null, offered=0, grown=0, now=0;
+  let last=null, offered=0, grown=0, now=0, widest=[0,0,0,0], wider=0;
   /** Consider a view {yaw,pitch,roll,sharpness,time (ms)}: returns null, or a slot to fill with its pixels. */
   function offer(view) {
     offered++;
@@ -40,12 +43,15 @@ export function createSweep({apart,most}=FAST) {
       kept.splice(kept.indexOf(tight),1);
     } else grown=now;
     kept.push(candidate);
+    const {left,right,low,high}=coverage(kept), reach=[left,right,-low,high];
+    if(reach.some((v,i)=>v>widest[i]+1)) {widest=widest.map((v,i)=>Math.max(v,reach[i]));wider=now;}
     return candidate;
   }
   const drop=slot=>{const i=kept.indexOf(slot);if(i>=0) kept.splice(i,1);};
   // Every direction seen is enough for the fast sweep. The dense one also wants its views, or no more to be coming.
   const full=()=>kept.length>=most || most<=FAST.most || now-grown>PATIENCE;
-  const state=()=>{const s=coverage(kept);return {...s,most,complete:s.complete && full()};};
+  const stuck=s=>s.ready && Math.min(s.left,s.right)>=SIDES && now-wider>STUCK;
+  const state=()=>{const s=coverage(kept);return {...s,most,complete:(s.complete || stuck(s)) && full()};};
   return {offer,drop,frames:()=>[...kept].sort((a,b)=>a.yaw-b.yaw),state,get offered(){return offered;}};
 }
 

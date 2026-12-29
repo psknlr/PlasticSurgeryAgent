@@ -57,6 +57,19 @@ test("memory is bounded however long and wild the video is",()=>{
   assert.ok(sweep.state().complete);
 });
 
+test("filming ends by itself when the head turns well but never quite far enough, and not before",()=>{
+  for(const plan of [FAST,DENSE]) {
+    const film=(side,ms)=>{                           // turning from side to side, never tilting
+      const sweep=createSweep(plan);
+      for(let t=0;t<ms;t+=150) {sweep.offer(view(side*Math.sin(t/1500),0,10,t));if(sweep.state().complete) return t;}
+      return null;
+    };
+    const done=film(55,60000);
+    assert.ok(done>10000 && done<45000,String(done));
+    assert.equal(film(35,60000),null,"35 degrees is left to the person to accept");
+  }
+});
+
 test("a dense sweep collects 81 views, and is done when it has them or when no more come",()=>{
   // A slow turn, looked at fifteen times a second: right, left, then up and down.
   const path=[],at=(yaw,pitch)=>path.push(view(yaw,pitch,10+path.length%5,66*path.length));

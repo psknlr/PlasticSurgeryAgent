@@ -1,6 +1,6 @@
 // Trying a hairstyle on in the preview: the buttons, the strands' look, and the plain head under them.
 // Nothing here changes the reconstruction or the download.
-import {STYLES,COLORS,fitHead,makeBust,groom,wear} from "./styles.js?v=style1";
+import {STYLES,COLORS,fitHead,makeBust,groom,wear} from "./styles.js?v=style2";
 
 const vertex=`
 attribute vec4 along; attribute vec4 tone; varying vec3 vN,vT; varying vec2 vTone;
@@ -40,10 +40,9 @@ export function attachWig({T,$,g,bitmap,scene,hair,mode,reframe,draw,alive,templ
   const disposables=[], small=Math.min(screen.width,screen.height)<700;
   let bust=null, warp=null, worn=null, current=hair ? "own" : "none", tint=null, look="color", turn=0;
   const buttons=new Map(), tints=new Map();
-  const button=(parent,id,label,note,press,list)=>{
+  const button=(parent,id,label,press,list)=>{
     const b=document.createElement("button");
     b.type="button";b.dataset.hair=id;b.append(label);
-    if(note) {const s=document.createElement("small");s.textContent=note;b.append(s);}
     b.onclick=press;$(parent).append(b);list.set(id,b);
   };
   const skin=new T.MeshBasicMaterial({vertexColors:true}), clay=new T.MeshStandardMaterial({color:0xe0dacf,roughness:.82});
@@ -94,7 +93,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,mode,reframe,draw,alive,templ
         await base();
         await new Promise(r=>setTimeout(r,30));         // let the line above show first
         if(mine!==turn || !alive()) return;
-        const start=performance.now(), made=wear(groom(id,{strands:small ? 6400 : 8200}),warp), geometry=new T.BufferGeometry();
+        const start=performance.now(), made=wear(groom(id,{share:small ? .78 : 1}),warp), geometry=new T.BufferGeometry();
         geometry.setAttribute("position",new T.BufferAttribute(made.position,3));
         geometry.setAttribute("normal",new T.BufferAttribute(made.normal,4,true));
         geometry.setAttribute("along",new T.BufferAttribute(made.tangent,4,true));
@@ -120,13 +119,13 @@ export function attachWig({T,$,g,bitmap,scene,hair,mode,reframe,draw,alive,templ
   }
   function take() {if(worn) {scene.remove(worn);worn.geometry.dispose();worn=null;}}
 
-  if(hair) button("#ownHair","own","本人头发","",()=>choose("own"),buttons);
-  button("#ownHair","none",hair ? "不显示" : "不试戴","",()=>choose("none"),buttons);
+  if(hair) button("#ownHair","own","本人头发",()=>choose("own"),buttons);
+  button("#ownHair","none",hair ? "不显示" : "不试戴",()=>choose("none"),buttons);
   for(const [id,{name,note}] of Object.entries(STYLES)) {
     const [from,who]=note.split(" · ");
-    button(from==="日系" ? "#japan" : "#korea",id,name,who==="女" ? "女士" : "男士",()=>choose(id),buttons);
+    button((from==="日系" ? "#japan" : "#korea")+(who==="女" ? "Women" : "Men"),id,name,()=>choose(id),buttons);
   }
-  for(const [id,[name]] of Object.entries(COLORS)) button("#tints",id,name,"",()=>{tint=id;paint();draw();},tints);
+  for(const [id,[name]] of Object.entries(COLORS)) button("#tints",id,name,()=>{tint=id;paint();draw();},tints);
   $("#hairChoice").hidden=false;
   if(hair) hair.visible=true;
   mark();

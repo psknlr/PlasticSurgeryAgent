@@ -133,7 +133,7 @@ function regions(p) {
   return p.map(q=>({
     eye:Math.max(...[right,left].map(c=>step(1,.55,oval(q,c,2.25,1.5)))),
     mouth:step(1,.55,oval(q,mouth,3.7,2.1)),
-    brow:Math.max(...brow.map(b=>step(1.3,.75,far(q,b)/unit))),
+    brow:Math.max(...brow.map(b=>step(.95,.5,far(q,b)/unit))),
   }));
 }
 
@@ -213,7 +213,7 @@ export function fuse(mesh,size,onProgress=()=>{}) {
     const f=q=>u*zone[i][q]+v*zone[j][q]+w*zone[k][q];feature[idx]=Math.max(f("eye"),.8*f("mouth"));spread[idx]=f("brow");skinny[idx]=1;});
   const hair=hairOn(tones,mesh.uvs,spread,feature,skinny,small), wide=Math.max(1,Math.round(small/64));
   // Hair with a margin, soft: strands beyond the mask and the darkest of their shadow.
-  const near=hair.count ? blur(hair.on,small,1,wide,2) : hair.on, off=Float32Array.from(near,v=>step(.02,.30,v));
+  const near=hair.count ? blur(hair.on,small,1,wide,2) : hair.on, off=Float32Array.from(near,(v,i)=>step(.01,.13,v)*(1-.9*spread[i]*(1-hair.on[i])));
   // Low tones of each view, mostly from plain skin: eyes and lips would colour what is round them, and hair says nothing of skin.
   const lows=tones.map(({sum},v)=>{
     const a=new Float32Array(4*cells);
@@ -271,7 +271,7 @@ export function fuse(mesh,size,onProgress=()=>{}) {
   if (count<.3*size*size*(hair.count ? .8 : 1)) throw Error("可见纹理不足，请补拍正面和左右斜面。");
   fill(values,size);
   // Skin that hair hid gets the light of its place and the fine grain of this face's plainest skin.
-  if(hair.count) patch(values,seen,onwards(values,seen,off,size,small),off,mesh.uvs,sample,size);
+  if(hair.count) patch(values,seen,onwards(values,seen,off,size,small),off,blur(hair.on,small,1,3*wide,2),mesh.uvs,sample,size);
   const pixels=new Uint8ClampedArray(4*size*size);
   for(let i=0;i<values.length;i+=4) {
     for(let k=0;k<3;k++) pixels[i+k]=values[i+k];
@@ -321,7 +321,8 @@ function onwards(values,seen,off,size,small) {
   return soft;
 }
 // Skin under hair: the light of its place with the grain of plain skin elsewhere on the face, repeated by mirroring.
-function patch(values,seen,light,off,uvs,sample,size) {
+// `beside`: how near the hair is. There light that fell between two strands is brought down to the skin round it.
+function patch(values,seen,light,off,beside,uvs,sample,size) {
   const T=Math.max(4,Math.round(size/11)), rows=[151,50,280,205,425,101,330,117,346].map(r=>{
     const x0=Math.round(uvs[r][0]*size-T/2),y0=Math.round(uvs[r][1]*size-T/2), tile=new Float32Array(3*T*T);
     let wild=0;
@@ -337,7 +338,9 @@ function patch(values,seen,light,off,uvs,sample,size) {
   });
   const {tile}=rows.reduce((a,b)=>a.wild<b.wild ? a : b), fold=v=>{const m=v%(2*T);return m<T ? m : 2*T-1-m;};
   for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
-    const i=y*size+x, o=sample(off,1,0,x,y);if(!o) continue;
+    const i=y*size+x, o=sample(off,1,0,x,y), ring=step(0,.04,sample(beside,1,0,x,y));
+    if(ring) for(let c=0;c<3;c++) values[4*i+c]-=ring*Math.max(0,values[4*i+c]-1.03*sample(light,4,c,x,y));
+    if(!o) continue;
     const g=3*(fold(y)*T+fold(x)), own=seen[i] ? o : 1;
     for(let c=0;c<3;c++) values[4*i+c]+=own*(sample(light,4,c,x,y)*(1+tile[g+c])-values[4*i+c]);
     if(own>.5) seen[i]=0;

@@ -339,7 +339,7 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
     keep=Uint32Array.from(keep);
   }
   // Close to the face its own tone goes on: that of the nearest skin a little way in from its edge.
-  const inner=[];
+  const inner=[], bare=new Float32Array(p.length);
   if(face) {
     const edge=new Set(RIM);
     for(let j=0;j<468;j++) {
@@ -368,11 +368,11 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
     const plain=.90+.08*clamp(.45*n[3*i+1]+.6*n[3*i+2]+.4,0,1)-.13*ease(-7,-10,y)*ease(-9,-3,z);
     const light=joined ? mix(1,plain,joined.under[i] ? 0 : ease(.2,4,joined.away[i])) : plain, fold=light*shade[i];
     for(let k=0;k<3;k++) {
-      const own=joined ? joined.cover[i] : 0;
+      const own=joined ? joined.cover[i] : 0;bare[3*i+k]=fold*c[k];
       colors[3*i+k]=mix(fold*c[k],own ? .72*joined.dye[3*i+k] : 0,own);
     }
   }
-  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,deep,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
+  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,deep,bare,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
 }
 /** Lets the hair's edge run down onto the skin, where skin is near, so that it does not end in a lip above it.
  * `hair`: {positions,normals,triangles}; the skins: [{positions,normals}]. Changes the hair in place. */

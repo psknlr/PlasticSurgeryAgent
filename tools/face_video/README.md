@@ -38,8 +38,8 @@ Four videos made with those options (seeds 81 to 84), before (f021183) and after
 | Head | Forehead streaked | Steepest border, levels/mm | Face, mm | Ears, mm |
 |---|---|---|---|---|
 | Original, bangs | 42% → 0% | 33 → 25 | 0.47 → 0.45 | hidden |
-| Hump, bangs | 46% → 0% | 23 → 17 | not measured | hidden |
-| Asymmetric, bangs | 47% → 0% | 22 → 16 | not measured | hidden |
+| Hump, bangs | 46% → 0% | 23 → 17 | 0.51 → 0.49 | hidden |
+| Asymmetric, bangs | 47% → 0% | 22 → 16 | 0.74 → 0.71 | hidden |
 | Wide, cropped | 0% → 0% | 31 → 24 | 0.46 → 0.48 | 1.5 → 1.3 |
 
 About 16 to 24 levels remain at the edge of the lips and in the folds of the lids, which are real. The four heads share

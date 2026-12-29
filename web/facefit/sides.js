@@ -536,9 +536,7 @@ export function colourSides(views) {
   return (bust,face,solids,tone,u)=>{
     if(views.length<8) return;
     const seen=colourBeside(views,bust,face,solids,tone,u);if(!seen) return;
-    const n=bust.positions.length/3,{first,cover,dye,deep,colors,seen:shaped}=bust, plain=Float32Array.from(colors);
-    for(let i=0;i<n;i++) if(cover[i]>0) {                 // the skin under the dye is not known, and asks nobody
-      const w=Math.min(.98,cover[i]);for(let r=0;r<3;r++) plain[3*i+r]=Math.max(0,(colors[3*i+r]-.72*w*dye[3*i+r])/(1-w));}
+    const n=bust.positions.length/3,{first,cover,dye,deep,colors,seen:shaped}=bust, plain=bust.bare;
     // An ear whose shape was not found is not where the pictures show one.
     for(let i=first;i<n;i++) if(!(shaped[i]>0)) seen[4*i+3]=0;
     for(let i=0;i<n;i++) if(cover[i]) cover[i]*=1-(1-deep[i])*ease(.1,.6,seen[4*i+3]);   // bare skin was seen there

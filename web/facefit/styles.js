@@ -346,10 +346,14 @@ function bind(style,{r,side,tie},random,phase) {
   if(tie.bun) {
     // Wound round a ball beyond the tie, each lock at its own height, so that turns cross and cover one another.
     const R=tie.bun*(.62+.38*Math.sqrt(random())), tilt=(random()-.5)*1.5, slant=.5*(random()-.5), way=random()<.8 ? 1 : -1;
-    const steps=Math.round(1.6*6.283*R*.8/STEP);
+    const lean=1.1*(random()-.5)*2, about=6.283*random(), steps=Math.round(1.6*6.283*R*.8/STEP);
     for(let k=1;k<=steps;k++) {
       const s=k/steps, turn=angle+way*s*1.6*6.283, up=clamp(-1.15+2.4*ease(0,.35,s)*.5+tilt*ease(.1,.5,s)+slant*Math.sin(turn),-1.3,1.35);
-      const c=R*Math.cos(up)*Math.cos(turn),q=R*Math.cos(up)*Math.sin(turn),v=R*Math.sin(up)+.86*tie.bun, near=ease(0,.12,s);
+      // Its circle leans its own way, so that the top is covered too.
+      let c=R*Math.cos(up)*Math.cos(turn),q=R*Math.cos(up)*Math.sin(turn),v=R*Math.sin(up);
+      const l=lean*ease(.08,.4,s),ca=Math.cos(about),sa=Math.sin(about),across=c*ca+q*sa,turned=across*Math.cos(l)-v*Math.sin(l);
+      v=across*Math.sin(l)+v*Math.cos(l)+.86*tie.bun;c+=(turned-across)*ca;q+=(turned-across)*sa;
+      const near=ease(0,.12,s);
       const aim=[0,1,2].map(i=>to[i]+c*e[i]+q*h[i]+v*w[i]);
       out.push(mix(x,aim[0],near),mix(y,aim[1],near),mix(z,aim[2],near));
     }

@@ -95,7 +95,7 @@ jobs:
           python tools/build_browser.py --out dist
           python tools/face_video/render.py run --head wide --motion turn --seed 21 --seconds 11 --fps 15 --hair short --away 520
       - name: From video to model in Chrome
-        run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles --print
+        run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles
       - name: How close it came
         run: |
           python tools/face_video/score.py run/truth.npz run/browser_file.json run/browser_live.json run/browser_fast.json --worst 1.0

@@ -41,10 +41,32 @@ VARIANTS = {
     "asym": [((-45, -10, -40), (-.8, 0, .6), 6, 22), ((6, 12, -8), (1, 0, 0), 3.5, 10),
              ((18, -75, -28), (.6, -.6, .3), 6, 22), ((0, -32, -8), (0, 0, 1), 3.5, 11)],
 }
+# Other ears and necks on the same scan: degrees the ears stand out further, their size, where they sit (up and
+# forward, mm), and the neck's girth. Written by hand as well.
+PARTS = {"scan": (0, 1, 0, 0, 1), "out": (20, 1.0, 0, 0, .90), "large": (4, 1.20, -5, -2, 1.12), "small": (-9, .84, 3, 4, .94)}
 TONE = {"original": (1, 1, 1), "hump": (.62, .68, .74), "wide": (.86, .9, .95), "asym": (.4, .45, .52)}  # B, G, R
 
 
-def load_head(variant: str):
+def reshape(V, tip, parts: str):
+    """The scan with other ears and another neck: what a generic head cannot know."""
+    turn, size, up, fore, girth = PARTS[parts]
+    ease = lambda a, b, v: (lambda t: t * t * (3 - 2 * t))(np.clip((v - a) / (b - a), 0, 1))
+    q = V - tip
+    side = np.sign(q[:, 0])
+    near = np.hypot((q[:, 1] - 8) / 40, (q[:, 2] + 125) / 33)
+    w = (ease(62, 73, np.abs(q[:, 0])) * ease(1.3, .9, near))[:, None]
+    p = np.stack([np.abs(q[:, 0]) - 72, q[:, 1] - 8, q[:, 2] + 108], 1) * size       # hinged where the ear begins in front
+    c, s = np.cos(np.radians(turn)), np.sin(np.radians(turn))
+    p = np.stack([c * p[:, 0] - s * p[:, 2], p[:, 1] + up, s * p[:, 0] + c * p[:, 2] + fore], 1) + [72, 8, -108]
+    p[:, 0] *= side
+    q = q + w * (p - q)
+    w = (girth - 1) * ease(-42, -78, q[:, 1]) * ease(-48, -88, q[:, 2])
+    q[:, 0] += w * q[:, 0]
+    q[:, 2] += w * (q[:, 2] + 130)
+    return q + tip
+
+
+def load_head(variant: str, parts: str = "scan"):
     raw = (HEAD / "LeePerrySmith.glb").read_bytes()
     n = struct.unpack("<I", raw[12:16])[0]
     doc, body = json.loads(raw[20:20 + n]), raw[28 + n:]
@@ -65,7 +87,7 @@ def load_head(variant: str):
         d2 = ((V - tip - np.array(centre, float)) ** 2).sum(1)
         way = np.array(way, float) / np.linalg.norm(way)
         V = V + size * np.exp(-d2 / (2 * radius ** 2))[:, None] * way
-    return V, F, uv, tip
+    return V if parts == "scan" else reshape(V, tip, parts), F, uv, tip
 
 
 def normals(V, F):
@@ -105,8 +127,8 @@ def path(motion: str, count: int, rng, aim, away: float = 0):
 STATE = {}
 
 
-def setup(variant, motion, focal, seed, k1, move, dim, clutter, style=None):
-    V, F, uv, tip = load_head(variant)
+def setup(variant, motion, focal, seed, k1, move, dim, clutter, style=None, parts="scan"):
+    V, F, uv, tip = load_head(variant, parts)
     tex = lambda name: cv2.imread(str(HEAD / name)).astype(np.float32) / 255
     rng = np.random.default_rng(seed + 999)
     wall = cv2.resize(rng.random((18, 12, 3)).astype(np.float32), (W, H), interpolation=cv2.INTER_CUBIC)
@@ -224,6 +246,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("out", type=Path)
     p.add_argument("--head", choices=VARIANTS, default="original")
+    p.add_argument("--parts", choices=PARTS, default="scan", help="other ears and another neck on the same head")
     p.add_argument("--motion", choices=("turn", "orbit"), default="turn",
                    help="the head turns before a fixed phone, or the phone moves round a still head")
     p.add_argument("--seed", type=int, default=1)
@@ -239,7 +262,7 @@ def main() -> None:
     p.add_argument("--jobs", type=int, default=4)
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    V, F, _, tip = load_head(a.head)
+    V, F, _, tip = load_head(a.head, a.parts)
     aim = tip + np.array([0, -12, -55])
     count, rng = round(a.seconds * a.fps), np.random.default_rng(a.seed)
     poses, yaw, pitch = path(a.motion, count, rng, aim, a.away)
@@ -250,7 +273,7 @@ def main() -> None:
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(a.fps),
          "-i", "-", "-c:v", "libx264", "-preset", "medium", "-b:v", f"{a.fps * 0.4:.1f}M", "-g", str(a.fps),
          "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(a.out / "video.mp4")], stdin=subprocess.PIPE)
-    with ProcessPoolExecutor(a.jobs, initializer=setup, initargs=(a.head, a.motion, a.focal, a.seed, a.k1, a.move, a.dim, a.clutter, a.hair)) as pool:
+    with ProcessPoolExecutor(a.jobs, initializer=setup, initargs=(a.head, a.motion, a.focal, a.seed, a.k1, a.move, a.dim, a.clutter, a.hair, a.parts)) as pool:
         for data in pool.map(frame, [(k, poses[k], speeds[k]) for k in range(count)]):
             encoder.stdin.write(data)
     encoder.stdin.close()
@@ -263,7 +286,7 @@ def main() -> None:
         more = {"solid": np.packbits(whole), "hair": np.packbits(only), "shape": whole.shape, "origin": origin, "cell": cell}
     np.savez_compressed(a.out / "truth.npz", vertices=V.astype("<f4"), triangles=F.astype("<i4"), tip=tip, **more)
     (a.out / "truth.json").write_text(json.dumps({
-        "head": a.head, "hair": a.hair, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
+        "head": a.head, "parts": a.parts, "hair": a.hair, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
         "focal": a.focal, "k1": a.k1, "yaw": yaw.round(3).tolist(), "pitch": pitch.round(3).tolist(),
         "frames": [{"R": R.round(8).tolist(), "t": t.round(5).tolist()} for R, t in poses]}))
     print(a.out, count, "frames")

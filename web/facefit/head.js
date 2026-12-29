@@ -33,30 +33,53 @@ export function skin(x,y,z) {
 const earFrame=(x,y,z)=>{const c=z+5.6-.16*(y-1);return [Math.abs(x)-8.35+.32*c,y-1.0-.10*c,c];};
 /** A plain egg round the ear, for hair to go around. */
 export const ear=(x,y,z)=>{const [a,b,c]=earFrame(x,y,z);return egg(a,b,c,[0,0,0],[1.0,3.0,1.8]);};
-// The ear itself: a thin bowl with a rolled rim, the fold inside it, the hollow, the two knobs at it and the lobe.
-const ringAt=(turn,size,lift)=>{
-  const c=Math.cos(turn),b=Math.sin(turn);return [lift,.25+size*2.75*b,size*(1.62+.22*b)*c];};
-const path=(from,to,n,size,lift)=>Array.from({length:n+1},(_,i)=>ringAt((from+(to-from)*i/n)*Math.PI/180,typeof size==="function" ? size(i/n) : size,lift));
-const HELIX=[[-.15,-.35,.55],[.05,.05,1.0],...path(12,232,13,.93,.24)], FOLD=path(72,262,8,k=>.60-.05*Math.sin(Math.PI*k),.10);
-const tube=(line,thick,a,b,c)=>{
+// The ear itself: a thin bowl with a rolled rim, the forked fold inside it, the hollow, the two knobs at it and the lobe.
+// Lines on it are [c, b, a, thickness] corners, rounded.
+const rounded=(line,closed,fine)=>{
+  const n=line.length, at=i=>closed ? line[(i+n)%n] : line[clamp(i,0,n-1)], out=[];
+  for(let i=0;i<(closed ? n : n-1);i++) for(let f=0;f<fine;f++) {
+    const s=f/fine,[p,q,r,o]=[at(i-1),at(i),at(i+1),at(i+2)];
+    out.push(q.map((v,k)=>v+.5*s*(r[k]-p[k]+s*(2*p[k]-5*v+4*r[k]-o[k]+s*(3*(v-r[k])+o[k]-p[k])))));
+  }
+  if(!closed) out.push(line.at(-1));
+  return out;
+};
+const OUTLINE=rounded([[1.3,.45],[1.4,1.35],[1.12,2.2],[.35,2.76],[-.65,2.82],[-1.45,2.25],[-1.78,1.35],[-1.7,.2],[-1.35,-.9],[-.8,-1.85],[-.2,-2.6],[.5,-2.98],[1.1,-2.75],[1.3,-2.1],[1.2,-1.3],[1.25,-.5]],true,2);
+const HELIX=rounded([[.45,-.25,-.12,.13],[.95,.12,.02,.2],[1.25,.75,-.04,.22],[1.2,1.55,-.02,.22],[.85,2.2,.07,.23],[.2,2.62,.17,.25],[-.65,2.62,.25,.26],[-1.28,2.05,.27,.25],[-1.54,1.25,.27,.24],[-1.47,.2,.25,.22],[-1.16,-.8,.2,.2],[-.68,-1.65,.1,.16],[-.2,-2.2,0,.12]],false,2);
+const FOLD=rounded([[.05,1.85,-.02,.14],[-.5,1.35,.07,.2],[-.86,.6,.12,.23],[-.88,-.25,.13,.23],[-.55,-1.0,.12,.22],[-.05,-1.42,.12,.22]],false,2), FORK=rounded([[-.72,.95,.08,.18],[-.2,.98,.03,.17],[.45,1.12,-.08,.13]],false,2);
+const tube=(line,a,b,c)=>{
   let best=Infinity;
   for(let i=1;i<line.length;i++) {
     const p=line[i-1],q=line[i],u=q[0]-p[0],v=q[1]-p[1],w=q[2]-p[2];
-    const t=clamp(((a-p[0])*u+(b-p[1])*v+(c-p[2])*w)/(u*u+v*v+w*w),0,1);
-    best=Math.min(best,(a-p[0]-t*u)**2+(b-p[1]-t*v)**2+(c-p[2]-t*w)**2);
+    const t=clamp(((c-p[0])*u+(b-p[1])*v+(a-p[2])*w)/(u*u+v*v+w*w),0,1);
+    best=Math.min(best,Math.hypot(c-p[0]-t*u,b-p[1]-t*v,a-p[2]-t*w)-mix(p[3],q[3],t));
   }
-  return Math.sqrt(best)-thick;
+  return best;
+};
+// How far outside the outline a place is, seen from the side.
+const beyond=(b,c)=>{
+  let best=Infinity,within=false;
+  for(let i=0,j=OUTLINE.length-1;i<OUTLINE.length;j=i++) {
+    const p=OUTLINE[j],q=OUTLINE[i],u=q[0]-p[0],v=q[1]-p[1],t=clamp(((c-p[0])*u+(b-p[1])*v)/(u*u+v*v),0,1);
+    best=Math.min(best,(c-p[0]-t*u)**2+(b-p[1]-t*v)**2);
+    if(p[1]>b!==q[1]>b && c<(q[0]-p[0])*(b-p[1])/(q[1]-p[1])+p[0]) within=!within;
+  }
+  return (within ? -1 : 1)*Math.sqrt(best);
 };
 const auricle=(x,y,z)=>{
-  const [a,b,c]=earFrame(x,y,z), h=(b-.25)/2.75, r=Math.hypot(h,c/(1.62+.22*clamp(h,-1,1)));
-  const bowl=-blend(-(Math.abs(a+.22-.30*r*r)-.13),-(r-1)*1.7,.3);
-  let d=blend(bowl,tube(HELIX,.23,a,b,c),.22);
-  d=blend(d,tube(FOLD,.22,a,b,c),.35);
-  d=blend(d,egg(a,b,c,[.0,-2.15,.35],[.30,.95,.85]),.5);                                      // lobe
-  d=blend(d,egg(a,b,c,[.02,-.55,1.42],[.30,.50,.34]),.3);                                       // the knob in front
-  d=blend(d,egg(a,b,c,[.05,-1.38,.30],[.26,.30,.42]),.25);                                      // and the one below
-  d=-blend(-d,egg(a,b,c,[.22,-.45,.42],[.62,.88,.80]),.18);                                     // the hollow
-  return blend(d,egg(a,b,c,[-1.05,-.1,.1],[1.05,1.9,1.15]),.5);                                  // what it grows from
+  const [a,b,c]=earFrame(x,y,z), rough=egg(a,b,c,[-.3,0,-.1],[1.5,3.4,2.1]);
+  if(rough>1) return rough;
+  const out=beyond(b,c), deep=clamp(-out/1.5,0,1), low=ease(-1.5,-2.3,b);
+  const sheet=Math.abs(a-mix(.10-.34*(1-(1-deep)**2),.02,low))-mix(.15,.21,low);
+  let d=-blend(-sheet,-out,.3);
+  d=blend(d,tube(HELIX,a,b,c),.2);
+  d=blend(d,Math.min(tube(FOLD,a,b,c),tube(FORK,a,b,c)),.3);
+  d=blend(d,egg(a,b,c,[.02,-2.3,.45],[.27,.62,.75]),.45);                                      // lobe
+  d=blend(d,egg(a,b,c,[.02,-.62,1.12],[.28,.52,.36]),.3);                                       // the knob in front
+  d=blend(d,egg(a,b,c,[.10,-1.5,.25],[.24,.27,.36]),.25);                                       // and the one below
+  d=-blend(-d,egg(a,b,c,[.20,-.55,.38],[.62,.72,.74]),.18);                                     // the hollow
+  d=blend(d,egg(a,b,c,[-1.05,-1.45,.75],[.85,1.1,.55]),.4);                                       // what it grows from
+  return blend(d,egg(a,b,c,[-1.05,-.1,.2],[1.05,1.9,1.15]),.5);
 };
 export const slope=(x,y,z,out)=>{
   const h=.05,a=skin(x+h,y,z)-skin(x-h,y,z),b=skin(x,y+h,z)-skin(x,y-h,z),c=skin(x,y,z+h)-skin(x,y,z-h),n=Math.hypot(a,b,c)||1;
@@ -150,7 +173,7 @@ export function edgeOf(triangles) {
   return [...out];
 }
 /** Finds the nearest of some points quickly: a search in boxes. Returns f(x,y,z) => index, with f.d the distance. */
-function finder(p,ids,cell) {
+export function finder(p,ids,cell) {
   const key=(a,b,c)=>((a+512)*1024+b+512)*1024+c+512, bins=new Map(), at=v=>Math.floor(v/cell);
   for(const i of ids) {const k=key(at(p[3*i]),at(p[3*i+1]),at(p[3*i+2]));bins.has(k) ? bins.get(k).push(i) : bins.set(k,[i]);}
   const f=(x,y,z,far=6)=>{
@@ -338,7 +361,7 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
       colors[3*i+k]=mix(fold*c[k],own ? .72*joined.dye[3*i+k] : 0,own);
     }
   }
-  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs};
+  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
 }
 /** Lets the hair's edge run down onto the skin, where skin is near, so that it does not end in a lip above it.
  * `hair`: {positions,normals,triangles}; the skins: [{positions,normals}]. Changes the hair in place. */

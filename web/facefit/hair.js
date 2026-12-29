@@ -41,11 +41,11 @@ export function spread(views,most=32) {
 }
 
 // A camera as twelve numbers: pixels of the head window from a point.
-function lens({cam:{f,right,up,view,tx,ty,d,frame},picture:{x0,y0,scale}}) {
+export function lens({cam:{f,right,up,view,tx,ty,d,frame},picture:{x0,y0,scale}}) {
   const g=f*scale;
   return {right,up,view,tx,ty,d,g,cx:(frame.width/2-x0)*scale-.5,cy:(frame.height/2-y0)*scale-.5};
 }
-const place=(c,x,y,z,out)=>{
+export const place=(c,x,y,z,out)=>{
   const depth=c.d-c.view[0]*x-c.view[1]*y-c.view[2]*z;
   out[0]=c.cx+c.g*(c.right[0]*x+c.right[1]*y+c.right[2]*z+c.tx)/depth;
   out[1]=c.cy-c.g*(c.up[0]*x+c.up[1]*y+c.up[2]*z+c.ty)/depth;
@@ -53,7 +53,7 @@ const place=(c,x,y,z,out)=>{
 };
 
 // The nearest depth of a mesh on a grid `cell` picture pixels wide.
-function depthMap(c,p,triangles,width,height,cell) {
+export function depthMap(c,p,triangles,width,height,cell) {
   const w=Math.ceil(width/cell),h=Math.ceil(height/cell),n=p.length/3, out=new Float32Array(w*h).fill(Infinity), at=[0,0,0];
   const xs=new Float32Array(n),ys=new Float32Array(n),ds=new Float32Array(n);
   for(let i=0;i<n;i++) {place(c,p[3*i],p[3*i+1],p[3*i+2],at);xs[i]=at[0]/cell;ys[i]=at[1]/cell;ds[i]=at[2];}
@@ -72,7 +72,7 @@ function depthMap(c,p,triangles,width,height,cell) {
   }
   return {data:out,w,h,cell};
 }
-const depthAt=({data,w,h,cell},x,y)=>{
+export const depthAt=({data,w,h,cell},x,y)=>{
   const i=Math.round(x/cell),j=Math.round(y/cell);
   return i<0||j<0||i>=w||j>=h ? Infinity : data[j*w+i];
 };

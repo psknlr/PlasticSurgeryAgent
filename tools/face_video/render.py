@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT))
 from plasticraft.twin.bench import isp  # noqa: E402
 from plasticraft.twin.camera import Camera  # noqa: E402
 from plasticraft.twin.raster import rasterize  # noqa: E402
+import hair as strands  # noqa: E402
 
 HEAD = ROOT / "plasticraft/api/static/models/lee-perry-smith"
 MM = 48.0  # millimetres per unit of the scan, as in the still-photo bench
@@ -104,7 +105,7 @@ def path(motion: str, count: int, rng, aim):
 STATE = {}
 
 
-def setup(variant, motion, focal, seed, k1, move, dim, clutter):
+def setup(variant, motion, focal, seed, k1, move, dim, clutter, style=None):
     V, F, uv, tip = load_head(variant)
     tex = lambda name: cv2.imread(str(HEAD / name)).astype(np.float32) / 255
     rng = np.random.default_rng(seed + 999)
@@ -114,6 +115,12 @@ def setup(variant, motion, focal, seed, k1, move, dim, clutter):
             x, y, w, h = rng.integers([0, 0, 15, 15], [W, H, 220, 160])
             wall[y:y + h, x:x + w] = rng.choice([rng.random(3) * 3 - 1, [.1, .6, 1.4]])
     N = normals(V, F)
+    STATE["hair"] = None
+    if style:
+        P = strands.grow(style, V, F, N, tip, seed)
+        q, T, along, which = strands.dense(P)
+        shade = np.random.default_rng(seed).lognormal(0, .28, len(P))[which].astype(np.float32)
+        STATE["hair"] = q, T, along, shade, np.array(strands.STYLES[style]["color"], np.float32)
     e1, e2 = V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]
     d1, d2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
     det = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
@@ -124,6 +131,37 @@ def setup(variant, motion, focal, seed, k1, move, dim, clutter):
                  spec=tex("Map-SPEC.jpg")[..., 0], wall=.3 + .12 * np.clip(wall, 0, 1),
                  cam=Camera(W, H, focal, W / 2 + 4, H / 2 - 7), seed=seed,
                  maps=isp.distort_maps(W, H, focal, W / 2 + 4, H / 2 - 7, k1))
+
+
+def comb(img, depth, R, t):
+    """Draw the strands over the shaded head, nearest last. Hair scatters by its direction (Kajiya and Kay)."""
+    s, cam = STATE, STATE["cam"]
+    q, T, along, tone, color = s["hair"]
+    xy, z = cam.project(R, t, q)
+    x, y = np.floor(xy[:, 0]).astype(np.int32), np.floor(xy[:, 1]).astype(np.int32)
+    ok = (x >= 0) & (y >= 0) & (x < W - 1) & (y < H - 1) & (z > 0)
+    ok[ok] &= z[ok] < depth[y[ok], x[ok]] + 1
+    q, T, along, tone, x, y, z = (a[ok] for a in (q, T, along, tone, x, y, z))
+    # What lies under other strands is darker: count how much hair is nearer, on a coarse grid of the picture.
+    cell, order = 6, np.argsort(-z)
+    near = np.full((H // cell + 1, W // cell + 1), np.inf, np.float32)
+    np.minimum.at(near, (y // cell, x // cell), z)
+    deep = np.clip((z - near[y // cell, x // cell]) / 9, 0, 1)
+    Tl = T @ R.T if s["motion"] == "turn" else T * [1, -1, -1]
+    eye = (q @ R.T + t) if s["motion"] == "turn" else (q - (-R.T @ t)) * [1, -1, -1]
+    eye = eye / np.linalg.norm(eye, axis=1, keepdims=True)
+    value = np.full(len(q), .30, np.float32)
+    shine = np.zeros(len(q), np.float32)
+    for way, power in ((np.array([-.5, -.55, -.67]), .62), (np.array([.75, -.1, -.65]), .26)):
+        way = way / np.linalg.norm(way)
+        value += power * np.sqrt(np.clip(1 - (Tl @ way) ** 2, 0, 1))
+        half = way - eye
+        half /= np.linalg.norm(half, axis=1, keepdims=True)
+        shine += power * .10 * np.clip(1 - (Tl * half).sum(1) ** 2, 0, 1) ** 40
+    out = (1.6 * color * (value * tone)[:, None] + shine[:, None]) * (1 - .72 * deep)[:, None] * (.65 + .35 * along)[:, None]
+    x, y, out = x[order], y[order], out[order].astype(np.float32)
+    for dx, dy in ((1, 0), (0, 0)):
+        img[y + dy, x + dx] = out
 
 
 def frame(job):
@@ -168,6 +206,8 @@ def frame(job):
         half /= np.linalg.norm(half, axis=1, keepdims=True)
         gloss = gloss + power * .22 * np.clip((lit * half).sum(1), 0, None)[:, None] ** 28
     img[ys, xs] = 1.25 * (look(s["color"]) * shade + gloss * look(s["spec"]))
+    if s["hair"]:
+        comb(img, ras.depth, R, t)
     rng = np.random.default_rng(s["seed"] * 100003 + k)
     img = cv2.remap(img, *s["maps"], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
     img = cv2.GaussianBlur(img, (0, 0), .7)
@@ -192,6 +232,7 @@ def main() -> None:
     p.add_argument("--move", type=float, default=0, help="millimetres the lips and jaw move meanwhile")
     p.add_argument("--dim", type=float, default=1, help="sensor noise, times the default: 3 is a dim room")
     p.add_argument("--clutter", action="store_true", help="hard edges behind the head")
+    p.add_argument("--hair", choices=strands.STYLES, help="grow synthetic hair (hair.py) on the scan's bare scalp")
     p.add_argument("--seconds", type=float, default=13)
     p.add_argument("--fps", type=int, default=15)
     p.add_argument("--jobs", type=int, default=4)
@@ -208,15 +249,20 @@ def main() -> None:
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(a.fps),
          "-i", "-", "-c:v", "libx264", "-preset", "medium", "-b:v", f"{a.fps * 0.4:.1f}M", "-g", str(a.fps),
          "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(a.out / "video.mp4")], stdin=subprocess.PIPE)
-    with ProcessPoolExecutor(a.jobs, initializer=setup, initargs=(a.head, a.motion, a.focal, a.seed, a.k1, a.move, a.dim, a.clutter)) as pool:
+    with ProcessPoolExecutor(a.jobs, initializer=setup, initargs=(a.head, a.motion, a.focal, a.seed, a.k1, a.move, a.dim, a.clutter, a.hair)) as pool:
         for data in pool.map(frame, [(k, poses[k], speeds[k]) for k in range(count)]):
             encoder.stdin.write(data)
     encoder.stdin.close()
     if encoder.wait():
         raise SystemExit("ffmpeg failed")
-    np.savez_compressed(a.out / "truth.npz", vertices=V.astype("<f4"), triangles=F.astype("<i4"), tip=tip)
+    more = {}
+    if a.hair:
+        P = strands.grow(a.hair, V, F, normals(V, F), tip, a.seed)
+        whole, origin, cell, only = strands.envelope(P, V, F)
+        more = {"solid": np.packbits(whole), "hair": np.packbits(only), "shape": whole.shape, "origin": origin, "cell": cell}
+    np.savez_compressed(a.out / "truth.npz", vertices=V.astype("<f4"), triangles=F.astype("<i4"), tip=tip, **more)
     (a.out / "truth.json").write_text(json.dumps({
-        "head": a.head, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
+        "head": a.head, "hair": a.hair, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
         "focal": a.focal, "k1": a.k1, "yaw": yaw.round(3).tolist(), "pitch": pitch.round(3).tolist(),
         "frames": [{"R": R.round(8).tolist(), "t": t.round(5).tolist()} for R, t in poses]}))
     print(a.out, count, "frames")

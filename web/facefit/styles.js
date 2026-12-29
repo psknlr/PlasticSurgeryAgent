@@ -114,8 +114,12 @@ export function makeBust(model,warp,tone) {
   }
   for(let q=0;q<t.length;q+=3) keep.push(t[q],t[q+1],t[q+2]);
   const scalped=new Float32Array(count);
-  for(let i=0;i<count;i++) scalped[i]=scalp(p[3*i],p[3*i+1],p[3*i+2]);
-  return {positions:moved,normals:facing(moved,Uint32Array.from(keep)),indices:Uint32Array.from(keep),colors,scalp:scalped};
+  const thin=new Float32Array(count);
+  for(let i=0;i<count;i++) {
+    scalped[i]=scalp(p[3*i],p[3*i+1],p[3*i+2]);
+    thin[i]=.85*ease(-.2,3.2,inside(p[3*i],p[3*i+1],p[3*i+2]));
+  }
+  return {positions:moved,normals:facing(moved,Uint32Array.from(keep)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin};
 }
 function inRim(x,y) {
   // The template's outline, seen from the front.
@@ -128,6 +132,13 @@ const degrees=(x,z)=>Math.atan2(Math.abs(x),z+5.7)*180/Math.PI;
 const HAIRLINE=[[0,8.9],[14,8.9],[26,8.4],[38,7.4],[46,5.6],[56,4.6],[63,3.2],[67,.8],[70,.6],[74,3.9],[95,4.9],[108,3.4],[116,-.5],[128,-4],[150,-5.4],[180,-5.6]];
 /** How surely hair grows at a point of the skin, 0..1. */
 export function scalp(x,y,z) {return ease(-.5,.7,y-along(HAIRLINE,degrees(x,z)));}
+// Combed back, the hairline itself is seen. It is uneven, a little higher in front, and thins out over a finger's width.
+const inside=(x,y,z)=>{
+  const a=degrees(x,z),s=x<0 ? 1.7 : 0;
+  return y-along(HAIRLINE,a)-.55*ease(52,30,a)-.55*ease(16,34,a)*ease(50,38,a)
+    -.30*Math.sin(.33*a+s)-.20*Math.sin(.81*a+2.3*s)-.12*Math.sin(1.9*a+s);
+};
+const thick=(x,y,z)=>.05+.95*ease(-.1,2.3,inside(x,y,z));
 
 // ---- the styles ---------------------------------------------------------------------------------------------------------
 // part: where the hair divides (x, cm), or null when it falls all round from the crown. ends: how far down it goes, by
@@ -175,24 +186,24 @@ export const STYLES={
   // Women's looks with a more marked shape. Added at the end, so that the ones above keep growing as they did.
   hime:{name:"姬发式",note:"日系 · 女",part:0,ends:[[0,-12],[60,-18],[180,-21]],layer:3,sweep:1.7,
     body:[[-22,1.6],[-12,1.5],[-5,1.5],[1,1.5],[8,1.35],[15,1.0]],flip:[2,12],wave:[0,9,.4],
-    front:{end:3.1,wide:5.3,deep:.2,share:1,sides:.06,body:.75,flip:[1,-8],ragged:.15,blunt:true},
+    front:{end:3.1,wide:5.3,deep:.2,share:1,sides:.06,body:.75,flip:[1,-8],ragged:.15,blunt:true,even:true},
     zones:[{has:(x,y,z,a)=>a>40 && a<78 && y<9.6,end:-4.6,ragged:.12,body:.8,flip:[1,-10],blunt:true,inset:.9}],color:"black"},
   jelly:{name:"水母头",note:"日系 · 女",part:.2,ends:[[0,-3.2],[60,-3.8],[180,-3.6]],layer:.6,blunt:true,
     body:[[-22,1.2],[-9,1.1],[-5,2.1],[-2,2.3],[2,2.2],[8,1.7],[15,1.2]],flip:[2.6,-42],wave:[0,9,.4],
-    front:{end:3.3,wide:5.5,deep:0,share:1,sides:.08,body:.9,flip:[1.2,-14],ragged:.2,blunt:true},
+    front:{end:3.3,wide:5.5,deep:0,share:1,sides:.08,body:.9,flip:[1.2,-14],ragged:.2,blunt:true,even:true},
     zones:[{has:(x,y,z,a)=>a>84 && y<2.6,end:-20,ragged:7,body:.62,flip:[3,34]}],color:"ash"},
   handsome:{name:"帅气短发",note:"日系 · 女",part:-2.6,ends:[[0,1],[50,-1.4],[78,-.6],[100,-1.2],[125,-3.6],[180,-5.6]],layer:5,
     body:[[-6,.35],[-3,.6],[0,1.2],[4,2.1],[9,2.2],[15,1.7]],flip:[2.2,-14],wave:[.10,8,.3],
     front:{end:1.2,wide:5.2,deep:-.6,share:1,sides:1.25,body:1.7,flip:[2.4,38],ragged:2.4},color:"dark"},
   wide:{name:"宽刘海波波头",note:"日系 · 女",part:0,ends:[[0,-6],[60,-6.6],[180,-6.2]],layer:.5,blunt:true,
     body:[[-8,1.7],[-4,2.0],[0,2.0],[5,1.8],[9,1.6],[15,1.2]],flip:[2,-30],wave:[0,9,.4],
-    front:{end:2.9,wide:7.4,deep:-2.4,share:1,sides:.05,body:.95,flip:[1.2,-12],ragged:.12,blunt:true},color:"chestnut"},
+    front:{end:2.9,wide:7.4,deep:-2.4,share:1,sides:.05,body:.95,flip:[1.2,-12],ragged:.12,blunt:true,even:true},color:"chestnut"},
   curlbob:{name:"圆弧卷波波",note:"日系 · 女",part:1.2,ends:[[0,-4],[60,-5.6],[180,-5.8]],layer:4,
     body:[[-8,2.0],[-5,2.8],[-1,3.1],[4,2.6],[9,2.1],[15,1.7]],flip:[3.4,-95],wave:[.62,6.2,.18],locks:300,tight:.24,loose:true,rows:22,
     front:{end:2.4,wide:4.8,deep:.4,share:.7,sides:.6,body:1.2,flip:[1.8,-20],ragged:1},color:"lavender"},
   twinbuns:{name:"双丸子头",note:"日系 · 女",part:0,ends:[[0,-6],[180,-6]],layer:2,
-    body:[[-8,1],[0,.8],[8,.7],[15,.6]],flip:[2,20],wave:[.06,8,.4],rows:34,strands:5200,
-    front:{end:3.5,wide:4.6,deep:1.2,share:.7,sides:.18,body:.7,flip:[1.2,-8],ragged:.6},
+    body:[[-8,1],[0,.8],[8,.7],[15,.6]],flip:[2,20],wave:[.06,8,.4],rows:34,strands:5200,soft:true,
+    front:{end:3.5,wide:4.6,deep:1.2,share:.95,sides:.18,body:.7,flip:[1.2,-8],ragged:.6},
     zones:[{has:(x,y,z,a,v)=>a>44 && a<66 && y<8 && v<.35,end:-4.5,ragged:3,body:.7,flip:[2.4,-20],inset:.8}],
     ties:[{at:[5.4,14.6,-6.6],has:x=>x>=0,bun:2.7,way:[.55,.8,-.1]},{at:[-5.4,14.6,-6.6],has:x=>x<0,bun:2.7,way:[-.55,.8,-.1]}],color:"brown"},
   bixie:{name:"Bixie 精灵波波",note:"韩系 · 女",part:2.4,ends:[[0,1.5],[50,.6],[75,-1.6],[95,-.6],[120,-3.2],[180,-6]],layer:7,
@@ -205,16 +216,16 @@ export const STYLES={
     body:[[-20,4.0],[-12,3.9],[-6,3.4],[0,2.9],[7,2.2],[15,1.6]],flip:[2,30],wave:[.72,3.3,.02],locks:330,tight:.15,loose:true,rows:40,strands:4600,
     front:{end:2.6,wide:4.6,deep:.6,share:.6,sides:.5,body:1.2,flip:[1.4,0],ragged:1.4},color:"dark"},
   pony:{name:"高马尾",note:"韩系 · 女",part:null,ends:[[0,-7],[180,-7]],layer:1,
-    body:[[-8,.4],[0,.45],[8,.55],[15,.8]],flip:[2.6,40],wave:[.32,10,.55],rows:32,strands:6000,front:null,
+    body:[[-8,.4],[0,.45],[8,.55],[15,.8]],flip:[2.6,40],wave:[.32,10,.55],rows:32,strands:6000,soft:true,front:null,
     zones:[{has:(x,y,z,a,v)=>a>46 && a<62 && y<7.5 && v<.16,end:-5.5,ragged:3,body:.8,flip:[2.6,30],inset:.6}],
     ties:[{at:[0,15.4,-12.6],has:()=>true,tail:27,way:[0,.62,-.78]}],color:"black"},
   halfup:{name:"浪漫半扎发",note:"韩系 · 女",part:.3,ends:[[0,-9],[60,-14],[180,-20]],layer:7,
-    body:[[-22,3.1],[-12,2.7],[-5,1.9],[1,1.5],[8,1.4],[15,1.3]],flip:[3,40],wave:[.8,7.5,.3],locks:300,tight:.22,loose:true,rows:30,strands:6200,
+    body:[[-22,3.1],[-12,2.7],[-5,1.9],[1,1.5],[8,1.4],[15,1.3]],flip:[3,40],wave:[.8,7.5,.3],locks:300,tight:.22,loose:true,rows:30,strands:6200,soft:true,
     front:{end:3.0,wide:4.8,deep:1,share:.6,sides:.35,body:.9,flip:[1.4,10],ragged:1},
     ties:[{at:[0,13.4,-14.2],has:(x,y,z)=>y>(z>-2 ? 6.6 : 7.8),tail:18,way:[0,.22,-.98],flat:.3,puff:.9}],color:"brown"},
   topbun:{name:"高丸子头",note:"韩系 · 女",part:null,ends:[[0,-6],[180,-6]],layer:1,
-    body:[[-8,.4],[0,.5],[8,.7],[15,1.0]],flip:[2,20],wave:[.10,7,.4],rows:36,strands:5600,
-    front:{end:3.4,wide:4.4,deep:1.6,share:.55,sides:.3,body:.7,flip:[1.4,-6],ragged:.8},
+    body:[[-8,.4],[0,.5],[8,.7],[15,1.0]],flip:[2,20],wave:[.10,7,.4],rows:36,strands:5600,soft:true,
+    front:{end:3.4,wide:4.4,deep:1.6,share:.85,sides:.3,body:.7,flip:[1.4,-6],ragged:.8},
     zones:[{has:(x,y,z,a,v)=>a>44 && a<66 && y<8 && v<.28,end:-5,ragged:4,body:.7,flip:[2.4,-14],inset:.8}],
     ties:[{at:[0,16.0,-8.2],has:()=>true,bun:3.7,way:[0,.97,-.22]}],color:"dark"},
 };
@@ -233,12 +244,17 @@ function plant(style,random,count) {
     total+=Math.hypot(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]);
     sum.push(total);pick.push(q);
   }
-  return Array.from({length:count},()=>{
+  const spot=()=>{
     const want=random()*total;
     let a=0,b=sum.length-1;
     while(a<b) {const m=a+b>>1;if(sum[m]<want) a=m+1;else b=m;}
     let u=random(),v=random();if(u+v>1) {u=1-u;v=1-v;}
     const q=pick[a],r=[0,1,2].map(k=>p[3*t[q]+k]+u*(p[3*t[q+1]+k]-p[3*t[q]+k])+v*(p[3*t[q+2]+k]-p[3*t[q]+k]));
+    return r;
+  };
+  return Array.from({length:count},()=>{
+    let r=spot();
+    if(style.soft) for(let k=0;k<12 && random()>thick(...r);k++) r=spot();
     const f=style.front, [x,y,z]=r;
     const side=style.part===null ? Math.sign(x)||1 : x<style.part*ease(-10,-3,z) ? -1 : 1;
     const fringe=!!f && y>6.5 && z>f.deep && Math.abs(x)<f.wide && random()<f.share;
@@ -271,10 +287,10 @@ function lay(style,{r,side,fringe,zone},random,phase) {
     const want=outer*(.18+.82*u)*(1-Math.exp(-arc/1.3));
     // Which way it is combed: from the part to its side, from the crown all round, the fringe forward.
     let cx,cz;
-    if(f) {cx=side*f.sides+(style.part===null ? 0.07*x : .05*x);cz=1;}
+    if(f) {cx=(f.even ? 0 : side*f.sides)+(style.part===null ? 0.07*x : .05*x);cz=1;}
     else if(style.part===null) {               // at the whorl itself hair lies every way, or it would leave a dent
       const w=2.6*Math.exp(-size*size/14);cx=x/size+w*stray[0];cz=(z+8.5)/size+w*stray[1];
-    } else {const back=ease(-5.5,-11,r[2]+4*stray[0]);cx=mix(side,.13*x+stray[1],back);cz=mix(-.28-.10*Math.max(0,z)-(zone ? 0 : style.sweep||0),-1,back);}
+    } else {const back=ease(-5.5,-11,r[2]+4*stray[0]);cx=mix(side,.13*x+stray[1],back);cz=mix(-.28-.10*Math.max(0,z)-(zone ? 0 : (style.sweep||0)*ease(84,58,degrees(r[0],r[2]))),-1,back);}
     const near=ease(4.5,.5,here-want), flat=ease(.35,.95,g[1]);       // combing matters on top, where hair can't hang
     let tx=cx*(.35+flat)*near+lean,ty=-(up ? .25 : 1)*(1-.75*flat),tz=cz*(.25+flat)*near;
     if(up) {const s=ease(4.5,1,arc);ty+=1.5*s;tz+=.2*s;tx+=.7*side*(1-s);}
@@ -330,7 +346,7 @@ function bind(style,{r,side,tie},random,phase) {
     if(far<1.1) break;
     slope(x,y,z,g);
     const here=skin(x,y,z), dot=v[0]*g[0]+v[1]*g[1]+v[2]*g[2], want=(along(style.body,y)*(tie.flat??1)+(tie.puff||0)*ease(6,14,y)*ease(2,7,far))*room;
-    const flat=ease(1,5,far), lift=clamp((want*ease(0,2.5,k*STEP)-here)*.9,-.8,.8)*flat;      // keep to the head until the tie is near
+    const flat=ease(1,5,far), lift=clamp((want*ease(0,style.soft ? 7 : 2.5,k*STEP)-here)*.9,-.8,.8)*flat;      // keep to the head until the tie is near
     const t=[0,1,2].map(q=>(v[q]-flat*dot*g[q])/far+lift*g[q]), m=Math.hypot(...t)||1;
     for(let q=0;q<3;q++) d[q]=mix(d[q],t[q]/m,.55);
     const l=Math.hypot(...d)||1;x+=STEP*d[0]/l;y+=STEP*d[1]/l;z+=STEP*d[2]/l;
@@ -373,6 +389,47 @@ function bind(style,{r,side,tie},random,phase) {
   return finish(style,{u,side,fringe:false,zone:null,tie,r},out,phase,tie.bun ? .5 : 1,knot);
 }
 
+// A lock that is the mean of its neighbours, nearer ones first: a blunt edge has no gaps between locks.
+function between(close,far) {
+  close.sort((a,b)=>a[0]-b[0]);
+  const parts=close.map(([d,l])=>[1/(d+.35+.3*far),l]), sum=parts.reduce((t,[w])=>t+w,0), n=Math.min(...parts.map(([,l])=>l.n));
+  const p=new Float32Array(3*n),normals=new Float32Array(3*n),r=[0,0,0];
+  for(const [w,l] of parts) {
+    const e=w/sum;
+    for(const k of [0,1,2]) r[k]+=e*l.r[k];
+    for(let i=0;i<n;i++) {const j=i*(l.n-1)/(n-1),a=Math.min(l.n-2,j|0),f=j-a;for(const k of [0,1,2]) {
+      p[3*i+k]+=e*mix(l.p[3*a+k],l.p[3*a+3+k],f);normals[3*i+k]+=e*mix(l.normals[3*a+k],l.normals[3*a+3+k],f);}}
+  }
+  return {...close[0][1],p,normals,n,r};
+}
+
+// A fine short hair at the edge of the scalp, too short to be tied: it follows the others for a little and strays.
+function wisp(style,random,rows,{P,W,N,T,tone}) {
+  const {p}=head(), g=[0,0,0];
+  let q=null;
+  for(let k=0;k<400 && !q;k++) {
+    const i=3*(random()*p.length/3|0), v=inside(p[i],p[i+1],p[i+2]);
+    if(v>-.45 && v<.9 && !(Math.abs(p[i])>8.4 && p[i+2]>-9 && p[i+1]<4.4)) q=[p[i]+.3*(random()-.5),p[i+1]+.4*(random()-.5),p[i+2]];
+  }
+  if(!q) return 0;
+  const to=(style.ties.find(t=>t.has(...q))||style.ties[0]).at, long=1.2+3.2*random()**2, stray=[random()-.5,random()-.5,random()-.5];
+  const lift=.05+.35*random(), tint=random(), w=.020+.014*random();
+  let [x,y,z]=q;
+  const d=[0,1,2].map(k=>to[k]-q[k]), m=Math.hypot(...d);
+  for(const k of [0,1,2]) d[k]=d[k]/m+.6*stray[k];
+  for(let i=0;i<rows;i++) {
+    const r=i/(rows-1), step=long/(rows-1);
+    slope(x,y,z,g);
+    const off=lift*Math.sin(Math.PI*Math.min(1,.15+.7*r))+.03-skin(x,y,z), dot=d[0]*g[0]+d[1]*g[1]+d[2]*g[2];
+    const t=[0,1,2].map(k=>d[k]-dot*g[k]), l=Math.hypot(...t)||1;
+    for(const k of [0,1,2]) t[k]/=l;
+    const at=[x+off*g[0],y+off*g[1],z+off*g[2]], b=[t[1]*g[2]-t[2]*g[1],t[2]*g[0]-t[0]*g[2],t[0]*g[1]-t[1]*g[0]], e=w*mix(.5,1,ease(0,.2,r))*(1-.85*ease(.35,1,r));
+    P.push(...at);T.push(...t);N.push(...g);tone.push(.72,tint);for(const k of [0,1,2]) W.push(e*b[k]);
+    x=at[0]+step*t[0];y=at[1]+step*t[1];z=at[2]+step*t[2];d[1]-=.35*step*r;
+  }
+  return 1;
+}
+
 /** Grow a style on the template's head: ribbons as rows of `rows` points with a direction across and a shade. */
 export function groom(id,{share:amount=1}={}) {
   const style=STYLES[id], locks=style.locks??560, rows=style.rows??15, strands=Math.round(amount*(style.strands??8200)), random=dice(1+Object.keys(STYLES).indexOf(id)*101);
@@ -385,15 +442,18 @@ export function groom(id,{share:amount=1}={}) {
   let made=0;
   for(const s of roots) {
     let best=null,far=Infinity;
+    const even=s.fringe ? style.front.even : s.zone?.blunt, close=[];
     for(const l of all) {
-      if(!s.tie && l.side!==s.side && Math.abs(s.r[0])>.2 || l.fringe!==s.fringe || l.zone!==s.zone || l.tie!==s.tie || l.n<4) continue;
+      if(!s.tie && !(even && s.fringe) && l.side!==s.side && Math.abs(s.r[0])>.2 || l.fringe!==s.fringe || l.zone!==s.zone || l.tie!==s.tie || l.n<4) continue;
       const d=(l.r[0]-s.r[0])**2+(l.r[1]-s.r[1])**2+(l.r[2]-s.r[2])**2;
       if(d<far) {far=d;best=l;}
+      if(even) {close.push([d,l]);if(close.length>5) {close.sort((a,b)=>a[0]-b[0]);close.length=5;}}
     }
     if(!best || far>20) continue;
+    if(even) best=between(close,far);
     const l=best, blunt=l.fringe ? style.front.blunt||style.blunt : l.zone ? l.zone.blunt : style.blunt;
     const share=(blunt ? .97+.03*random() : .80+.20*random())*(l.n-1), q=l.p, tint=random();
-    const off=[0,1,2].map(k=>s.r[k]-l.r[k]), fuzz=[random()-.5,random()-.5,random()-.5], tight=style.tight??(blunt ? .75 : .38);
+    const off=[0,1,2].map(k=>s.r[k]-l.r[k]), fuzz=[random()-.5,random()-.5,random()-.5], tight=even ? 1 : style.tight??(blunt ? .75 : .38), edge=style.soft ? .45+.55*ease(0,2.4,inside(...s.r)) : 1;
     // The offset keeps its place across and over the lock as the lock bends.
     let b0=0,n0=0;
     const turn=(random()-.5)*1.1;
@@ -418,12 +478,13 @@ export function groom(id,{share:amount=1}={}) {
       if(l.knot) shade=mix(.62+.38*l.u,1,.35)*(1-.45*Math.exp(-(((v-l.knot)/3)**2)));   // darkest where it is tied
 
       const w=.062*Math.sqrt(8200/strands)*(blunt ? 1-.35*ease(.9,1,r) : 1-.75*ease(.7,1,r));
-      const co=Math.cos(turn),si=Math.sin(turn);
+      const w1=w*edge*(style.soft ? mix(.3,1,ease(0,.10,r)) : 1), co=Math.cos(turn),si=Math.sin(turn);
       P.push(...at);T.push(...t);N.push(...(h<.15 ? n : g));tone.push(shade,tint);
-      for(const k of [0,1,2]) W.push(w*(co*b[k]+si*n[k]));
+      for(const k of [0,1,2]) W.push(w1*(co*b[k]+si*n[k]));
     }
     made++;
   }
+  if(style.soft) for(let i=0;i<300;i++) made+=wisp(style,random,rows,{P,W,N,T,tone});
   return {id,rows,strands:made,points:Float32Array.from(P),across:Float32Array.from(W),normals:Float32Array.from(N),
     along:Float32Array.from(T),tone:Float32Array.from(tone)};
 }

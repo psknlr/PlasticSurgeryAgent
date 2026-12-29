@@ -69,8 +69,9 @@ export function attachWig({T,$,g,bitmap,scene,hair,mode,reframe,draw,alive,templ
     const [,rgb]=COLORS[tint], out=bust.mesh.geometry.attributes.color, c=new T.Color();
     strands.uniforms.color.value.setRGB(...(look==="color" ? rgb : look==="clay" ? [.30,.24,.19] : [.42,.42,.42]));
     strands.uniforms.plain.value=look==="color" ? 0 : 1;
-    for(let i=0;i<bust.made.scalp.length;i++) {
-      const w=bust.made.scalp[i];
+    const roots=STYLES[current].soft ? bust.made.thin : bust.made.scalp;
+    for(let i=0;i<roots.length;i++) {
+      const w=roots[i];
       c.setRGB(bust.made.colors[3*i],bust.made.colors[3*i+1],bust.made.colors[3*i+2],T.SRGBColorSpace);
       if(look==="coverage") c.setRGB(.42,.42,.42);
       out.setXYZ(i,c.r*(1-w)+.6*w*rgb[0],c.g*(1-w)+.6*w*rgb[1],c.b*(1-w)+.6*w*rgb[2]);

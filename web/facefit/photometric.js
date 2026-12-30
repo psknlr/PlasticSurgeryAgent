@@ -5,7 +5,7 @@
 //
 // Camera: x = (right.p+tx)/depth, y = (up.p+ty)/depth, depth = d-view.p, y up; pixels are f*x and f*y from the centre.
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
-import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=quiet1";
+import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=true1";
 
 const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
 const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
@@ -34,7 +34,7 @@ function detail({data,width,height,...rest},r,gain=3) {
 
 /** What matching needs of a view, from an RGBA crop {data,width,height,x0,y0,scale}: grey detail at three sizes and
  * the colours at half size. (x0,y0) is the crop's corner in the photograph, scale its pixels per photograph pixel. */
-export function pyramid({data,width,height,x0,y0,scale},radius=6) {
+export function pyramid({data,width,height,x0,y0,scale},radius=4) {
   const grey=new Uint8Array(width*height);
   for(let i=0,k=0;i<grey.length;i++,k+=4) grey[i]=(77*data[k]+150*data[k+1]+29*data[k+2]+128)>>8;
   const levels=[{data:grey,width,height,x0,y0,scale}];
@@ -438,7 +438,7 @@ const fair=(p,ring)=>{
 // One depth per vertex along its reference ray, from all its views at once.
 function sweep(cams,images,level,p,normal,seen,limit,least,noise,found=null) {
   const n=p.length/3, spacing=sampling(cams,images,level);
-  const e=frames(normal,spacing), {offset,weight}=found||{offset:new Float64Array(n),weight:new Float64Array(n)};
+  const e=frames(normal,spacing), {offset,weight,sure}=found||{offset:new Float64Array(n),weight:new Float64Array(n),sure:new Float64Array(n)};
   noise*=2**level;
   const reach=5*spacing, slot=Array.from({length:limit},()=>new Float64Array(8));
   for(let i=0;i<n;i++) {
@@ -457,21 +457,23 @@ function sweep(cams,images,level,p,normal,seen,limit,least,noise,found=null) {
       const det=at[2]*at[5]-at[3]*at[4];
       slot[s].set(at);slot[s][6]=(at[5]*du-at[3]*dv)/det;slot[s][7]=(at[2]*dv-at[4]*du)/det;
     });
-    let h=0,info=0,used=0,left=0,size=Infinity;
-    for(let it=0;it<8;it++) {
-      let num=0,den=0;used=0;left=0;
+    let h=0,info=0,used=0,left=0,tried=1,size=Infinity,bar=least-.25;
+    for(let it=0;it<9;it++) {
+      let num=0,den=0;used=0;left=0;tried=0;
       for(let s=0;s<others.length;s++) {
         at.set(slot[s].subarray(0,6));
         const qa=slot[s][6],qb=slot[s][7];
         if(!sample(images[others[s]][level],h*qa,h*qb,SIDE,I) || normalise(I)<3) continue;
-        let g=0,err=0;
+        tried++;let g=0,err=0;
         for(let q=0;q<AREA;q++) {const r=T[q]-I[q];g+=(Ga[q]*qa+Gb[q]*qb)*r;err+=r*r;}
         const ncc=1-err/2;
-        if(ncc<(it<3?least-.25:least)) continue;
+        if(ncc<bar) continue;
         const w=1/(.04+err), hh=qa*qa*H[0]+2*qa*qb*H[1]+qb*qb*H[2];
         num+=w*g;den+=w*hh;used++;left+=err;
       }
-      if(used<2 || !(den>0)) {used=0;break;}
+      // Two views must look alike to be believed. In a grainy film none do, but a dozen that agree on one depth say as much.
+      if(it===3 && used<MANY) bar=least;
+      if(used<(bar<least && it>3 ? MANY : 2) || !(den>0)) {used=0;break;}
       const step=Math.max(-1.5*spacing,Math.min(1.5*spacing,num/den));
       h+=step;info=den;size=Math.abs(step);
       if(Math.abs(h)>reach) {used=0;break;}
@@ -482,9 +484,10 @@ function sweep(cams,images,level,p,normal,seen,limit,least,noise,found=null) {
     offset[i]=-h*slope;
     // info is the curvature of the match in h, weighted by 1/(.04+residual).
     const variance=2*(left/used)/AREA/(info*(.04+left/used))*slope*slope;
-    weight[i]=4**-level*noise*noise/(variance+noise*noise);
+    sure[i]=4**-level*noise*noise/(variance+noise*noise);
+    weight[i]=sure[i]*Math.max(.02,Math.min(1,(used/tried-.1)/.4));   // the fewer agree, the less it is worth
   }
-  return {offset,weight};
+  return {offset,weight,sure};
 }
 
 // Occlusion is tested against the mesh one level coarser, whose vertices are the first of the finer one's.
@@ -582,23 +585,33 @@ function landmarkShift(cams,p,normal) {
 
 // Coarse to fine: the pyramid level matched in each round, the mesh level moved and how stiff it is. Tuned on four of the
 // eight rendered videos of tools/face_video; the other four only report.
-const ROUNDS=[[2,1,1],[1,1,.5],[0,1,.5],[0,2,1],[0,2,1]], NOISE=.02, CROWD=100, FAIR=60;
+const ROUNDS=[[2,1,3],[1,1,1.5],[0,1,1.5],[0,2,3],[0,2,3]], NOISE=.02, CROWD=100, FAIR=60;
 const PARTNERS=cams=>cams.length>CROWD ? 40 : 24;
-const FRIENDS=8, CLOSE=Math.cos(12*Math.PI/180), APART=Math.cos(4*Math.PI/180);
+const MANY=12, FRIENDS=8, CLOSE=Math.cos(12*Math.PI/180), APART=Math.cos(4*Math.PI/180);
+
+const FEW=40;                                          // points that hold a view well
+// Two sets of tracks as one. A point found in both counts as two: each brings its own certainty.
+function together(a,b) {
+  const shift=a.cam.length;
+  return {ids:a.ids.concat(b.ids),start:a.start.concat(b.start.slice(1).map(v=>v+shift)),cam:a.cam.concat(b.cam),U:a.U.concat(b.U),V:a.V.concat(b.V),W:a.W.concat(b.W)};
+}
 
 /** One round's cameras: match the level-1 vertices, adjust, and put the result back on the template's
  * axes, since the adjustment leaves position, turn and size free. Null when too little of the skin can be matched. */
 function settle(cams,images,level,p,levels,fine,first) {
   const normal=vertexNormals(p,levels[fine].triangles), seen=look(cams,p,normal,levels[1].triangles);
-  const track=match(cams,images,level,p,normal,seen,{limit:PARTNERS(cams),reach:level?5:4,least:first?.7:.8, count:levels[1].n,
+  const at=l=>match(cams,images,l,p,normal,seen,{limit:PARTNERS(cams),reach:l?5:4,least:first?.7:.8, count:levels[1].n,
     stride:cams.length>40?2:1});
-  const m=track.ids.length, per=new Uint32Array(cams.length);
-  track.cam.forEach(k=>per[k]++);
+  const held=t=>{const n=new Uint32Array(cams.length);t.cam.forEach(k=>n[k]++);return n;};
+  let track=at(level), per=held(track);
+  // A grainy or soft view shows nothing fine, yet it is not a bad one: what the next coarser size finds in it holds it as well.
+  for(let l=level+1;l<3 && per.some(v=>v<FEW);l++) {track=together(track,at(l));per=held(track);}
+  const m=track.ids.length;
   if(m<120) return null;
   if(per.some(v=>v<15)) {                            // smeared or badly placed views: go on without them
-    const good=per.reduce((n,v)=>n+(v>=15),0), held=k=>per[k]>=15;
+    const good=per.reduce((n,v)=>n+(v>=15),0), fit=k=>per[k]>=15;
     if(good<cams.length && good>=Math.max(3,.6*cams.length))
-      return settle(cams.filter((_,k)=>held(k)),images.filter((_,k)=>held(k)),level,p,levels,fine,first);
+      return settle(cams.filter((_,k)=>fit(k)),images.filter((_,k)=>fit(k)),level,p,levels,fine,first);
     return null;
   }
   const home=new Float64Array(3*m), w=new Float64Array(m).fill(1);
@@ -616,6 +629,7 @@ function settle(cams,images,level,p,levels,fine,first) {
   return {cams:next.map(c=>moveCamera(c,S)),images};
 }
 
+const HOLLOW=[193,122,196,174,217,198,126,142,129,244,245,188,417,351,419,399,437,420,355,371,358,464,465,412];
 /** One round's surface: the profile first, then each vertex's depth, and the smoothest surface that meets both. */
 function reshape(cams,images,level,p,rest,levels,fine,stiffness,least) {
   const mesh=levels[fine], ring=neighbours(mesh), along=(a,b,n,i)=>
@@ -628,12 +642,19 @@ function reshape(cams,images,level,p,rest,levels,fine,stiffness,least) {
   // Smooth skin shows nothing fine: what one level cannot place, the next coarser one tries.
   let found=null;
   for(let l=level;l<3;l++) found=sweep(cams,images,l,p,normal,seen,PARTNERS(cams),least-.05*(l-level),NOISE,found);
-  const {offset,weight}=found;
+  const {offset,weight,sure}=found;
+  // Beside the nose shadows and highlights have edges that slide with the lamp and agree on a depth where no skin is. The
+  // template knows that hollow to be smooth: it is trusted more there.
+  const zone=[...HOLLOW].map(k=>[p[3*k],p[3*k+1],p[3*k+2]]);
+  if(level<2) for(let i=0;i<weight.length;i++) {
+    let near=9;for(const [x,y,z] of zone) near=Math.min(near,(p[3*i]-x)**2+(p[3*i+1]-y)**2+(p[3*i+2]-z)**2);
+    weight[i]*=1-.95*Math.exp(-near/.5);
+  }
   for(let i=0;i<weight.length;i++) if(outline.weight[i]) {
     const left=outline.offset[i]-along(p,start,normal,i), w=2*outline.weight[i];
-    offset[i]=(weight[i]*offset[i]+w*left)/(weight[i]+w);weight[i]+=w;
+    offset[i]=(weight[i]*offset[i]+w*left)/(weight[i]+w);weight[i]+=w;sure[i]+=w;
   }
-  return {p:follow(p,rest,normal,offset,weight,ring,stiffness,3*NOISE*2**level),weight};
+  return {p:follow(p,rest,normal,offset,weight,ring,stiffness,3*NOISE*2**level),weight:sure};
 }
 
 /** Refine a landmark fit against its views' crops (one pyramid per camera of the fit). `control` is the flat control

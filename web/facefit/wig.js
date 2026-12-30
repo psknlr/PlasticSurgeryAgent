@@ -1,7 +1,7 @@
 // Trying a hairstyle on in the preview: the buttons, the strands' look, and the plain head under them.
 // Nothing here changes the reconstruction or the download.
-import {STYLES,COLORS,groom,wear} from "./styles.js?v=quiet1";
-import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=quiet1";
+import {STYLES,COLORS,groom,wear} from "./styles.js?v=true1";
+import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=true1";
 
 const vertex=`
 attribute vec4 along; attribute vec4 tone; varying vec3 vN,vT; varying vec2 vTone;

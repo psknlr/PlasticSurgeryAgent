@@ -8,6 +8,7 @@ import {fuse} from "../../web/facefit/fit_texture.js";
 import {fitViews} from "../../web/facefit/fit_geometry.js";
 import {agreeing,cutAlong} from "../../web/facefit/hair.js";
 import {keepFull,runOn} from "../../web/facefit/sides.js";
+import {smaller} from "../../web/facefit/crop.js";
 import {neighbours} from "../../web/facefit/surface.js";
 
 const model=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
@@ -68,6 +69,45 @@ test("hair over the forehead and its shadow stay off the skin, and light that wa
   for(const row of [195,5,205].map(i=>Math.floor(model.uvs[i][1]*size))) for(let x=70;x<186;x++) {
     const o=4*(row*size+x);assert.ok(Math.abs(pixels[o]-pixels[o+4])<9,"row "+row+" at "+x);
   }
+});
+
+// The template filmed from a dozen sides, coloured by `skin(place in the picture, view, brow)`; brow: whether that is on a brow.
+const film=(skin,hairy=()=>false)=>[-62,-44,-34,-22,-11,0,11,22,34,44,62,5,-5].map(yaw=>{
+  const f=view(yaw), w=375,h=500, data=new Uint8ClampedArray(4*w*h), mask=new Uint8Array(w*h);
+  const at=i=>[f.landmarks[i].x*w,f.landmarks[i].y*h];
+  const rings=[[70,63,105,66,107,55,65,52,53,46],[300,293,334,296,336,285,295,282,283,276]].map(r=>r.map(at));
+  const inside=(x,y,r)=>{let on=false;for(let i=0,j=r.length-1;i<r.length;j=i++) if(r[i][1]>y!==r[j][1]>y && x<(r[j][0]-r[i][0])*(y-r[i][1])/(r[j][1]-r[i][1])+r[i][0]) on=!on;return on;};
+  for(let y=0,i=0;y<h;y++) for(let x=0;x<w;x++,i++) {
+    const brow=rings.some(r=>inside(x,y,r));
+    data.set([...skin({x,y,at,yaw,brow}),255],4*i);mask[i]=hairy({x,y,at,yaw,brow}) ? 255 : 0;
+  }
+  f.crop={data,width:w,height:h,x0:0,y0:0,scale:.25};
+  f.head={picture:{data,width:w,height:h,x0:0,y0:0,scale:.25},mask};
+  return f;
+});
+const texture=(frames,size=256)=>{const {pixels}=fuse(fitViews(model,frames),size);return (i,j=i)=>{const [u,v]=[0,1].map(k=>Math.floor((model.uvs[i][k]+model.uvs[j][k])/2*size)), o=4*(v*size+u);return [...pixels.slice(o,o+3)];};};
+
+test("bangs are taken off the skin and the brows below them stay, though the mask calls them hair",()=>{
+  const bangs=({y,at})=>y<Math.min(at(105)[1],at(334)[1])-9;
+  const at=texture(film(o=>bangs(o) ? [45,34,28] : o.brow ? [120,85,70] : [205,160,140],o=>bangs(o) || o.brow));
+  for(const [i,j] of [[63,53],[105,52],[66,65],[293,283],[334,282],[296,295]]) assert.ok(at(i,j)[0]<150,"brow "+i+" "+at(i,j));
+  assert.ok(at(151)[0]>170,"forehead "+at(151));
+});
+
+test("a highlight that wanders over the skin while the head turns is not painted on it",()=>{
+  // It stays where it is in the picture, near the middle of the cheek, and is there in some views only.
+  const lamp=({x,y,at,yaw})=>yaw>8 && yaw<40 && Math.hypot(x-at(425)[0],y-at(425)[1])<13, plain=film(()=>[190,140,120]), shiny=film(o=>lamp(o) ? [250,246,244] : [190,140,120]);
+  const was=texture(plain)(425), is=texture(shiny)(425);
+  assert.ok(is.every((v,k)=>Math.abs(v-was[k])<14),was+" -> "+is);
+});
+
+test("a smaller picture keeps its place in the photograph and the mean of what it covers",()=>{
+  const width=60,height=90,data=new Uint8ClampedArray(4*width*height);
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++) data.set([(x&1)*200,y,100,255],4*(y*width+x));
+  const p={data,width,height,x0:7,y0:9,scale:.5}, s=smaller(p,30);
+  assert.deepEqual([s.width,s.height,s.x0,s.y0],[20,30,7,9]);assert.ok(Math.abs(s.scale-.5/3)<1e-9);
+  assert.ok(Math.abs(s.data[2]-100)<1 && s.data[0]>60 && s.data[0]<140);
+  assert.equal(smaller(p,90),p);
 });
 
 test("a mesh is cut where a level passes 0, not along its triangles, and stays whole",()=>{

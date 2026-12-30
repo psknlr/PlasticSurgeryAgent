@@ -7,7 +7,7 @@ modules run unchanged; only decoding differs outside a browser.
 |---|---|
 | `render.py` | Renders a 13 s, 1080 × 1920 H.264 video of a turning head (or of a phone moving round one), with highlights, motion blur, exposure drift and sensor noise, and writes the true cameras and surface |
 | `detect.py` | Finds landmarks in every frame, with the model file the page loads |
-| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--plain` leaves the compiled loops out |
+| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--live` ends as filming does, `--guide` with the outline as well; `--plain` leaves the compiled loops out |
 | `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
 | `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
@@ -32,6 +32,36 @@ aside, and `--below DEGREES` keeps the camera under the face, so that no picture
 
 `--light side` puts a window beside the head and a lamp behind it, `--shine 3` makes the skin oily enough to clip to
 white, and `--brows light|thin` gives fairer or thinner eyebrows.
+
+## The outline for filming oneself, 30 December 2026
+
+`web/facefit/guide.js`, off unless ticked. It shows where the face should be, begins once it has been there for 0.7 s, and
+while filming says to come closer, move back, move to the middle or turn more slowly (above 60 degrees a second). Filming
+goes on without a break meanwhile; views taken too fast or too far off are kept only until better ones come, and their
+direction is asked for again.
+
+What it is there to prevent, on three heads (`original`, `wide`, `hump`; seeds 51 to 53, `--eyes`), 81 views, mean of the
+three in millimetres:
+
+| Recording | Face | Nose | |
+| --- | --- | --- | --- |
+| As the outline asks: 430 mm, in the middle, 13 s | 0.22 | 0.32 | |
+| Too far off, 740 mm, just near enough for the page to accept (`--away 740`) | 0.40 | 0.62 | outline: come closer, does not begin |
+| Too fast, 5 s (`--seconds 5`) | 0.32 | 0.45 | outline: turn more slowly |
+| 85 mm beside the middle (`--aside 85`) | 0.27 | 0.40 | one side is cut off: two of the three are refused, the figures are the third's; outline: move to the middle, does not begin |
+
+One film that begins too fast and goes on calmly, ended as the page ends it: 0.29 without the outline (`run.mjs --live`), which
+stops as soon as every direction has been passed, and 0.24 with it (`--guide`), which asks for the fast ones again. A good
+recording gives the same model with and without it.
+
+This shows what bad placing and turning cost, and that the outline notices them. It does not show how well people follow
+it: that needs people. The distance it asks for was chosen for a phone's picture of 1080 pixels; the limit of 60 degrees a
+second lies between the calm film's fastest moment (52) and the fast film's (110); at 8 s, a little over
+it, one head came out at 0.24.
+
+In Chrome (`browser_check.mjs --ways guide`, and `--phone` for a phone's screen) a pretend camera shows someone too far off, then
+beside the middle, then well, who turns away too fast and then calmly: the outline says all four, begins by itself and the
+model is built.
 
 ## Results, 30 December 2026, second round: learned faces, moving light, one photograph
 

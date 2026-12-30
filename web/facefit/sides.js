@@ -349,11 +349,11 @@ function outline({f,c,v,m},now,T,rims,u,reach) {
 const crossing=(l,q)=>Math.min(.4,Math.abs(l[q+1]+l[q+2]+l[q+3]-l[q-1]-l[q-2]-l[q-3])/3/(l[q]+25));
 /** Draws an ear's rim to its outline in the views from its side, in place (B and now). Beside the outline of
  * the ear as it is, each picture is searched for the edge it shows; what most views say of a stretch of the rim counts.
- * Resolves to {share: how much of the rim was found, hidden: how much of it hair covers}. */
+ * Resolves to {share: how much of the rim was found, hidden: how much of it hair covers, top: and of its upper end}. */
 function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
   const n=now.length/3, WAYS=36, looks=views.filter(v=>Math.abs(v.pitch)<22).sort((a,b)=>Math.abs(a.pitch)-Math.abs(b.pitch)).slice(0,14).map(v=>{
     const f=v.fine||v.picture;return {v,f,c:lens({cam:v.cam,picture:f}),m:v.picture.scale/f.scale};});
-  if(looks.length<4) return {share:0,hidden:1};
+  if(looks.length<4) return {share:0,hidden:1,top:1};
   // Which stretch of the rim a corner belongs to: its direction from the middle of the ear, in the generic one.
   const way=Int16Array.from({length:n},(_,a)=>Math.floor((Math.atan2(e[3*a+1]-mid[1],e[3*a+2]-mid[2])/Math.PI+1)/2*WAYS)%WAYS), rims=[];
   for(let a=0;a<n;a++) if(high(a)>.45) rims.push(a);
@@ -371,13 +371,13 @@ function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
     }
     B.set(best);bent(e,mid,B,u,now);
   }
-  const pw=new Float64Array(M);let share=0,hidden=1;
+  const pw=new Float64Array(M);let share=0,hidden=1,top=1;
   for(let round=0;round<HUGS;round++) {
-    const seen=[], wide=round<3;let under=0,looked=0;const shift=wide ? .2 : 0, about=wide ? .8 : .45;
+    const seen=[], wide=round<3;let under=0,looked=0,high0=0,high1=0;const shift=wide ? .2 : 0, about=wide ? .8 : .45;
     for(const look of looks) {
       const {out,cm}=outline(look,now,T,rims,u,wide ? 1.3 : .7), {c}=look;
       for(const {a,nx,ny,line,from,hid} of out) {
-        looked++;if(hid) {under++;continue;}
+        const up=e[3*a+1]>mid[1]+1.6*u;looked++;if(up) high1++;if(hid) {under++;if(up) high0++;continue;}
         let best=0,where=0;
         for(let q=3;q<line.length-3;q++) {const t=(from+q)/cm, off=(t-shift)/about, s=crossing(line,q)*Math.exp(-off*off);if(s>best) {best=s;where=t;}}
         if(best>.05) seen.push({a,t:where,s:best,d:[0,1,2].map(r=>nx*c.right[r]-ny*c.up[r]),look});
@@ -395,8 +395,8 @@ function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
       powers(e,s.a,mid,u,pw);
       for(let y=0;y<3;y++) for(let c=0;c<m1;c++) {const l=m1*y+c, q=w*pw[c]*s.d[y];g[l]+=q*s.t;for(let z=0;z<3;z++) for(let d=0;d<m1;d++) S[n1*l+m1*z+d]+=q*s.d[z]*pw[d];}
     }
-    if(!(all>0)) return {share:0,hidden:1};
-    hidden=under/looked;
+    if(!(all>0)) return {share:0,hidden:1,top:1};
+    hidden=under/looked;top=high1 ? high0/high1 : 1;
     // Where points were found, or no outline speaks, the ear stays as it was.
     for(let a=0;a<n;a+=7) {powers(e,a,mid,u,pw);const w=(.03+3*held(a))*all*7/n;for(let y=0;y<3;y++) for(let c=0;c<m1;c++) for(let d=0;d<m1;d++) S[n1*(m1*y+c)+m1*y+d]+=w*pw[c]*pw[d];}
     for(let k=0;k<n1;k++) S[(n1+1)*k]+=1e-3*all*(k%m1>3 ? 60 : 1);
@@ -404,7 +404,7 @@ function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
     for(let r=0;r<3;r++) for(let c=0;c<m1;c++) B[M*r+c]+=step[m1*r+c];
     keepFull(B);bent(e,mid,B,u,now);
   }
-  return {share,hidden};
+  return {share,hidden,top};
 }
 
 /** Bends a joined plain head to the points found beside the face. bust: makeBust's, with a face; cloud: merge's; u: a
@@ -518,13 +518,14 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
   const lost=!ears[0] && !ears[1], pointed=ears.slice();
   if(views.length) for(const s of shapes) {
     const now=s.now.slice(),B=s.B?.slice() || Float64Array.from({length:3*M},(_,k)=>k%(M+1)===0 ? 1 : 0), rim=hug(views.filter(v=>s.side ? v.yaw<-28 : v.yaw>28),{...s,now,B,u,lost,held:a=>seen[s.from+a],high:a=>skin(plain[3*(s.from+a)],plain[3*(s.from+a)+1],plain[3*(s.from+a)+2])});
-    if(globalThis.EARLOG) console.log("RIM",s.side,ears[s.side],rim);
     if(rim.share<.2) continue;
+    if(rim.top>.3) {
+      // The edge of the hair passes for the top of an ear that goes on under it: from the lobe up it is given an ordinary height.
+      const span=a=>{let l=Infinity,h=-Infinity;for(let k=1;k<a.length;k+=3) {l=Math.min(l,a[k]);h=Math.max(h,a[k]);}return [l,h];}, [l,h]=span(now),[from,to]=span(s.e), k=1.1*(to-from)/(h-l);
+      if(k>1) for(let a=1;a<now.length;a+=3) now[a]=l+k*(now[a]-l);
+    }
     if(!ears[s.side] && rim.hidden>.33) {if(lost) s.now.set(now);continue;}      // of an ear partly under hair, the rest says where it is, not how large
     s.now.set(now);s.B=B;ears[s.side]=true;for(let a=0;a<half;a++) seen[s.from+a]=Math.max(seen[s.from+a],.8);
-  }
-  if(lost && ears[0]!==ears[1]) {
-    const [s,o]=ears[0] ? [shapes[1],shapes[0]] : [shapes[0],shapes[1]];s.B=o.B.map((v,k)=>(k<M)!==(k%M===0) ? -v : v);bent(s.e,s.mid,s.B,u,s.now);
   }
   // Now that the ears have their place, the skin close to them is looked at as well.
   const bits=[];for(const s of shapes) for(let a=0;a<half;a++) bits.push(s.now[3*a],s.now[3*a+1],s.now[3*a+2]);

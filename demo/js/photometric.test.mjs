@@ -3,9 +3,12 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {hierarchy,refineTo,apply,textureAt,flat,vertexNormals} from "../../web/facefit/surface.js";
+import {hierarchy,neighbours,refineTo,apply,textureAt,flat,vertexNormals} from "../../web/facefit/surface.js";
 import {fitViews,interpolating,subdivide} from "../../web/facefit/fit_geometry.js";
 import {pyramid,refineFace} from "../../web/facefit/photometric.js";
+import {loadKernel} from "../../web/facefit/kernel.js";
+import {readPrior,likeliest,fromOne,laid} from "../../web/facefit/prior.js";
+import {fuse} from "../../web/facefit/fit_texture.js";
 import {reconstruct} from "../../web/facefit/reconstruct.js";
 
 const model=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
@@ -160,4 +163,93 @@ test("one call reconstructs a face from its views and says what it rests on",asy
   assert.ok(messages.some(m=>/皮肤/.test(m)) && stats.milliseconds.total>0);
   const again=await reconstruct({model,weights:null,usePrior:false,size:64,frames});
   assert.deepEqual(again.dense.positions,dense.positions,"the same views give the same face");
+});
+
+const file=name=>readFileSync(new URL("../../web/facefit/"+name,import.meta.url));
+const kernel=await loadKernel(file("kernel.wasm")), bytes=file("face_prior.bin");
+const prior=readPrior(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));
+const furthest=(a,b)=>{let m=0;for(let i=0;i<a.length;i+=3) m=Math.max(m,Math.hypot(a[i]-b[i],a[i+1]-b[i+1],a[i+2]-b[i+2]));return m;};
+const cut=cage=>cage.cams.map(c=>c.frame.crop);
+
+test("the compiled loops and the plain ones find the same face; the learned faces do not stand in the photographs' way",async()=>{
+  const cage=fitViews(model,frames), control=flat(interpolating(cage).positions), start=gap(refineTo(levels,control,0,3));
+  const slow=await refineFace(cage,control,cut(cage)), fast=await refineFace(cage,control,cut(cage),()=>{},{kernel});
+  assert.ok(furthest(slow.positions,fast.positions)<.05,String(furthest(slow.positions,fast.positions)));
+  assert.ok(Math.abs(slow.focal/fast.focal-1)<.005);
+  assert.ok(gap(fast.positions)<.5*start);
+  // This face is no one's: bumps on the template, which no statistics know. It still comes out as photographed.
+  const learned=await refineFace(cage,control,cut(cage),()=>{},{kernel,prior}), bare=await refineFace(cage,control,cut(cage),()=>{},{prior});
+  assert.ok(gap(learned.positions)<.5*start,`${gap(learned.positions)} against ${start}`);
+  // At the folds of the lips the last hair's breadth is open; everywhere else the two agree.
+  const apart=Array.from({length:bare.positions.length/3},(_,i)=>furthest(learned.positions.slice(3*i,3*i+3),bare.positions.slice(3*i,3*i+3))).sort((a,b)=>a-b);
+  assert.ok(apart[Math.floor(.9*apart.length)]<.03 && apart.at(-1)<.25,`${apart[Math.floor(.9*apart.length)]}, at most ${apart.at(-1)}`);
+});
+
+test("the edge of a shadow that stays while the head turns is not taken for a mark on the skin",async()=>{
+  const shaded=frames.map(f=>{
+    const data=f.crop.data.slice();
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++) if(x>W*.56+.12*(y-H/2)) for(let c=0;c<3;c++) data[4*(y*W+x)+c]*=.62;
+    return {...f,crop:{...f.crop,data}};
+  });
+  const cage=fitViews(model,shaded), control=flat(interpolating(cage).positions), refined=await refineFace(cage,control,cut(cage),()=>{},{kernel,prior});
+  assert.equal(refined?.cams.length,frames.length);
+  assert.ok(gap(refined.positions)<.55*gap(refineTo(levels,control,0,3)));
+});
+
+// Someone the statistics know: every component at a value of its own.
+const known=(()=>{
+  const p=Float64Array.from(prior.mean);
+  for(let c=0;c<prior.identity;c++) {const z=.9*gauss();for(let i=0;i<p.length;i++) p[i]+=z*prior.basis[c*p.length+i];}
+  return p;
+})();
+
+test("what no view shows is filled in as faces are, from what the rest of this one says",()=>{
+  const p=refineTo(levels,known,1,2), n=levels[2].n, weight=new Float64Array(n).fill(1), told=p.slice();
+  const hidden=[];for(let i=0;i<n;i++) if(Math.hypot(p[3*i]-p[3*50],p[3*i+1]-p[3*50+1],p[3*i+2]-p[3*50+2])<1.6) {hidden.push(i);weight[i]=0;told[3*i+2]-=.6;}
+  assert.ok(hidden.length>30,String(hidden.length));
+  const like=likeliest(prior,levels,told,weight,neighbours(levels[2]),2,{kernel:null}).at(2);
+  const off=hidden.map(i=>Math.hypot(like[3*i]-p[3*i],like[3*i+1]-p[3*i+1],like[3*i+2]-p[3*i+2]));
+  assert.ok(off.reduce((a,b)=>a+b)/off.length<.15,String(off.reduce((a,b)=>a+b)/off.length));
+});
+
+test("a likely shape is taken over without moving any feature of the face along it",()=>{
+  const p=refineTo(levels,known,1,2), normal=vertexNormals(p,levels[2].triangles), to=p.slice(), ring=neighbours(levels[2]);
+  // The same surface a millimetre further out, but with every vertex slid three millimetres down it.
+  for(let i=0;i<to.length;i+=3) {const n=normal.subarray(i,i+3);for(let k=0;k<3;k++) to[i+k]+=.1*n[k]-.3*((k===1?1:0)-n[1]*n[k]);}
+  const out=laid(p,normal,to,vertexNormals(to,levels[2].triangles),ring), out_=[], along=[];
+  for(let i=0;i<p.length;i+=3) {
+    if(Math.abs(p[i])>5 || Math.abs(p[i+1])>6) continue;
+    const d=[0,1,2].map(k=>out[i+k]-p[i+k]), h=d[0]*normal[i]+d[1]*normal[i+1]+d[2]*normal[i+2];
+    out_.push(h);along.push(Math.hypot(...d.map((v,k)=>v-h*normal[i+k])));
+  }
+  assert.ok(Math.max(...along)<1e-9);
+  out_.sort((a,b)=>a-b);assert.ok(Math.abs(out_[out_.length>>1]-.1)<.03,String(out_[out_.length>>1]));
+});
+
+test("one photograph gives a face with these landmarks, and it says that it is a guess",async()=>{
+  const p=refineTo(levels,known,1,2), d=60, f=1.25*H, place=(x,y,z)=>({x:.5+f*x/(d-z)/W,y:.5-f*y/(d-z)/H});
+  const landmarks=Array.from({length:478},(_,i)=>i<468 ? place(p[3*i],p[3*i+1],p[3*i+2]) : {x:.5,y:.5});
+  const {control,cam}=fromOne(prior,levels,{width:W,height:H,landmarks});
+  assert.ok(cam.error<2,String(cam.error));
+  const got=refineTo(levels,control,1,2), mean=refineTo(levels,Float64Array.from(prior.mean),1,2), spread=q=>{let s=0;for(let i=0;i<q.length;i++) s+=(q[i]-p[i])**2;return Math.sqrt(s/q.length*3);};
+  assert.ok(spread(got)<.75*spread(mean),`${spread(got)} against ${spread(mean)}`);
+  const {stats,dense,texture,hair}=await reconstruct({model,weights:null,frames:[frames[0]],usePrior:false,size:128,prior});
+  assert.deepEqual([stats.single,stats.refined,stats.views,hair],[true,false,1,null]);
+  assert.equal(dense.positions.length,28881);
+  assert.ok(texture.seen.some(Boolean));
+  await assert.rejects(reconstruct({model,weights:null,frames:[frames[0]],usePrior:false,size:64}),/至少需要三张/,"without the statistics one picture says too little");
+  await assert.rejects(reconstruct({model,weights:null,frames:[{...frames[0],landmarks:frames[0].landmarks.map(()=>({x:.5,y:.5}))}],usePrior:false,size:64,prior}));
+});
+
+test("a damaged or foreign file of statistics is refused",()=>{
+  assert.throws(()=>readPrior(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length-1)),/不匹配/);
+  assert.deepEqual([prior.n,prior.identity,prior.count],[levels[1].n,100,116]);
+});
+
+test("the colours can be made elsewhere at the same time, from the same surface",async()=>{
+  const headed=frames.map(f=>({...f,head:{picture:{...f.crop},mask:new Uint8Array(W*H)}}));let asked=0;
+  const {texture}=await reconstruct({model,weights:null,frames:headed,usePrior:false,size:64},()=>{},async(skin,size)=>{asked++;return fuse(skin,size);});
+  const plain=await reconstruct({model,weights:null,frames:headed,usePrior:false,size:64});
+  assert.equal(asked,1);
+  assert.deepEqual(texture.pixels,plain.texture.pixels);
 });

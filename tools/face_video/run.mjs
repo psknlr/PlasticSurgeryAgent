@@ -1,5 +1,5 @@
 // Run the page's own reconstruction on a rendered video, in Node.
-//   node tools/face_video/run.mjs DIR [--stills N] [--fast | --finest] [--look PER_SECOND]
+//   node tools/face_video/run.mjs DIR [--stills N | --one] [--fast | --finest] [--plain] [--look PER_SECOND]
 // DIR holds video.mp4, truth.json (render.py) and landmarks.json (detect.py). Frames are picked by the page's
 // sweep.js, or, with --stills, are the N photographs its guided mode would take. Writes DIR/<method>.json (the mesh)
 // with its hair and head) and DIR/<method>.png (its texture) and prints what it cost. ffmpeg only decodes the frames that are used.
@@ -11,10 +11,12 @@ import {createSweep,DENSE,FAST,FINEST} from "../../web/facefit/sweep.js";
 import {targets} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {reconstruct} from "../../web/facefit/reconstruct.js";
+import {loadKernel} from "../../web/facefit/kernel.js";
+import {readPrior} from "../../web/facefit/prior.js";
 import {spread} from "../../web/facefit/hair.js";
 import {wholeHead} from "../../web/facefit/head.js";
 
-const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},fast:{type:"boolean"},finest:{type:"boolean"},look:{type:"string"}}});
+const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},one:{type:"boolean"},plain:{type:"boolean"},fast:{type:"boolean"},finest:{type:"boolean"},look:{type:"string"}}});
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const model=read(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url));
 const weights=read(new URL("../../web/facefit/shape_prior.json",import.meta.url));
@@ -37,7 +39,8 @@ const views=lm.frames.map((f,i)=>{
   return pose && {i,time:1000*i/fps,...pose,landmarks,width:W,height:H,role:"capture"};
 }).filter(Boolean);
 let picked;
-if(o.stills) {
+if(o.one) picked=[views.reduce((a,b)=>Math.hypot(b.yaw,b.pitch)<Math.hypot(a.yaw,a.pitch) ? b : a)];
+else if(o.stills) {
   picked=[];
   for(const t of targets("quick").slice(0,Number(o.stills))) {
     const far=v=>Math.hypot(v.yaw-t.yaw,v.pitch-t.pitch);
@@ -63,7 +66,7 @@ if(o.stills) {
 }
 const get=decode(picked.map(v=>v.i));
 const frames=picked.map(v=>({...v,crop:cut(get(v.i),faceWindow(v.landmarks,W,H,Infinity))}));
-if(existsSync(dir+"/heads.json") && !o.stills) {        // segment.py has been here: the hair, as the page does it
+if(existsSync(dir+"/heads.json") && !o.stills && !o.one) {        // segment.py has been here: the hair, as the page does it
   const rows=read(dir+"/heads.json"),bin=openSync(dir+"/heads.bin");
   for(const f of spread(frames)) {
     const {at,width,height,x0,y0,scale}=rows[f.i],data=new Uint8Array(4*width*height);
@@ -73,8 +76,11 @@ if(existsSync(dir+"/heads.json") && !o.stills) {        // segment.py has been h
     f.head={picture:{data,width,height,x0,y0,scale},mask};
   }
 }
-const {dense,texture,hair,head,stats}=await reconstruct({model,weights,frames,usePrior:false});
-const name=o.stills?"stills"+o.stills:o.fast?"fast":o.finest?"finest":"video";
+const file=n=>readFileSync(new URL("../../web/facefit/"+n,import.meta.url)), bytes=file("face_prior.bin");
+// As the page's worker calls it; --plain is what a browser without SIMD does, and without the learned faces.
+const more=o.plain ? {} : {kernel:await loadKernel(file("kernel.wasm")),prior:readPrior(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length))};
+const {dense,texture,hair,head,stats}=await reconstruct({model,weights,frames,usePrior:false,...more});
+const name=o.one?"one":o.plain?"plain":o.stills?"stills"+o.stills:o.fast?"fast":o.finest?"finest":"video";
 writeFileSync(`${dir}/${name}.json`,JSON.stringify({positions:dense.positions,triangles:dense.triangles}));
 execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s","1024x1024","-i","-",`${dir}/${name}.png`],{input:Buffer.from(texture.pixels)});
 if(hair) {

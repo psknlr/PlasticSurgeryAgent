@@ -3,7 +3,7 @@
 // the fitted face, together with a plain head and neck that stand in for what the pictures did not measure.
 //
 // Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
-import {clamp,mix,ease,along,head,skin,ear,slope,degrees,HAIRLINE,scalp,inside,thick} from "./head.js?v=true1";
+import {clamp,mix,ease,along,head,skin,ear,slope,degrees,HAIRLINE,scalp,inside,thick} from "./head.js?v=learn1";
 
 const dice=seed=>()=>{                                // mulberry32: the same style every time
   seed=seed+0x6d2b79f5|0;let t=Math.imul(seed^seed>>>15,1|seed);

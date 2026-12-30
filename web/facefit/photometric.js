@@ -5,9 +5,12 @@
 //
 // Camera: x = (right.p+tx)/depth, y = (up.p+ty)/depth, depth = d-view.p, y up; pixels are f*x and f*y from the centre.
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
-import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=true1";
+import {startKernel} from "./kernel.js?v=learn1";
+import {laid,likeliest} from "./prior.js?v=learn1";
+import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=learn1";
 
 const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
+let K=null;                                             // the kernel of the face being refined, if there is one
 const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
 
 // Shading and highlights slide over skin when a head turns under a lamp; pores, hairs and lines stay. Matching sees
@@ -35,6 +38,7 @@ function detail({data,width,height,...rest},r,gain=3) {
 /** What matching needs of a view, from an RGBA crop {data,width,height,x0,y0,scale}: grey detail at three sizes and
  * the colours at half size. (x0,y0) is the crop's corner in the photograph, scale its pixels per photograph pixel. */
 export function pyramid({data,width,height,x0,y0,scale},radius=4) {
+  if(K) return quick({data,width,height,x0,y0,scale},radius);
   const grey=new Uint8Array(width*height);
   for(let i=0,k=0;i<grey.length;i++,k+=4) grey[i]=(77*data[k]+150*data[k+1]+29*data[k+2]+128)>>8;
   const levels=[{data:grey,width,height,x0,y0,scale}];
@@ -44,11 +48,30 @@ export function pyramid({data,width,height,x0,y0,scale},radius=4) {
       half[j]=(from[i]+from[i+1]+from[i+l.width]+from[i+l.width+1]+2)>>2;
     levels.push({data:half,width:w,height:h,x0,y0,scale:l.scale/2});
   }
-  const {width:w,height:h}=levels[1], color=new Uint8Array(3*w*h), row=4*width;
-  for(let y=0,j=0;y<h;y++) for(let x=0,i=2*y*row;x<w;x++,i+=8) for(let c=0;c<3;c++,j++)
-    color[j]=(data[i+c]+data[i+4+c]+data[i+row+c]+data[i+row+4+c]+2)>>2;
   const out=levels.map(l=>detail(l,radius));
-  out.color={...levels[1],data:color};
+  out.color=halved(data,width,levels[1]);
+  return out;
+}
+function halved(data,width,{width:w,height:h,...rest}) {
+  const color=new Uint8Array(3*w*h), row=4*width;
+  for(let y=0,j=0;y<h;y++) for(let x=0,i=2*y*row;x<w;x++,i+=8,j+=3) {
+    color[j]=(data[i]+data[i+4]+data[i+row]+data[i+row+4]+2)>>2;
+    color[j+1]=(data[i+1]+data[i+5]+data[i+row+1]+data[i+row+5]+2)>>2;
+    color[j+2]=(data[i+2]+data[i+6]+data[i+row+2]+data[i+row+6]+2)>>2;
+  }
+  return {width:w,height:h,...rest,data:color};
+}
+// The same by the kernel, the levels staying in its memory: each has `at`, its address, in place of data.
+function quick({data,width,height,x0,y0,scale},radius,gain=3) {
+  const out=[0,1,2].map(k=>({width:width>>k,height:height>>k,x0,y0,scale:scale/2**k}));
+  let size=0;for(const l of out) size+=l.width*l.height;
+  K.array("rgba",Uint8Array,data.length);K.array("greys",Uint8Array,size);K.array("sums",Int32Array,width);
+  for(const l of out) l.at=K.room(l.width*l.height+4);
+  const from=K.array("rgba",Uint8Array,data.length), grey=K.array("greys",Uint8Array,size).byteOffset, sums=K.array("sums",Int32Array,width).byteOffset;
+  from.set(data);
+  K.greys(from.byteOffset,width,height,grey);
+  let at=grey;for(const l of out) {K.detail(at,l.width,l.height,radius,gain,l.at,sums);at+=l.width*l.height;}
+  out.color=halved(data,width,out[1]);
   return out;
 }
 
@@ -64,17 +87,8 @@ const centre=({R,T})=>[0,1,2].map(k=>T[2]*R[6+k]-T[0]*R[k]-T[1]*R[3+k]);
 
 // Which vertices a view sees: facing it and not behind the surface, from a small depth map.
 const Z=192;
-function visibility(cam,p,normal,triangles) {
-  const n=p.length/3, {R,T,f}=cam, C=centre(cam), xs=new Float64Array(n),ys=new Float64Array(n),ds=new Float64Array(n);
-  let l=Infinity,r=-Infinity,b=Infinity,t=-Infinity;
-  for(let i=0,k=0;i<n;i++,k+=3) {
-    const d=T[2]-R[6]*p[k]-R[7]*p[k+1]-R[8]*p[k+2];
-    const x=f*(R[0]*p[k]+R[1]*p[k+1]+R[2]*p[k+2]+T[0])/d, y=f*(R[3]*p[k]+R[4]*p[k+1]+R[5]*p[k+2]+T[1])/d;
-    xs[i]=x;ys[i]=y;ds[i]=d;
-    if(x<l)l=x; if(x>r)r=x; if(y<b)b=y; if(y>t)t=y;
-  }
-  const s=(Z-3)/Math.max(r-l,t-b), depth=new Float32Array(Z*Z).fill(Infinity);
-  for(let i=0;i<n;i++) {xs[i]=(xs[i]-l)*s+1;ys[i]=(ys[i]-b)*s+1;}
+function drawn(xs,ys,ds,triangles) {
+  const depth=new Float32Array(Z*Z).fill(Infinity);
   for(let q=0;q<triangles.length;q+=3) {
     const i=triangles[q],j=triangles[q+1],k=triangles[q+2];
     const ax=xs[i],ay=ys[i],ux=xs[j]-ax,uy=ys[j]-ay,vx=xs[k]-ax,vy=ys[k]-ay, det=ux*vy-vx*uy;
@@ -88,6 +102,20 @@ function visibility(cam,p,normal,triangles) {
       if(d<depth[y*Z+x]) depth[y*Z+x]=d;
     }
   }
+  return depth;
+}
+function visibility(cam,p,normal,triangles) {
+  const n=p.length/3, {R,T,f}=cam, C=centre(cam), xs=new Float64Array(n),ys=new Float64Array(n),ds=new Float64Array(n);
+  let l=Infinity,r=-Infinity,b=Infinity,t=-Infinity;
+  for(let i=0,k=0;i<n;i++,k+=3) {
+    const d=T[2]-R[6]*p[k]-R[7]*p[k+1]-R[8]*p[k+2];
+    const x=f*(R[0]*p[k]+R[1]*p[k+1]+R[2]*p[k+2]+T[0])/d, y=f*(R[3]*p[k]+R[4]*p[k+1]+R[5]*p[k+2]+T[1])/d;
+    xs[i]=x;ys[i]=y;ds[i]=d;
+    if(x<l)l=x; if(x>r)r=x; if(y<b)b=y; if(y>t)t=y;
+  }
+  const s=(Z-3)/Math.max(r-l,t-b);
+  for(let i=0;i<n;i++) {xs[i]=(xs[i]-l)*s+1;ys[i]=(ys[i]-b)*s+1;}
+  const depth=drawn(xs,ys,ds,triangles);
   const cos=new Float32Array(n);
   for(let i=0,k=0;i<n;i++,k+=3) {
     const x=C[0]-p[k],y=C[1]-p[k+1],z=C[2]-p[k+2];
@@ -141,6 +169,15 @@ const wide=new Float64Array(WIDE*WIDE),again=new Float64Array(WIDE*WIDE);
 const T=new Float64Array(AREA),Ga=new Float64Array(AREA),Gb=new Float64Array(AREA),I=new Float64Array(AREA);
 const H=new Float64Array(3);
 function template(img,cams,images,level,friends,x,y,z,e,o) {
+  if(K) {
+    const take=(l,add)=>K.reference(l.at,l.width,l.height,at[0],at[1],at[2],at[3],at[4],at[5],add);
+    if(!take(img,0)) return 0;
+    let n=1;
+    for(const k of friends) {locate(cams[k],images[k][level],x,y,z,e,o);n+=take(images[k][level],1);}
+    const s=K.finish(n);
+    if(s) {const a=K.answer();H[0]=a[0];H[1]=a[1];H[2]=a[2];}
+    return s;
+  }
   if(!sample(img,0,0,WIDE,wide)) return 0;
   if(friends.length) {
     let n=1;
@@ -167,6 +204,23 @@ function template(img,cams,images,level,friends,x,y,z,e,o) {
   return s;
 }
 
+// A view's patch, moved by a and b samples from at[], against the template: its contrast (below 0 when it leaves the
+// picture), with the slopes along both directions and the squared difference in found.
+const found=new Float64Array(3);
+function probe(img,a,b) {
+  if(K) {
+    const s=K.probe(img.at,img.width,img.height,at[0]+a*at[2]+b*at[3],at[1]+a*at[4]+b*at[5],at[2],at[3],at[4],at[5]), r=K.answer();
+    found[0]=r[0];found[1]=r[1];found[2]=r[2];
+    return s;
+  }
+  if(!sample(img,a,b,SIDE,I)) return -1;
+  const s=normalise(I);
+  let ga=0,gb=0,err=0;
+  for(let q=0;q<AREA;q++) {const r=T[q]-I[q];ga+=Ga[q]*r;gb+=Gb[q]*r;err+=r*r;}
+  found[0]=ga;found[1]=gb;found[2]=err;
+  return s;
+}
+
 // A patch sample is a pixel and a quarter of the level being matched, in template units.
 const sampling=(cams,images,level)=>1.25*cams.reduce((s,c,k)=>s+c.T[2]/c.f/images[k][level].scale,0)/cams.length;
 // Tangent frames, scaled to one patch sample.
@@ -183,18 +237,19 @@ function frames(normal,step) {
 
 // For each vertex its most frontal view, the views to compare with it (near enough to look alike, far enough apart
 // to show depth), and its friends: views so near that they only serve to clean its patch.
-function partners(cams,seen,p,i,limit) {
+function partners(cams,seen,p,i,limit,even=null) {
   let ref=-1,best=.35;
-  for(let k=0;k<cams.length;k++) if(seen[k][i]>best) {best=seen[k][i];ref=k;}
+  for(let k=0;k<cams.length;k++) if(seen[k][i]>.35) {const v=even ? seen[k][i]*even[k][i] : seen[k][i];if(v>best || ref<0) {best=v;ref=k;}}
   if(ref<0) return null;
-  const dir=k=>{const c=cams[k].centre,x=c[0]-p[3*i],y=c[1]-p[3*i+1],z=c[2]-p[3*i+2],n=Math.hypot(x,y,z);return [x/n,y/n,z/n];};
+  const x=p[3*i],y=p[3*i+1],z=p[3*i+2], dir=k=>{const c=cams[k].centre,u=c[0]-x,v=c[1]-y,w=c[2]-z,n=Math.sqrt(u*u+v*v+w*w);return [u/n,v/n,w/n];};
   const a=dir(ref), list=[], near=[];
   for(let k=0;k<cams.length;k++) {
-    if(k===ref || seen[k][i]<.3) continue;
+    const s=seen[k][i];
+    if(k===ref || s<.3) continue;
     const b=dir(k), cos=a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-    if(cos>CLOSE && seen[k][i]>=.35) near.push([-cos,k]);
+    if(cos>CLOSE && s>=.35) near.push([-cos,k]);
     if(cos<.7) continue;
-    list.push([Math.abs(Math.acos(Math.min(1,cos))-.32)-.2*seen[k][i],k,b]);
+    list.push([Math.abs(Math.acos(Math.min(1,cos))-.32)-.2*s,k,b]);
   }
   list.sort((x,y)=>x[0]-y[0]);
   near.sort((x,y)=>x[0]-y[0]);
@@ -216,12 +271,12 @@ function partners(cams,seen,p,i,limit) {
 
 // Match every candidate vertex between views and return tracks: observations in pixels from the image centre
 // with 2 x 2 information matrices.
-function match(cams,images,level,p,normal,seen,{limit,reach,least,count,stride}) {
+function match(cams,images,level,p,normal,seen,{limit,reach,least,count,stride,from=0,even=null}) {
   const spacing=sampling(cams,images,level);
   const e=frames(normal,spacing);
   const ids=[],start=[0],cam=[],U=[],V=[],W=[];
-  for(let i=0;i<count;i+=stride) {
-    const pair=partners(cams,seen,p,i,limit);
+  for(let i=from;i<count;i+=stride) {
+    const pair=partners(cams,seen,p,i,limit,even);
     if(!pair || pair.others.length<2) continue;
     const {ref,others,friends}=pair, x=p[3*i],y=p[3*i+1],z=p[3*i+2];
     locate(cams[ref],images[ref][level],x,y,z,e,6*i);
@@ -235,9 +290,8 @@ function match(cams,images,level,p,normal,seen,{limit,reach,least,count,stride})
       locate(cams[k],img,x,y,z,e,6*i);
       let a=0,b=0,ncc=-1,err=0,ok=false;
       for(let it=0;it<12;it++) {
-        if(!sample(img,a,b,SIDE,I) || normalise(I)<3) {ok=false;break;}
-        let ga=0,gb=0;err=0;
-        for(let q=0;q<AREA;q++) {const r=T[q]-I[q];ga+=Ga[q]*r;gb+=Gb[q]*r;err+=r*r;}
+        if(probe(img,a,b)<3) {ok=false;break;}
+        const ga=found[0],gb=found[1];err=found[2];
         ncc=1-err/2;
         let sa=(H[2]*ga-H[1]*gb)/det,sb=(H[0]*gb-H[1]*ga)/det;
         const size=Math.hypot(sa,sb);
@@ -255,7 +309,8 @@ function match(cams,images,level,p,normal,seen,{limit,reach,least,count,stride})
       const xy=(ua*va*c0+(ua*vb+ub*va)*c1+ub*vb*c2)/s/s, dd=xx*yy-xy*xy;
       cam.push(k);
       U.push((u+a*ua+b*ub+.5)/s+img.x0-cams[k].cx);V.push(cams[k].cy-(v+a*va+b*vb+.5)/s-img.y0);
-      W.push(yy/dd,xy/dd,xx/dd);                     // y points up here, hence the sign of the mixed term
+      const sure=even ? even[k][i]*even[ref][i] : 1;
+      W.push(sure*yy/dd,sure*xy/dd,sure*xx/dd);                     // y points up here, hence the sign of the mixed term
     }
     if(cam.length-first<2) {cam.length=U.length=V.length=first;W.length=3*first;continue;}
     const img=images[ref][level], w=(img.scale/.12)**2;
@@ -266,6 +321,13 @@ function match(cams,images,level,p,normal,seen,{limit,reach,least,count,stride})
 }
 
 function cholesky(A,b,n) {
+  if(K) {
+    // A is the kernel's own "matrix" already.
+    K.array("vector",Float64Array,n).set(b);
+    if(!K.cholesky(A.byteOffset,K.array("vector",Float64Array,n).byteOffset,n)) return null;
+    b.set(K.array("vector",Float64Array,n));
+    return b;
+  }
   for(let j=0;j<n;j++) {
     let d=A[j*n+j];
     for(let k=0;k<j;k++) d-=A[j*n+k]**2;
@@ -301,16 +363,19 @@ function adjust(cams,X,track,rounds) {
     out[0]=u;out[1]=v;out[2]=dep;out[3]=eu;out[4]=ev;out[5]=e;
     return e;
   }
-  const o6=new Float64Array(6), K=9;                  // K: squared Mahalanobis distance where doubt begins
+  const o6=new Float64Array(6), doubt=9;              // doubt: squared Mahalanobis distance where doubt begins
   const total=(cs,x)=>{
     let sum=0;
-    for(let j=0;j<m;j++) for(let o=start[j];o<start[j+1];o++) sum+=K*Math.log1p(residual(cs[cam[o]],x[3*j],x[3*j+1],x[3*j+2],o,o6)/K);
+    for(let j=0;j<m;j++) for(let o=start[j];o<start[j+1];o++) sum+=doubt*Math.log1p(residual(cs[cam[o]],x[3*j],x[3*j+1],x[3*j+2],o,o6)/doubt);
     return sum;
   };
   let cost=total(cams,X), damping=1e-3;
   const longest=start.reduce((a,s,i)=>i?Math.max(a,s-start[i-1]):0,0);
-  const E=new Float64Array(18*longest),Ef=new Float64Array(3),EC=new Float64Array(18*longest);
-  const S=new Float64Array(N*N),g=new Float64Array(N),Ci=new Float64Array(6*m),gp=new Float64Array(3*m);
+  // The kernel works on arrays inside its memory: ask for all of them, and only then take hold of any, since making room moves them.
+  const sizes=[["vector",Float64Array,N],["matrix",Float64Array,N*N],["points",Float64Array,18*longest],["solved",Float64Array,18*longest],["which",Int32Array,longest]];
+  if(K) for(const a of sizes) K.array(...a);
+  const [,S,E,EC,which]=sizes.map(([name,Type,n])=>K ? K.array(name,Type,n) : new Type(n));
+  const Ef=new Float64Array(3),g=new Float64Array(N),Ci=new Float64Array(6*m),gp=new Float64Array(3*m);
   const ju=new Float64Array(6),jv=new Float64Array(6),pu=new Float64Array(3),pv=new Float64Array(3);
   const Es=Array(m);
   for(let round=0;round<rounds;round++) {
@@ -321,7 +386,7 @@ function adjust(cams,X,track,rounds) {
       let c0=0,c1=0,c2=0,c3=0,c4=0,c5=0,b0=0,b1=0,b2=0;
       Ef.fill(0);
       for(let o=start[j],s=0;o<start[j+1];o++,s+=18) {
-        const c=cams[cam[o]],{R,T,f}=c, e2=residual(c,x,y,z,o,o6), u=o6[0],v=o6[1],dep=o6[2],eu=o6[3],ev=o6[4], w=1/(1+e2/K);
+        const c=cams[cam[o]],{R,T,f}=c, e2=residual(c,x,y,z,o,o6), u=o6[0],v=o6[1],dep=o6[2],eu=o6[3],ev=o6[4], w=1/(1+e2/doubt);
         const a=w*W[3*o],b=w*W[3*o+1],d=w*W[3*o+2], q=f/dep, X0=u*dep-T[0],Y0=v*dep-T[1],Z0=T[2]-dep;
         // Rows of d(u,v)/d(rotation, translation) and d(u,v)/d(point)
         ju[0]=q*u*Y0;ju[1]=q*(Z0-u*X0);ju[2]=-q*Y0;ju[3]=q;ju[5]=q*u;
@@ -354,11 +419,15 @@ function adjust(cams,X,track,rounds) {
         const a=E[3*r],b=E[3*r+1],d=E[3*r+2];
         EC[3*r]=a*k0+b*k1+d*k2;EC[3*r+1]=a*k1+b*k3+d*k4;EC[3*r+2]=a*k2+b*k4+d*k5;
       }
+      if(K) {
+        for(let s=0;s<count;s++) which[s]=cam[start[j]+s];
+        K.eliminate(S.byteOffset,N,E.byteOffset,EC.byteOffset,which.byteOffset,count);
+      }
       for(let s=0;s<count;s++) {
         const A=6*cam[start[j]+s];
         for(let r=0;r<6;r++) {
           const i=3*(6*s+r), a=EC[i],b=EC[i+1],d=EC[i+2], row=(A+r)*N;
-          for(let t=0;t<count;t++) {
+          if(!K) for(let t=0;t<count;t++) {
             const B=6*cam[start[j]+t];
             if(B>A) continue;
             for(let q=0,k=18*t;q<6;q++,k+=3) S[row+B+q]-=a*E[k]+b*E[k+1]+d*E[k+2];
@@ -436,14 +505,14 @@ const fair=(p,ring)=>{
 };
 
 // One depth per vertex along its reference ray, from all its views at once.
-function sweep(cams,images,level,p,normal,seen,limit,least,noise,found=null) {
+function sweep(cams,images,level,p,normal,seen,limit,least,noise,before=null,even=null) {
   const n=p.length/3, spacing=sampling(cams,images,level);
-  const e=frames(normal,spacing), {offset,weight,sure}=found||{offset:new Float64Array(n),weight:new Float64Array(n),sure:new Float64Array(n)};
+  const e=frames(normal,spacing), {offset,weight,sure}=before||{offset:new Float64Array(n),weight:new Float64Array(n),sure:new Float64Array(n)};
   noise*=2**level;
   const reach=5*spacing, slot=Array.from({length:limit},()=>new Float64Array(8));
   for(let i=0;i<n;i++) {
     if(weight[i]) continue;
-    const pair=partners(cams,seen,p,i,limit);
+    const pair=partners(cams,seen,p,i,limit,even);
     if(!pair || pair.others.length<2) continue;
     const {ref,others,friends}=pair, c=cams[ref].centre, x=p[3*i],y=p[3*i+1],z=p[3*i+2];
     locate(cams[ref],images[ref][level],x,y,z,e,6*i);
@@ -463,12 +532,11 @@ function sweep(cams,images,level,p,normal,seen,limit,least,noise,found=null) {
       for(let s=0;s<others.length;s++) {
         at.set(slot[s].subarray(0,6));
         const qa=slot[s][6],qb=slot[s][7];
-        if(!sample(images[others[s]][level],h*qa,h*qb,SIDE,I) || normalise(I)<3) continue;
-        tried++;let g=0,err=0;
-        for(let q=0;q<AREA;q++) {const r=T[q]-I[q];g+=(Ga[q]*qa+Gb[q]*qb)*r;err+=r*r;}
+        if(probe(images[others[s]][level],h*qa,h*qb)<3) continue;
+        tried++;const g=qa*found[0]+qb*found[1],err=found[2];
         const ncc=1-err/2;
         if(ncc<bar) continue;
-        const w=1/(.04+err), hh=qa*qa*H[0]+2*qa*qb*H[1]+qb*qb*H[2];
+        const w=(even ? even[others[s]][i] : 1)/(.04+err), hh=qa*qa*H[0]+2*qa*qb*H[1]+qb*qb*H[2];
         num+=w*g;den+=w*hh;used++;left+=err;
       }
       // Two views must look alike to be believed. In a grainy film none do, but a dozen that agree on one depth say as much.
@@ -493,13 +561,24 @@ function sweep(cams,images,level,p,normal,seen,limit,least,noise,found=null) {
 // Occlusion is tested against the mesh one level coarser, whose vertices are the first of the finer one's.
 function look(cams,p,normal,triangles) {
   for(const c of cams) c.centre=centre(c);
-  return cams.map(c=>visibility(c,p,normal,triangles));
+  if(!K) return cams.map(c=>visibility(c,p,normal,triangles));
+  const n=p.length/3, held=[["points of the mesh",p,Float64Array],["normals",normal,Float64Array],["triangles",triangles,Uint32Array]];
+  for(const [name,v,Type] of held) K.array(name,Type,v.length);
+  for(const [name,,k,Type] of [["camera",0,16,Float64Array],["grid",0,Z*Z,Float32Array],["places",0,3*n,Float64Array],["cosine",0,n,Float32Array]]) K.array(name,Type,k);
+  const [P,N,F]=held.map(([name,v,Type])=>{const a=K.array(name,Type,v.length);a.set(v);return a.byteOffset;});
+  const lens=K.array("camera",Float64Array,16), grid=K.array("grid",Float32Array,Z*Z), places=K.array("places",Float64Array,3*n), cos=K.array("cosine",Float32Array,n);
+  return cams.map(c=>{
+    lens.set([...c.R,...c.T,c.f,...c.centre]);
+    K.see(P,N,n,F,triangles.length,lens.byteOffset,grid.byteOffset,Z,places.byteOffset,cos.byteOffset);
+    return cos.slice();
+  });
 }
 
 // The profile. Seen from the side, forehead, nose, lips and chin end against the background, and that line owes
 // nothing to skin texture or to highlights, which sit behind a shiny curved nose tip and would pull it in. Where the
 // surface turns away from a side view with nothing behind it, look for the image edge along its normal.
-function profile(cams,images,p,normal,reach,strip,turnedBy) {
+const light=v=>230*((v/255+.055)/1.055)**2.4;         // a blurred edge lies in its middle in light, not in the picture's values
+function profile(cams,images,p,normal,reach,strip,turnedBy,ring) {
   const n=p.length/3, found=Array.from({length:n},()=>[]);
   cams.forEach((cam,k)=>{
     const {R,T,f,cx,cy}=cam, side=R[2], up=R[5];
@@ -522,7 +601,18 @@ function profile(cams,images,p,normal,reach,strip,turnedBy) {
       if(Math.abs(p[q])>strip) continue;
       const a=C[0]-p[q],b=C[1]-p[q+1],c=C[2]-p[q+2], nx=normal[q],ny=normal[q+1],nz=normal[q+2];
       const dist=Math.hypot(a,b,c);
-      if(Math.abs(a*nx+b*ny+c*nz)>.17*dist) continue;
+      const lean=(a*nx+b*ny+c*nz)/dist;
+      if(Math.abs(lean)>.17) continue;
+      // The outline is not this vertex but the place beyond it where the surface has turned away altogether: how far that
+      // stands out follows from how fast it curves along the line of sight.
+      const vx=a/dist-lean*nx,vy=b/dist-lean*ny,vz=c/dist-lean*nz;
+      let turn=0,way=0;
+      for(let r=ring.start[i];r<ring.start[i+1];r++) {
+        const j=3*ring.index[r], s=(p[j]-p[q])*vx+(p[j+1]-p[q+1])*vy+(p[j+2]-p[q+2])*vz;
+        turn+=s*((normal[j]-nx)*vx+(normal[j+1]-ny)*vy+(normal[j+2]-nz)*vz);way+=s*s;
+      }
+      const past=lean*lean/2*way/turn;
+      if(!(turn>.05*way && past<.1)) continue;
       let mx=R[0]*nx+R[1]*ny+R[2]*nz, my=-(R[3]*nx+R[4]*ny+R[5]*nz);const l=Math.hypot(mx,my);
       mx/=l;my/=l;
       if(mx*side-my*up<.35) continue;
@@ -543,7 +633,7 @@ function profile(cams,images,p,normal,reach,strip,turnedBy) {
           r+=mix(0);g+=mix(1);l+=mix(2);
         }
         if(!ok) break;
-        line[3*j]=r/3;line[3*j+1]=g/3;line[3*j+2]=l/3;
+        line[3*j]=light(r/3);line[3*j+1]=light(g/3);line[3*j+2]=light(l/3);
       }
       if(!ok) continue;
       const step=(j,c)=>line[3*j+3+c]+line[3*j+6+c]-line[3*j-3+c]-line[3*j-6+c];
@@ -554,9 +644,9 @@ function profile(cams,images,p,normal,reach,strip,turnedBy) {
         if(g>best) {best=g;where=j;}
       }
       mean=(mean-best)/(count-5);
-      if(best<9 || best<2.2*mean || where<4 || where>count-5) continue;
+      if(best<5 || best<2.2*mean || where<4 || where>count-5) continue;
       const g0=edge(where-1),g1=edge(where+1), sub=(g0-g1)/(2*(g0-2*best+g1)||1);
-      found[i].push((where+sub-reach-3)/s*dist/f);
+      found[i].push((where+sub-reach-3)/s*dist/f-past);
     }
   });
   const offset=new Float64Array(n),weight=new Float64Array(n);
@@ -565,7 +655,7 @@ function profile(cams,images,p,normal,reach,strip,turnedBy) {
     v.sort((a,b)=>a-b);
     const m=v[v.length>>1], near=v.filter(x=>Math.abs(x-m)<.08);
     if(near.length<v.length/2) return;
-    offset[i]=near.reduce((a,b)=>a+b,0)/near.length;weight[i]=Math.min(1,.35*near.length);
+    offset[i]=near.reduce((a,b)=>a+b,0)/near.length;weight[i]=.3*Math.min(1,.35*near.length);
   });
   return {offset,weight};
 }
@@ -583,13 +673,69 @@ function landmarkShift(cams,p,normal) {
   return all.sort((a,b)=>a-b)[all.length>>1];
 }
 
+// What of a view is light and not skin. A vertex keeps its colour while the head turns; what changes from view to view is
+// the light on it, and where that changes from one vertex to the next within one view there is the edge of a shadow or
+// of a highlight, which slides over the skin and would be matched as if it were a mark on it. For each view and vertex:
+// how far it can be trusted, 1 in even light. Colours are read at half size.
+const EDGE=.05;                                        // of a tone, from a vertex to the next: half trusted
+const LINEAR=Float32Array.from({length:256},(_,i)=>{const v=i/255;return v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4;});
+function evenness(cams,images,p,seen,ring,far) {
+  const n=p.length/3, m=cams.length, tone=cams.map(()=>new Float32Array(n));    // 0: not seen
+  for(let k=0;k<m;k++) {
+    const {R,T,f,cx,cy}=cams[k], {data,width,height,scale,x0,y0}=images[k].color, out=tone[k], cos=seen[k];
+    for(let i=0,q=0;i<n;i++,q+=3) {
+      if(!(cos[i]>.25)) continue;
+      const d=T[2]-R[6]*p[q]-R[7]*p[q+1]-R[8]*p[q+2];
+      const a=Math.floor((cx+f*(R[0]*p[q]+R[1]*p[q+1]+R[2]*p[q+2]+T[0])/d-x0)*scale);
+      const b=Math.floor((cy-f*(R[3]*p[q]+R[4]*p[q+1]+R[5]*p[q+2]+T[1])/d-y0)*scale);
+      if(a<1 || b<1 || a>=width-1 || b>=height-1) continue;
+      let sum=0;
+      for(let v=-1,o=3*((b-1)*width+a-1);v<=1;v++,o+=3*width-9) for(let u=0;u<3;u++,o+=3) sum+=.35*LINEAR[data[o]]+.65*LINEAR[data[o+1]];
+      out[i]=Math.log(sum/9+.004) || 1e-6;
+    }
+  }
+  // Per vertex its own tone, the middle of all views', and per view its exposure. Some forty views say what the middle is.
+  const list=new Float32Array(m), exposure=new Float32Array(m), own=new Float32Array(n), step=Math.max(1,Math.floor(m/40));
+  const middle=()=>{
+    for(let i=0;i<n;i++) {
+      let c=0;for(let k=i%step;k<m;k+=step) {const v=tone[k][i];if(v) list[c++]=v-exposure[k];}
+      own[i]=c ? list.subarray(0,c).sort()[c>>1] : 0;
+    }
+  };
+  middle();
+  const spare=new Float32Array(n);
+  for(let k=0;k<m;k++) {
+    const t=tone[k];let c=0;
+    for(let i=0;i<n;i+=3) if(t[i] && own[i]) spare[c++]=t[i]-own[i];
+    exposure[k]=c ? spare.subarray(0,c).sort()[c>>1] : 0;
+  }
+  middle();
+  const {start,index}=ring;
+  return tone.map(t=>{
+    let edge=new Float32Array(n), next=new Float32Array(n);
+    for(let i=0;i<n;i++) {
+      if(!t[i]) continue;
+      const here=t[i]-own[i];
+      let s=0,c=0;
+      for(let q=start[i];q<start[i+1];q++) {const j=index[q];if(t[j]) {const e=t[j]-own[j]-here;s+=e*e;c++;}}
+      edge[i]=c ? s/c : 0;
+    }
+    for(let r=0;r<far;r++) {
+      for(let i=0;i<n;i++) {let e=edge[i];for(let q=start[i];q<start[i+1];q++) {const v=.8*edge[index[q]];if(v>e) e=v;}next[i]=e;}
+      [edge,next]=[next,edge];
+    }
+    for(let i=0;i<n;i++) edge[i]=1/(1+edge[i]/EDGE**2);
+    return edge;
+  });
+}
+
 // Coarse to fine: the pyramid level matched in each round, the mesh level moved and how stiff it is. Tuned on four of the
 // eight rendered videos of tools/face_video; the other four only report.
 const ROUNDS=[[2,1,3],[1,1,1.5],[0,1,1.5],[0,2,3],[0,2,3]], NOISE=.02, CROWD=100, FAIR=60;
 const PARTNERS=cams=>cams.length>CROWD ? 40 : 24;
 const MANY=12, FRIENDS=8, CLOSE=Math.cos(12*Math.PI/180), APART=Math.cos(4*Math.PI/180);
 
-const FEW=40;                                          // points that hold a view well
+const FEW=40, LEAST=10;                                         // points that hold a view well
 // Two sets of tracks as one. A point found in both counts as two: each brings its own certainty.
 function together(a,b) {
   const shift=a.cam.length;
@@ -600,16 +746,19 @@ function together(a,b) {
  * axes, since the adjustment leaves position, turn and size free. Null when too little of the skin can be matched. */
 function settle(cams,images,level,p,levels,fine,first) {
   const normal=vertexNormals(p,levels[fine].triangles), seen=look(cams,p,normal,levels[1].triangles);
-  const at=l=>match(cams,images,l,p,normal,seen,{limit:PARTNERS(cams),reach:l?5:4,least:first?.7:.8, count:levels[1].n,
-    stride:cams.length>40?2:1});
+  const even=first ? null : evenness(cams,images,p,seen,neighbours(levels[fine]),level);
+  const stride=cams.length>40 ? 2 : 1;
+  const at=(l,from=0)=>match(cams,images,l,p,normal,seen,{limit:PARTNERS(cams),reach:l?5:4,least:first||from?.7:.8,count:levels[1].n,stride,from,even});
   const held=t=>{const n=new Uint32Array(cams.length);t.cam.forEach(k=>n[k]++);return n;};
   let track=at(level), per=held(track);
   // A grainy or soft view shows nothing fine, yet it is not a bad one: what the next coarser size finds in it holds it as well.
   for(let l=level+1;l<3 && per.some(v=>v<FEW);l++) {track=together(track,at(l));per=held(track);}
+  // Nor is one from far to the side, which shares little with the others: the vertices left out so far may hold it.
+  if(stride>1 && per.some(v=>v<FEW/2)) {track=together(track,at(level,1));per=held(track);}
   const m=track.ids.length;
   if(m<120) return null;
-  if(per.some(v=>v<15)) {                            // smeared or badly placed views: go on without them
-    const good=per.reduce((n,v)=>n+(v>=15),0), fit=k=>per[k]>=15;
+  if(per.some(v=>v<LEAST)) {                            // smeared or badly placed views: go on without them
+    const good=per.reduce((n,v)=>n+(v>=LEAST),0), fit=k=>per[k]>=LEAST;
     if(good<cams.length && good>=Math.max(3,.6*cams.length))
       return settle(cams.filter((_,k)=>fit(k)),images.filter((_,k)=>fit(k)),level,p,levels,fine,first);
     return null;
@@ -629,44 +778,50 @@ function settle(cams,images,level,p,levels,fine,first) {
   return {cams:next.map(c=>moveCamera(c,S)),images};
 }
 
-const HOLLOW=[193,122,196,174,217,198,126,142,129,244,245,188,417,351,419,399,437,420,355,371,358,464,465,412];
 /** One round's surface: the profile first, then each vertex's depth, and the smoothest surface that meets both. */
-function reshape(cams,images,level,p,rest,levels,fine,stiffness,least) {
+function reshape(cams,images,level,p,rest,levels,fine,stiffness,least,prior) {
   const mesh=levels[fine], ring=neighbours(mesh), along=(a,b,n,i)=>
     (a[3*i]-b[3*i])*n[3*i]+(a[3*i+1]-b[3*i+1])*n[3*i+1]+(a[3*i+2]-b[3*i+2])*n[3*i+2];
   for(const c of cams) c.centre=centre(c);
-  const outline=profile(cams,images,p,vertexNormals(p,mesh.triangles),[8,14,20][level],1.6,.75);
+  const outline=profile(cams,images,p,vertexNormals(p,mesh.triangles),[8,14,20][level],1.6,.75,ring);
   const start=p;
   p=follow(p,p,vertexNormals(p,mesh.triangles),outline.offset,outline.weight,ring,10,.1*2**level);
   const normal=vertexNormals(p,mesh.triangles), seen=look(cams,p,normal,levels[1].triangles);
   // Smooth skin shows nothing fine: what one level cannot place, the next coarser one tries.
   let found=null;
-  for(let l=level;l<3;l++) found=sweep(cams,images,l,p,normal,seen,PARTNERS(cams),least-.05*(l-level),NOISE,found);
+  const even=evenness(cams,images,p,seen,ring,level);
+  for(let l=level;l<3;l++) found=sweep(cams,images,l,p,normal,seen,PARTNERS(cams),least-.05*(l-level),NOISE,found,even);
   const {offset,weight,sure}=found;
-  // Beside the nose shadows and highlights have edges that slide with the lamp and agree on a depth where no skin is. The
-  // template knows that hollow to be smooth: it is trusted more there.
-  const zone=[...HOLLOW].map(k=>[p[3*k],p[3*k+1],p[3*k+2]]);
-  if(level<2) for(let i=0;i<weight.length;i++) {
-    let near=9;for(const [x,y,z] of zone) near=Math.min(near,(p[3*i]-x)**2+(p[3*i+1]-y)**2+(p[3*i+2]-z)**2);
-    weight[i]*=1-.95*Math.exp(-near/.5);
-  }
   for(let i=0;i<weight.length;i++) if(outline.weight[i]) {
     const left=outline.offset[i]-along(p,start,normal,i), w=2*outline.weight[i];
     offset[i]=(weight[i]*offset[i]+w*left)/(weight[i]+w);weight[i]+=w;sure[i]+=w;
   }
-  return {p:follow(p,rest,normal,offset,weight,ring,stiffness,3*NOISE*2**level),weight:sure};
+  // The surface so far says what kind of face this is; the likeliest one of that kind then takes the template's place.
+  let next=follow(p,rest,normal,offset,weight,ring,stiffness,3*NOISE*2**level);
+  const kin=prior && likeliest(prior,levels,next,weight,ring,fine,{kernel:K});
+  let like=null;
+  if(kin) {
+    const to=kin.at(3);
+    like=laid(next,vertexNormals(next,mesh.triangles),to,vertexNormals(to,levels[3].triangles),neighbours(levels[3]));
+    next=follow(p,like,normal,offset,weight,ring,1.5*stiffness,3*NOISE*2**level);
+  }
+  return {p:next,weight:sure,like};
 }
 
 /** Refine a landmark fit against its views' crops (one pyramid per camera of the fit). `control` is the flat control
  * cage that draws the fitted surface. Resolves to {positions (level 3, flat), cams, focal (of the long side),
  * supported (share of the surface with evidence), medianReprojectionPx (of the landmarks)}, or to null when the
  * photographs show too little or the answer is not one a face and a camera can give. */
-export async function refineFace(cage,control,images,progress=()=>{}) {
+export async function refineFace(cage,control,images,progress=()=>{},{prior=null,kernel=null}={}) {
+  K=startKernel(kernel);
+  try {return await refine(cage,control,images.map(v=>v.color ? v : pyramid(v)),progress,prior);} finally {K=null;}
+}
+async function refine(cage,control,images,progress,prior) {
   const levels=hierarchy(cage.triangles), rest=[control];
   for(let k=1;k<=3;k++) rest.push(refineTo(levels,rest[k-1],k-1,k));
-  let cams=cage.cams.map(c=>({...camera(c),of:c})), fine=ROUNDS[0][1], p=rest[fine], weight;
+  let cams=cage.cams.map(c=>({...camera(c),of:c})), fine=ROUNDS[0][1], p=rest[fine], weight, like=null;
   for(const [round,[level,next,stiffness]] of ROUNDS.entries()) {
-    p=refineTo(levels,p,fine,next);fine=next;
+    p=refineTo(levels,p,fine,next);like&&=refineTo(levels,like,fine,next);fine=next;
     progress(round/ROUNDS.length);
     await pause();
     const settled=settle(cams,images,level,p,levels,fine,round===0);
@@ -675,7 +830,9 @@ export async function refineFace(cage,control,images,progress=()=>{}) {
       break;                                         // too soft for the finest match: keep what the coarser ones found
     }
     ({cams,images}=settled);
-    ({p,weight}=reshape(cams,images,level,p,rest[fine],levels,fine,stiffness,round===0?.6:.75));
+    ({p,weight,like}=reshape(cams,images,level,p,like ?? rest[fine],levels,fine,stiffness,round===0?.6:.75,prior));
+    // Early on, start the next round from the likeliest face itself: a dent once made would be matched from its bottom.
+    if(like && round<3) p=like;
   }
   p=fair(refineTo(levels,p,fine,3),neighbours(levels[3]));
   // A match gone wrong must not pass for a face: the lens has to be one a camera can have, the surface near the
@@ -684,8 +841,10 @@ export async function refineFace(cage,control,images,progress=()=>{}) {
   let furthest=0;
   for(let i=0;i<p.length;i+=3) furthest=Math.max(furthest,Math.hypot(p[i]-from[i],p[i+1]-from[i+1],p[i+2]-from[i+2]));
   const shift=landmarkShift(cams,p,vertexNormals(p,levels[3].triangles));
-  if(!(focal>.45 && focal<3 && furthest<1.8 && shift<2.5*cage.medianReprojectionPx+.004*long)) return null;
+  if(!(focal>.45 && focal<3 && furthest<(prior?2.4:1.8) && shift<2.5*cage.medianReprojectionPx+.004*long)) return null;
   for(const c of cams) c.centre=centre(c);
   return {positions:p,cams:cams.map(c=>described(c,c.of)),focal,
     supported:weight.reduce((s,w)=>s+(w>.1),0)/weight.length,medianReprojectionPx:shift};
 }
+
+export const visibilityOf=visibility;

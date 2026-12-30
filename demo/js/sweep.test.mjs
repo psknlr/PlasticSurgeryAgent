@@ -149,6 +149,7 @@ function panel(t,{views=turn(),fail,facing}={}) {
         if(fail==="wait") {await gate;if(!live()) return null;}
         return sweep;
       },
+      async readPhoto() {log.photo=true;return {...view(0,0),crop:{}};},
       async readVideo(file,estimator,{onLook,stopped,plan}) {
         log.plan=plan;onLook(.5,sweepOf(views).state());
         if(fail==="file") throw Error("无法读取这段视频。");
@@ -194,6 +195,27 @@ test("too little turning is said in terms of what to do, and nothing is built",a
   assert.equal(el.sweepNotice.hidden,false);
   assert.match(el.sweepNotice.textContent,/右转/);
   assert.equal(el.sweepRecord.disabled,false);
+});
+
+test("a photograph is one view, built as a guess, and goes nowhere near the frame picking",async t=>{
+  const {el,log,choose}=panel(t);
+  choose({size:1e6,type:"image/jpeg"});await flush();
+  assert.equal(log.photo,true);
+  assert.deepEqual(log.built.map(f=>f.length),[1]);
+  assert.equal(log.shown[0][1],"");
+  assert.equal(log.busy.at(-1),false);
+});
+
+test("a turn so slow that every place fills early still ends with both sides and both tilts",()=>{
+  for(const plan of [DENSE,FINEST]) for(const phase of [-1,1]) for(const wide of [61,73]) for(const frames of [300,840]) {
+    const sweep=createSweep(plan);
+    for(let i=0;i<frames;i++) {
+      const s=i/frames, yaw=s<.8 ? phase*wide*Math.sin(2*Math.PI*s/.8) : 0, pitch=s<.8 ? 0 : 15*Math.sin(2*Math.PI*(s-.8)/.2);
+      sweep.offer({...view(yaw,pitch),time:1000*i/15});
+    }
+    const state=sweep.state();
+    assert.ok(state.ready && !state.next && sweep.frames().length<=plan.most,JSON.stringify({phase,wide,frames,...state}));
+  }
 });
 
 test("a refused camera and an unreadable file leave the panel ready for the other way in",async t=>{

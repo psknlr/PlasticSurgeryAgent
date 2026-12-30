@@ -113,6 +113,7 @@ jobs:
       - name: How close it came
         run: |
           python tools/face_video/score.py run/truth.npz run/browser_file.json run/browser_live.json run/browser_fast.json run/browser_finest.json --worst 1.0
+          python tools/face_video/score.py run/truth.npz run/browser_photo.json --worst 2.5
           for way in file live fast finest; do
             python tools/face_video/score_hair.py run/truth.npz run/browser_$way.json run/browser_${way}_hair.json --worst 8
           done

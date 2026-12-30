@@ -4,6 +4,8 @@
 
 A browser reconstruction has no physical scale, so each mesh is first aligned to the truth by the best similarity
 (iterative closest point, the closest 90 % of vertices). Then every vertex counts, in millimetres of the truth.
+With --same, several meshes are compared over one patch of true skin that all of them cover: a mesh that reaches less far
+round the head, or puts its vertices elsewhere, gains nothing by it.
 MESH.json is {"positions": [[x, y, z], ...], "triangles": [[i, j, k], ...]} in the canonical face's axes.
 """
 import argparse
@@ -69,11 +71,35 @@ def score(positions, tree, P, N, tip, triangles=None):
             **({"normalDeg": mm(np.median(turn))} if triangles is not None else {})}, x, e
 
 
+def same(meshes, tree, P, N, tip, points=30000):
+    """From the true skin to each mesh, where every mesh has some: distance along the mesh's normal."""
+    pick = np.random.RandomState(1).permutation(len(P))[:points]
+    q, n, both, far, least = P[pick], N[pick], np.ones(min(points, len(P)), bool), [], np.inf
+    for mesh in meshes:
+        F, x = np.array(mesh["triangles"]), score(mesh["positions"], tree, P, N, tip)[1]
+        a, b, c = (x[F[:, k]] for k in range(3))
+        m = np.cross(b - a, c - a)
+        m /= np.linalg.norm(m, axis=1, keepdims=True) + 1e-12
+        inside = [(1 - i - j, i, j) for i in (0, .33, .67, 1) for j in (0, .33, .67, 1) if i + j <= 1.01]
+        S, m = np.concatenate([a * u + b * v + c * w for u, v, w in inside]), np.tile(m, (len(inside), 1))
+        d, i = cKDTree(S).query(q, workers=-1)
+        along = np.abs(((q - S[i]) * m[i]).sum(1))
+        both &= (np.sqrt(np.maximum(0, d ** 2 - along ** 2)) < 1.2) & ((n * m[i]).sum(1) > .2)
+        far.append(along)
+        least = np.minimum(least, d)
+    both &= least < 3                               # elsewhere there is no face; a mesh that is wrong here still counts
+    r = q - tip
+    nose = both & (np.abs(r[:, 0]) < 19) & (r[:, 1] > -14) & (r[:, 1] < 42)
+    return [{"sameMean": round(float(e[both].mean()), 3), "sameNose": round(float(e[nose].mean()), 3),
+             "sameP95": round(float(np.quantile(e[both], .95)), 3), "points": int(both.sum())} for e in far]
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("truth", type=Path)
     p.add_argument("mesh", type=Path, nargs="+")
     p.add_argument("--worst", type=float, help="fail when a mesh's mean distance is above this many millimetres")
+    p.add_argument("--same", action="store_true", help="also compare them over the same true skin")
     a = p.parse_args()
     z = np.load(a.truth)
     P, N = surface(z["vertices"].astype(float), z["triangles"], z["tip"])
@@ -83,6 +109,9 @@ def main() -> None:
         r, _, _ = score(mesh["positions"], tree, P, N, z["tip"], np.array(mesh["triangles"]) if "triangles" in mesh else None)
         print(json.dumps({"mesh": path.stem, **r}), flush=True)
         bad += a.worst is not None and r["mean"] > a.worst
+    if a.same:
+        for path, r in zip(a.mesh, same([json.loads(m.read_text()) for m in a.mesh], tree, P, N, z["tip"])):
+            print(json.dumps({"mesh": path.stem, **r}), flush=True)
     raise SystemExit(1 if bad else 0)
 
 

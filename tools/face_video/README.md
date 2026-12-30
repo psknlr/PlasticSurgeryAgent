@@ -7,7 +7,7 @@ modules run unchanged; only decoding differs outside a browser.
 |---|---|
 | `render.py` | Renders a 13 s, 1080 × 1920 H.264 video of a turning head (or of a phone moving round one), with highlights, motion blur, exposure drift and sensor noise, and writes the true cameras and surface |
 | `detect.py` | Finds landmarks in every frame, with the model file the page loads |
-| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), or takes the stills of the guided mode (`--stills 9`) |
+| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--plain` leaves the compiled loops out |
 | `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
 | `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
@@ -32,6 +32,55 @@ aside, and `--below DEGREES` keeps the camera under the face, so that no picture
 
 `--light side` puts a window beside the head and a lamp behind it, `--shine 3` makes the skin oily enough to clip to
 white, and `--brows light|thin` gives fairer or thinner eyebrows.
+
+## Results, 30 December 2026, second round: learned faces, moving light, one photograph
+
+Before is 1b989ed. The two meshes end in slightly different places, so both are compared over the same true skin, where
+both have some (`score.py --same`). Mean distance in millimetres.
+
+| | Before | Now |
+| --- | --- | --- |
+| Face, 162 views, ten heads (`z1` to `z4`, `w1` to `w4`, `g2`, `h1`; settings were chosen on these) | 0.414 | 0.339 |
+| Nose, the same | 0.801 | 0.590 |
+| Farthest 5 %, the same | 1.50 | 1.13 |
+| Face, the seven of them under a hard lamp or side light | 0.477 | 0.388 |
+| Face and nose, 81 views, the ten | 0.422, 0.799 | 0.357, 0.628 |
+| **Face and nose, 81 views, six videos kept out of it (`h2` `h3` `h4` `r1` `r2` `r3`)** | **0.299, 0.630** | **0.241, 0.401** |
+| Face, head turned only 35° to each side (`z1` `w1` `w4` `h1`) | 0.448 | 0.340 |
+| Face, only 22° | 0.494 | 0.369 |
+| Face, film blurred and grainy (`z1` `w3`) | 0.857 | 0.815 |
+| Ears, mean of ten heads | 4.03 | 3.70 |
+| Neck, the same | 2.55 | 2.44 |
+| One photograph (`run.mjs --one`, four heads, `score.py`) | not possible | 0.80 to 1.17 |
+
+All ten and all six come from one scan and its three variants. How the learned model does on other people is not known
+from this, nor whether this scan is among those it was built from.
+
+In GitHub's Chrome, old and new one after the other on the same machine, from the last picture to the model: 162 views took
+22.2 s against 30.8, 81 views 19.3 against 22.4; the page held 1.76 GB at most against 2.04 with 162 views and 1.74 against
+1.82 with 81. Matching alone went from 13.7 to 7.1 s and from 6.6 to 4.3. That machine has two cores with two threads each;
+with four real ones the texture and the hair, side by side, take 5.5 s in Node against 8.8 one after the other.
+
+What did what, on the ten heads with 81 views (`score.py`): 0.454 before; 0.396 with the light and outline changes; 0.374
+with the learned faces too.
+
+- **Learned faces** (`prior.js`, `face_prior.bin`, made by `tools/learned_face`): 100 kinds of difference between people and
+  16 of expression from Google's GNM Head 3.0 (Apache-2.0). After each round of matching the likeliest such face is
+  found; it takes the template's place as what the surface keeps to where the views say little.
+- **Light that moves is no skin.** The edge of a shadow or a highlight looks like a mark but stays with the lamp.
+  A place whose brightness changes from view to view more than its angle explains counts for less.
+- **The outline** of nose and cheeks was read 0.3 to 1.5 mm too far out. It is read in linear
+  light now, at the depth where the skin really turns away, and counts for less.
+- **An ear mostly under hair** is placed but no longer passes on the size and lean of the part that shows.
+- **Speed**: the matching, the adjustment and the visibility test are compiled (`tools/kernel`, WebAssembly with SIMD);
+  without it the same loops run as before, to the same face. Pictures move to the worker and are not copied; the texture
+  is made in a second worker on machines with four cores.
+
+Tried and not kept, because it did not bring the face closer here: only 32 views by default (as the research kit
+proposes; they are spread well, but 81 or 162 were closer); normals from shading; matching in colour differences that
+shine does not reach; one patch averaged over all views; several starting depths; trusting the learned face more or less
+by vertex; more rounds. Depth networks such as MoGe or Depth Anything are 30 to 140 MB to download before the first
+face, and were not tried.
 
 ## Results, 30 December 2026: side light, oily skin, fair brows, soft film
 

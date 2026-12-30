@@ -1,28 +1,40 @@
 // Which frames of a moving view to keep. A video shows a face from everywhere between two profiles, most of it many
 // times over and some of it smeared; the reconstruction wants each direction once, sharp. Frames are offered as they
 // come, from a file or a live camera, and only the few being kept exist in memory.
-import {separation} from "./policy.js?v=true1";
-import {watchEyes} from "./eyes.js?v=true1";
+import {separation} from "./policy.js?v=learn1";
+import {watchEyes} from "./eyes.js?v=learn1";
 
 // `apart`: degrees between two kept views; `most`: how many are kept; `every`, `looks`, `extra`: how finely a file is
 // searched for them (seconds between looks, the first pass's limit, the second's); `tall`: the largest face crop; `head`:
 // the largest picture of the whole head. Those are kept from every few degrees only, large ones being large.
 // Dense keeps every direction several times over, so that noise averages out. It asks more of a phone's memory and time.
 export const FAST={apart:6.5,most:26,every:.16,looks:64,extra:36,tall:960,head:640};
-export const DENSE={apart:1.2,most:81,every:.065,looks:220,extra:80,tall:640,head:640};
+export const DENSE={apart:1.2,most:81,every:.065,looks:220,extra:80,tall:640,head:640,guard:true};
 // Twice as many again, for a computer: on the rendered videos of tools/face_video they come out as close as 81 do.
-export const FINEST={apart:.5,most:162,every:.065,looks:340,extra:160,tall:640,head:840};
+export const FINEST={apart:.5,most:162,every:.065,looks:340,extra:160,tall:640,head:840,guard:true};
+// `guard`: the last view of a direction is never given up for a crowded one elsewhere. A turn slow enough to fill every
+// place before it is over would otherwise lose the far side again (from the research kit's stress test: 40 turns of 12
+// to 56 seconds, of which 4 ended with a gap). Nine degrees of yaw make a direction, looking up and down one each.
+const direction=({yaw,pitch})=>{
+  if(Math.abs(yaw)<=24 && Math.abs(pitch)>=11) return pitch>0 ? "up" : "down";
+  if(Math.abs(pitch)>18) return null;
+  const a=Math.abs(yaw);
+  return Math.sign(yaw)*(a>=58 ? 7+Math.floor((a-58)/9) : Math.round(a/9));
+};
 const PATIENCE=2500;                                  // ms of filming that adds no view, after which enough is enough
 // Not every neck or detector reaches 58 degrees or a tilt. From SIDES on both sides on, STUCK ms without a
 // degree more in any direction count as every direction; otherwise filming would never end by itself.
 const SIDES=45, STUCK=10000;
+// Enough for a face: on the rendered videos a turn of 22 degrees to each side comes within a tenth of a full one.
+// The ears and the side of the head need the whole turn, which is what the page keeps asking for.
+export const LEAST=20;
 const usable=s=>s?.ok!==false && [s?.yaw,s?.pitch,s?.roll,s?.sharpness].every(Number.isFinite) &&
   Math.abs(s.yaw)<=84 && Math.abs(s.pitch)<=40 && Math.abs(s.roll)<=28;
 // The sharpness of the face crop, less what the head turned since the last look (a turning head is a smeared one), and less for eyes
 // that are shut or look aside: a view with open, steady eyes from nearly the same place is the better one.
 const worth=s=>s.sharpness/(1+(s.speed||0)/40)*(1-.6*(s.fault||0));
 
-export function createSweep({apart,most}=FAST) {
+export function createSweep({apart,most,guard=false}=FAST) {
   const kept=[], eyes=watchEyes();
   let last=null, offered=0, grown=0, now=0, widest=[0,0,0,0], wider=0;
   /** Consider a view {yaw,pitch,roll,sharpness,time (ms)}: returns null, or a slot to fill with its pixels. */
@@ -34,17 +46,22 @@ export function createSweep({apart,most}=FAST) {
     const speed=gap>0 && gap<600 ? 1000*separation(view,last)/gap : 0;
     last={yaw:view.yaw,pitch:view.pitch,time:view.time};
     const candidate={...view,speed,fault:view.landmarks ? eyes(view) : 0};
+    const held=new Map(), mine=guard ? direction(view) : null;
+    if(guard) for(const k of kept) {const d=direction(k);held.set(d,(held.get(d)||0)+1);}
+    const spare=k=>{const d=guard ? direction(k) : null;return d===null || d===mine || held.get(d)>1;};
     const near=kept.filter(k=>separation(k,view)<apart);
     if(near.length>1) return null;                    // between two that are kept already
     if(near.length===1) {
-      if(worth(candidate)<1.12*worth(near[0])) return null;
+      if(!spare(near[0]) || worth(candidate)<1.12*worth(near[0])) return null;
       kept.splice(kept.indexOf(near[0]),1);
     } else if(kept.length>=most) {
       // Full: give up the most crowded view, unless the newcomer is the crowded one. The ring at eye level carries the
       // shape, so a view from well above or below gives way sooner, and so does one that caught a blink.
       const crowd=v=>Math.min(...kept.filter(k=>k!==v).map(k=>separation(k,v)))*(Math.abs(v.pitch)>14?.4:1)*(1-.6*(v.fault||0));
-      const tight=kept.reduce((a,b)=>crowd(a)<crowd(b)?a:b);
-      if(crowd(candidate)<=crowd(tight)) return null;
+      const free=kept.filter(spare);
+      if(!free.length) return null;
+      const tight=free.reduce((a,b)=>crowd(a)<crowd(b)?a:b), first=mine!==null && !held.has(mine);
+      if(!first && crowd(candidate)<=crowd(tight)) return null;
       kept.splice(kept.indexOf(tight),1);
     } else grown=now;
     kept.push(candidate);
@@ -72,7 +89,7 @@ export function coverage(views) {
   };
   const left=reach(1),right=reach(-1);
   const low=Math.min(0,...views.map(v=>v.pitch)),high=Math.max(0,...views.map(v=>v.pitch));
-  const ready=front && left>=28 && right>=28 && views.length>=5;
+  const ready=front && left>=LEAST && right>=LEAST && views.length>=5;
   const complete=ready && left>=58 && right>=58 && low<=-11 && high>=11;
   const steps=[[front,"front"],[right>=58,"right"],[left>=58,"left"],[low<=-11,"low"],[high>=11,"high"]];
   return {count:views.length,left,right,low,high,ready,complete,

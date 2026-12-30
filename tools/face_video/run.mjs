@@ -1,13 +1,14 @@
 // Run the page's own reconstruction on a rendered video, in Node.
-//   node tools/face_video/run.mjs DIR [--stills N | --one] [--fast | --finest] [--plain] [--look PER_SECOND]
+//   node tools/face_video/run.mjs DIR [--stills N | --one] [--fast | --finest] [--plain] [--look PER_SECOND] [--live | --guide]
 // DIR holds video.mp4, truth.json (render.py) and landmarks.json (detect.py). Frames are picked by the page's
-// sweep.js, or, with --stills, are the N photographs its guided mode would take. Writes DIR/<method>.json (the mesh)
+// sweep.js (--live: as while filming, which ends once there is enough; --guide: with the outline of guide.js as well), or, with --stills, are the N photographs its guided mode would take. Writes DIR/<method>.json (the mesh)
 // with its hair and head) and DIR/<method>.png (its texture) and prints what it cost. ffmpeg only decodes the frames that are used.
 import {existsSync,openSync,readFileSync,readSync,writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {parseArgs} from "node:util";
 import {estimatePose,prepareModel,quality} from "../../web/facefit/pose.js";
 import {createSweep,DENSE,FAST,FINEST} from "../../web/facefit/sweep.js";
+import {createGuide} from "../../web/facefit/guide.js";
 import {targets} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {reconstruct} from "../../web/facefit/reconstruct.js";
@@ -16,7 +17,7 @@ import {readPrior} from "../../web/facefit/prior.js";
 import {spread} from "../../web/facefit/hair.js";
 import {wholeHead} from "../../web/facefit/head.js";
 
-const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},one:{type:"boolean"},plain:{type:"boolean"},fast:{type:"boolean"},finest:{type:"boolean"},look:{type:"string"}}});
+const {values:o,positionals:[dir]}=parseArgs({allowPositionals:true,options:{stills:{type:"string"},one:{type:"boolean"},plain:{type:"boolean"},fast:{type:"boolean"},finest:{type:"boolean"},look:{type:"string"},live:{type:"boolean"},guide:{type:"boolean"}}});
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const model=read(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url));
 const weights=read(new URL("../../web/facefit/shape_prior.json",import.meta.url));
@@ -35,6 +36,9 @@ function cut(rgba,box) {
 }
 const views=lm.frames.map((f,i)=>{
   if(!f) return null;
+  // What pose.js refuses while filming: a face cut off by the edge, or too small.
+  const xs=f.slice(0,468).map(p=>p[0]),ys=f.slice(0,468).map(p=>p[1]), tall=Math.max(...ys)-Math.min(...ys);
+  if(Math.min(...xs,...ys)<.018 || Math.max(...xs,...ys)>.982 || tall*H<.15*Math.max(W,H)) return null;
   const landmarks=f.map(([x,y])=>({x,y})), pose=estimatePose(prepared,landmarks,W,H);
   return pose && {i,time:1000*i/fps,...pose,landmarks,width:W,height:H,role:"capture"};
 }).filter(Boolean);
@@ -50,7 +54,7 @@ else if(o.stills) {
   }
 } else {
   const plan=o.fast?FAST:o.finest?FINEST:DENSE, every=Math.max(1,Math.round(fps/Number(o.look||(o.fast?7:15)))), looks=views.filter(v=>v.i%every===0), get=decode(looks.map(v=>v.i));
-  const sweep=createSweep(plan), W0=240,H0=288;
+  const sweep=createSweep(plan), W0=240,H0=288, guide=o.guide ? createGuide() : null;let ended=null;
   for(const v of looks) {
     // The page's own sharpness measure, on its 240 x 288 tile (nearest samples here, the canvas's filter there).
     const rgba=get(v.i),x=v.landmarks.slice(0,468).map(p=>p.x*W),y=v.landmarks.slice(0,468).map(p=>p.y*H);
@@ -59,10 +63,12 @@ else if(o.stills) {
       const s=4*(Math.floor(t+(r+.5)*h/H0)*W+Math.floor(l+(c+.5)*w/W0));
       tile.set(rgba.subarray(s,s+4),4*(r*W0+c));
     }
-    sweep.offer({...v,sharpness:quality(tile).detail});
+    const seen={...v,ok:true,sharpness:quality(tile).detail,face_box:[l/W,t/H,w/W,h/H]}, look=guide?.look(seen,W,H,v.time);
+    if(!guide || look.keep) sweep.offer(guide ? {...seen,poor:look.poor} : seen);
+    if((o.live || guide) && sweep.state().complete) {ended=v.time/1000;break;}
   }
   picked=sweep.frames();
-  console.log(JSON.stringify({looks:looks.length,kept:picked.length,...sweep.state()}));
+  console.log(JSON.stringify({looks:looks.length,ended,poor:picked.filter(v=>v.poor).length,kept:picked.length,...sweep.state()}));
 }
 const get=decode(picked.map(v=>v.i));
 const frames=picked.map(v=>({...v,crop:cut(get(v.i),faceWindow(v.landmarks,W,H,Infinity))}));
@@ -80,7 +86,7 @@ const file=n=>readFileSync(new URL("../../web/facefit/"+n,import.meta.url)), byt
 // As the page's worker calls it; --plain is what a browser without SIMD does, and without the learned faces.
 const more=o.plain ? {} : {kernel:await loadKernel(file("kernel.wasm")),prior:readPrior(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length))};
 const {dense,texture,hair,head,stats}=await reconstruct({model,weights,frames,usePrior:false,...more});
-const name=o.one?"one":o.plain?"plain":o.stills?"stills"+o.stills:o.fast?"fast":o.finest?"finest":"video";
+const name=o.one?"one":o.plain?"plain":o.stills?"stills"+o.stills:o.fast?"fast":o.finest?"finest":o.guide?"guided":o.live?"live":"video";
 writeFileSync(`${dir}/${name}.json`,JSON.stringify({positions:dense.positions,triangles:dense.triangles}));
 execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s","1024x1024","-i","-",`${dir}/${name}.png`],{input:Buffer.from(texture.pixels)});
 if(hair) {

@@ -5,9 +5,9 @@
 //
 // Camera: x = (right.p+tx)/depth, y = (up.p+ty)/depth, depth = d-view.p, y up; pixels are f*x and f*y from the centre.
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
-import {startKernel} from "./kernel.js?v=learn1";
-import {laid,likeliest} from "./prior.js?v=learn1";
-import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=learn1";
+import {startKernel} from "./kernel.js?v=guide1";
+import {laid,likeliest} from "./prior.js?v=guide1";
+import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=guide1";
 
 const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
 let K=null;                                             // the kernel of the face being refined, if there is one

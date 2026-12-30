@@ -1,10 +1,11 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
-import {cameraDenied,openCamera,release} from "./camera.js?v=learn1";
-import {phrases} from "./voice.js?v=learn1";
-import {DENSE,FAST,FINEST,LEAST} from "./sweep.js?v=learn1";
+import {cameraDenied,openCamera,release} from "./camera.js?v=guide1";
+import {phrases} from "./voice.js?v=guide1";
+import {aimFor,correction,createGuide} from "./guide.js?v=guide1";
+import {DENSE,FAST,FINEST,LEAST} from "./sweep.js?v=guide1";
 
 const HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
-const why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
+const FINISH="就用这些角度建模", why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
 // Coverage is kept in the camera's frame. A person filming themselves turns the other way.
 const PLANS={sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
 // Twice the pictures are twice the memory: a computer starts with them, a phone does not. Either can choose.
@@ -21,14 +22,19 @@ export function advice(state,facing) {
   return state.next ? {key,title:phrases[key],tip:HOW[state.next]} : {key:"done",title:"角度已齐",tip:"正在开始建模。"};
 }
 
+// Which way the arrow beside the outline points: a mirror shows a person's left on the left, and a camera that moves to
+// someone's right moves to the left as well.
+const ARROW={right:180,left:0,low:-90,high:90};
+
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=learn1"),import("./video.js?v=learn1"),import("./fit.js?v=learn1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=guide1"),import("./video.js?v=guide1"),import("./fit.js?v=guide1")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 
 /** The panel's controller. `page` supplies what it shares with the photograph modes: consent, voice, the preview. */
 export function createSweepPanel($,page,tools=loadTools) {
   let phase="idle", token=0, facing="user", plan=usual(), media=null, enough=false, ready=null, ok=false;
+  let guide=null, look=null;                          // the outline's judge while filming with it, and what it last said
   const text=(id,v)=>{$(id).textContent=v||"";};
   const video=$("sweepVideo");
   const load=()=>ready??=tools().catch(()=>{
@@ -43,6 +49,20 @@ export function createSweepPanel($,page,tools=loadTools) {
     // The bars name the subject's own movement, as every instruction does.
     text("sweepCount",state?.count ? "已选 "+state.count+(plan===FAST ? " 个角度" : " / "+plan.most+" 张") : "");
   }
+  // The outline over the picture, in the picture's own pixels, so that it stays right however the page shows it.
+  function outline(width,height,state) {
+    $("sweepOutline").hidden=!look;
+    if(!look) return;
+    const aim=aimFor(width,height), wrong=correction(look), turn=look.begun && !wrong ? ARROW[state?.next] : undefined;
+    $("sweepFrame").setAttribute("viewBox",`0 0 ${width} ${height}`);
+    $("sweepAim").setAttribute("transform",`translate(${aim.x*width} ${aim.y*height}) scale(${aim.tall*height/100})`);
+    $("sweepOutline").setAttribute("data-state",look.begun ? wrong ? "warn" : "film" : look.held>0 ? "good" : "wait");
+    const part=look.begun ? state?.progress||0 : look.held;
+    $("sweepWait").setAttribute("stroke-dasharray",`${100*part} 100`);
+    $("sweepWait").setAttribute("visibility",part>0 ? "visible" : "hidden");
+    $("sweepArrow").setAttribute("visibility",turn===undefined ? "hidden" : "visible");
+    $("sweepArrow").setAttribute("transform",`rotate(${turn||0})${turn===90 ? " translate(-32 0)" : ""}`);
+  }
   function show(next) {
     phase=next;
     const live=phase==="live", busy=phase!=="idle";
@@ -51,7 +71,9 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepImport").disabled=busy;$("sweepImport").hidden=live;
     $("sweepFinish").hidden=!live;$("sweepFinish").disabled=!ok;
     $("sweepStop").hidden=!busy || phase==="building";
-    $("sweepLens").disabled=busy;
+    $("sweepLens").disabled=$("sweepGuide").disabled=busy;
+    text("sweepRecord",$("sweepGuide").checked ? "对准后自动录制" : "开始录制");text("sweepFinish",FINISH);
+    $("sweepOutline").hidden=true;text("sweepSay","");
     for(const [id,p] of Object.entries(PLANS)) {$(id).disabled=busy;$(id).setAttribute("aria-pressed",String(plan===p));}
     $("sweepLens").setAttribute("aria-pressed",String(facing==="environment"));
     text("sweepLensText",facing==="user" ? "前置自拍" : "后置由他人拍摄");
@@ -87,7 +109,7 @@ export function createSweepPanel($,page,tools=loadTools) {
   async function run(work) {
     if(phase!=="idle") return;
     const mine=++token;
-    ok=enough=false;notice();
+    ok=enough=false;guide=look=null;notice();
     show("loading");
     text("sweepSignal","正在准备识别组件…");text("sweepHint","首次使用需下载约 16 MB，之后会快很多。");
     try {await work(mine);}
@@ -112,15 +134,29 @@ export function createSweepPanel($,page,tools=loadTools) {
     const {estimator,video:reader,buildFace}=await loading;
     if(!current(mine)) return;
     show("live");
-    const sweep=await reader.watchCamera(video,estimator,{plan,live:()=>current(mine),finished:()=>enough,onLook(seen,state) {
+    guide=$("sweepGuide").checked ? createGuide() : null;
+    const aim=guide && ((seen,width,height,time)=>{
+      look=guide.look(seen,width,height,time);look.size=[width,height];
+      return look.keep ? {poor:look.poor} : null;
+    });
+    const sweep=await reader.watchCamera(video,estimator,{plan,live:()=>current(mine),finished:()=>enough,aim,onLook(seen,state) {
+      if(guide) outline(...look.size,state);
+      if(guide && !look.begun) {                      // not yet: say how to get into the outline
+        const [key,title,tip]=correction(look);
+        ok=true;$("sweepFinish").disabled=false;text("sweepFinish","直接开始录制");
+        text("sweepSignal",title);text("sweepSay",title);text("sweepHint",tip);page.voice.cue(key);
+        return;
+      }
+      if(guide && $("sweepFinish").textContent!==FINISH) {text("sweepFinish",FINISH);page.voice.cue("ready");}
       ok=state.ready;$("sweepFinish").disabled=!ok;
       gauge(state);
       // Every direction is in, but not yet the number of views: keep moving.
       const more=!state.next && !state.complete;
-      const next=more ? {key:"done",title:"再慢慢转一遍",tip:"角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && seen.reasons?.[0];
-      text("sweepSignal",lost || next.title);
-      text("sweepHint",lost ? "" : next.tip);
-      if(!more || lost) page.voice.cue(lost ? page.cueFor(seen) : next.key);
+      const next=more ? {key:"done",title:"再慢慢转一遍",tip:"角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && !(guide && look.side) && seen.reasons?.[0], wrong=guide && !lost && correction(look);
+      text("sweepSignal",lost || wrong?.[1] || next.title);
+      text("sweepHint",lost ? "" : wrong?.[2] || next.tip);
+      if(guide) text("sweepSay",$("sweepSignal").textContent);
+      if(!more || lost || wrong) page.voice.cue(lost ? page.cueFor(seen) : wrong?.[0] || next.key);
     }});
     if(!sweep || !current(mine)) return;
     off();
@@ -160,7 +196,8 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepFile").value="";
     if(file && page.consented()) (/^image\//.test(file.type) ? guess : read)(file);
   };
-  $("sweepFinish").onclick=()=>{enough=true;$("sweepFinish").disabled=true;};
+  $("sweepFinish").onclick=()=>{if(guide && !look?.begun) guide.skip();else {enough=true;$("sweepFinish").disabled=true;}};
+  $("sweepGuide").onchange=()=>show(phase);
   $("sweepStop").onclick=stop;
   $("sweepLens").onclick=()=>{facing=facing==="user"?"environment":"user";show("idle");};
   for(const [id,p] of Object.entries(PLANS)) $(id).onclick=()=>{plan=p;show("idle");};

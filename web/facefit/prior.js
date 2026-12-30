@@ -2,7 +2,7 @@
 // to this page's face mesh by tools/learned_face/build.py. The photographs decide the shape wherever they show it; where
 // they show little (a shadow beside the nose, a shiny tip, the corner of an eye) the surface goes on as a face with the
 // same rest would, and not as the template's average one.
-import {apply,refineTo,vertexNormals} from "./surface.js?v=learn1";
+import {apply,refineTo,vertexNormals} from "./surface.js?v=guide1";
 
 /** The file: vertices, components, how many of them are identity (the others are a hint of expression), the mean, each
  * component's step, then the components in steps. Components are scaled to a standard deviation of one. */
@@ -118,7 +118,7 @@ export function likeliest(prior,levels,p,weight,ring,level,{sigma=.06,rounds=6,s
 let loading;
 /** The file from beside this one, once. Null when it cannot be had: every face can be fitted without it. */
 export function loadPrior() {
-  loading??=fetch(new URL("./face_prior.bin?v=learn1",import.meta.url),{mode:"same-origin",redirect:"error",credentials:"omit"})
+  loading??=fetch(new URL("./face_prior.bin?v=guide1",import.meta.url),{mode:"same-origin",redirect:"error",credentials:"omit"})
     .then(async r=>r.ok ? readPrior(await r.arrayBuffer()) : null).catch(()=>null).then(p=>{if(!p) loading=undefined;return p;});
   return loading;
 }

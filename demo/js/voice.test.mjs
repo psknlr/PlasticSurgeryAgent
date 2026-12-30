@@ -210,3 +210,10 @@ test("stopping the camera also discards a queued capture confirmation",t=>{
   assert.equal(spoken.length,2);
   assert.equal(ready.cancelled,true);
 });
+
+test("a prompt without a bundled recording is left out where the device has no Mandarin voice, and the others go on",async t=>{
+  const {voice,states,samples,tick}=mock(t,{voices:[]});
+  voice.toggle();await turn();await turn();await turn();samples[0].onended();
+  for(const key of ["slower","left"]) {voice.cue(key);tick(9000);voice.cue(key);await turn();await turn();await turn();tick(9000);}
+  assert.equal(samples.length,2);assert.equal(states.at(-1),"on");
+});

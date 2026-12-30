@@ -101,7 +101,7 @@ def normals(V, F):
     return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
 
 
-def path(motion: str, count: int, rng, aim, away: float = 0, below: float = 0):
+def path(motion: str, count: int, rng, aim, away: float = 0, below: float = 0, aside: float = 0):
     """Camera pose per frame in the head's own frame, and the light's rotation (a turning head moves under it)."""
     t = np.linspace(0, 1, count)
     knots = [0, .06, .24, .30, .58, .64, .76, .82, .91, 1]
@@ -112,7 +112,7 @@ def path(motion: str, count: int, rng, aim, away: float = 0, below: float = 0):
     drift = lambda scale: smooth(smooth(rng.normal(0, scale * 4, count)))
     yaw, pitch, roll = smooth(yaw) + drift(.8), smooth(pitch) + drift(.8), drift(1.0)
     dist = (away or (430 if motion == "turn" else 480)) + drift(8) + (12 * np.sin(5 * t))
-    sx, sy = drift(5), drift(5)
+    sx, sy = drift(5) + aside, drift(5)
     poses = []
     for a, e, r, d, x, y in zip(np.radians(yaw), np.radians(pitch), np.radians(roll), dist, sx, sy):
         view = np.array([np.sin(a) * np.cos(e), np.sin(e), np.cos(a) * np.cos(e)])
@@ -357,6 +357,7 @@ def main() -> None:
     p.add_argument("--eyes", action="store_true", help="open eyes, painted on, that blink and look about")
     p.add_argument("--below", type=float, default=0, help="degrees the camera stays below the face, so that the crown is never seen")
     p.add_argument("--away", type=float, default=0, help="millimetres from phone to head; 430 or 480 by the motion")
+    p.add_argument("--aside", type=float, default=0, help="millimetres the head sits beside the middle of the picture")
     p.add_argument("--seconds", type=float, default=13)
     p.add_argument("--fps", type=int, default=15)
     p.add_argument("--jobs", type=int, default=4)
@@ -365,7 +366,7 @@ def main() -> None:
     V, F, _, tip = load_head(a.head, a.parts)
     aim = tip + np.array([0, -12, -55])
     count, rng = round(a.seconds * a.fps), np.random.default_rng(a.seed)
-    poses, yaw, pitch = path(a.motion, count, rng, aim, a.away, a.below)
+    poses, yaw, pitch = path(a.motion, count, rng, aim, a.away, a.below, a.aside)
     cam = Camera(W, H, a.focal, W / 2, H / 2)
     where = np.array([cam.project(R, t, (tip + [0, 0, -15])[None])[0][0] for R, t in poses])
     speeds = np.gradient(where, axis=0) * a.fps / 70                    # a 1/70 s exposure
@@ -386,7 +387,7 @@ def main() -> None:
         more = {"solid": np.packbits(whole), "hair": np.packbits(only), "shape": whole.shape, "origin": origin, "cell": cell}
     np.savez_compressed(a.out / "truth.npz", vertices=V.astype("<f4"), triangles=F.astype("<i4"), tip=tip, **more)
     (a.out / "truth.json").write_text(json.dumps({
-        "head": a.head, "parts": a.parts, "hair": a.hair, "light": a.light, "eyes": a.eyes, "brows": a.brows, "shine": a.shine, "below": a.below, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
+        "head": a.head, "parts": a.parts, "hair": a.hair, "light": a.light, "eyes": a.eyes, "brows": a.brows, "shine": a.shine, "below": a.below, "away": a.away, "aside": a.aside, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
         "focal": a.focal, "k1": a.k1, "yaw": yaw.round(3).tolist(), "pitch": pitch.round(3).tolist(),
         "frames": [{"R": R.round(8).tolist(), "t": t.round(5).tolist()} for R, t in poses]}))
     print(a.out, count, "frames")

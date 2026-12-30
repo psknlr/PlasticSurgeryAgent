@@ -18,7 +18,7 @@ export function createGuide() {
   function place(box,width,height) {
     if(!box) return "face";
     const aim=aimFor(width,height), [l,t,w,h]=box, ratio=h/aim.tall;
-    const near=size==="back" ? 1.3 : begun ? 1.55 : 1.4, far=size==="closer" ? .76 : begun ? .6 : .68;
+    const near=begun && size!=="back" ? 1.55 : 1.4, far=begun && size!=="closer" ? .6 : .68;
     size=ratio<far ? "closer" : ratio>near ? "back" : "";
     if(size) return size;
     if(begun) return l<.03 || l+w>.97 || t<.03 || t+h>.97 ? "centre" : null;

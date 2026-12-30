@@ -36,7 +36,7 @@ const chrome=spawn(o.chrome,["--headless=new","--no-sandbox","--no-first-run","-
   "--use-fake-device-for-media-stream",`--use-file-for-fake-video-capture=${join(work,"camera.mjpeg")}`,"about:blank"],{stdio:"ignore"});
 // (guide) Someone who sits too far off, then beside the middle, then well, turns away too fast and in the end as they should.
 if(o.ways==="guide") {
-  const put=(t,filter,more="")=>`[0:v]trim=${t},setpts=${more||"1"}*(PTS-STARTPTS),crop=1080:1240,${filter},fps=30,setsar=1`;
+  const put=(t,filter,more)=>`[0:v]trim=${t},setpts=${more}*(PTS-STARTPTS),crop=900:1010,${filter},fps=30,setsar=1`;
   const beside="scale=-2:1080,pad=1920:1080:-1:-1:gray";
   const turned=.2*Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",join(dir,"video.mp4")]));
   execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-filter_complex",

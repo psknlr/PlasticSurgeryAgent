@@ -57,7 +57,9 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepFrame").setAttribute("viewBox",`0 0 ${width} ${height}`);
     $("sweepAim").setAttribute("transform",`translate(${aim.x*width} ${aim.y*height}) scale(${aim.tall*height/100})`);
     $("sweepOutline").setAttribute("data-state",look.begun ? wrong ? "warn" : "film" : look.held>0 ? "good" : "wait");
-    $("sweepWait").setAttribute("stroke-dasharray",`${100*(look.begun ? state?.progress||0 : look.held)} 100`);
+    const part=look.begun ? state?.progress||0 : look.held;
+    $("sweepWait").setAttribute("stroke-dasharray",`${100*part} 100`);
+    $("sweepWait").setAttribute("visibility",part>0 ? "visible" : "hidden");
     $("sweepArrow").setAttribute("visibility",turn===undefined ? "hidden" : "visible");
     $("sweepArrow").setAttribute("transform",`rotate(${turn||0})`);
   }

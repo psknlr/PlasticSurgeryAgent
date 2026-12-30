@@ -94,13 +94,14 @@ jobs:
         run: |
           python tools/build_browser.py --out dist
           python tools/face_video/render.py run --head wide --motion turn --seed 21 --seconds 11 --fps 15 --hair short --away 520
-      - name: From video to model in Chrome
-        run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles
       - name: Filming with the outline on, in Chrome
         run: |
+          sudo apt-get install -y -qq fonts-noto-cjk >/dev/null    # for the pictures
           mkdir guided && cp run/video.mp4 guided/
           node tools/face_video/browser_check.mjs --site dist --dir guided --hair --ways guide --limit 150 --print
           python tools/face_video/score.py run/truth.npz guided/browser_guide.json --worst 1.0
+      - name: From video to model in Chrome
+        run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles
       - name: A bald head with other ears and another neck, measured in Chrome
         run: |
           python tools/face_video/render.py sides --head original --parts large --motion turn --seed 23 --seconds 9 --fps 15

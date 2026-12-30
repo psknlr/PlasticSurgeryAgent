@@ -41,9 +41,9 @@ views each. Millimetres; face: mean over all vertices; ears: mean over the true 
 
 | | Before | Now |
 | --- | --- | --- |
-| Face, six heads settings were chosen on (`z1` `z2` `z3` `g2` `h1` `w4`) | 0.444 | 0.395 |
-| Face, four others (`z4` `w1` `w2` `w3`) | 0.600 | 0.528 |
-| Nose, the same six and four | 0.699, 0.880 | 0.616, 0.792 |
+| Face, six heads settings were chosen on (`z1` `z2` `z3` `g2` `h1` `w4`) | 0.445 | 0.397 |
+| Face, four others (`z4` `w1` `w2` `w3`) | 0.649 | 0.567 |
+| Nose, the same six and four | 0.707, 0.970 | 0.621, 0.864 |
 | Ears in full view (`g2`, `w4`) | 1.12, 1.23 | 1.04, 1.14 |
 | Ears that stand far out (`z2`) | 5.23 | 5.03 |
 | Ears half under hair (`z1`, `z3`, `z4`) | 6.50, 6.45, 8.25 | 2.71, 6.23, 6.39 |

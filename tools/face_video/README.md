@@ -56,8 +56,10 @@ both have some (`score.py --same`). Mean distance in millimetres.
 All ten and all six come from one scan and its three variants. How the learned model does on other people is not known
 from this, nor whether this scan is among those it was built from.
 
-In GitHub's Chrome, old and new on the same machine, from the last picture to the model: 162 views took 28.9 s against 39.8 on one machine and
-19.9 against 24.2 on another; the page held 1.7 GB at most against 2.0 to 2.4.
+In GitHub's Chrome, old and new one after the other on the same machine, from the last picture to the model: 162 views took
+22.2 s against 30.8, 81 views 19.3 against 22.4; the page held 1.76 GB at most against 2.04 with 162 views and 1.74 against
+1.82 with 81. Matching alone went from 13.7 to 7.1 s and from 6.6 to 4.3. That machine has two cores with two threads each;
+with four real ones the texture and the hair, side by side, take 5.5 s in Node against 8.8 one after the other.
 
 What did what, on the ten heads with 81 views (`score.py`): 0.454 before; 0.396 with the light and outline changes; 0.374
 with the learned faces too.

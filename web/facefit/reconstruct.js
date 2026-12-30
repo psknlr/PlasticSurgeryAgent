@@ -20,7 +20,7 @@ function alone(model,prior,frame) {
 /** frames: [{yaw,pitch,width,height,landmarks,role,crop:{data,width,height,x0,y0,scale}, head?:{picture,mask}}]; the
  * views with a head window and its hair mask (hair.js) also give the hair, or null when there is none to show.
  * With `prior` (prior.js) what the views show poorly is filled in as faces are, and a single frame is enough for a guess;
- * `kernel` (kernel.js) is the same work done faster. `aside(skin,size)`, where given, has the texture made elsewhere. */
+ * `kernel` (kernel.js) is the same work done faster. `aside(skin,size,begun)`, where given, has the texture made elsewhere and calls begun() when that is under way. */
 export async function reconstruct({model,weights,frames,usePrior,prior=null,kernel=null,size=1024},progress=()=>{},aside=null) {
   const clock=()=>performance.now(), times={}, start=clock();
   progress("正在拟合多视角人脸特征…");
@@ -51,9 +51,9 @@ export async function reconstruct({model,weights,frames,usePrior,prior=null,kern
       medianReprojectionPx:refined.medianReprojectionPx});
   }
   // The colours need nothing of the hair nor it of them: with a helper to hand they are made side by side.
-  const painting=aside && refined && frames.some(f=>f.head) ? aside(skin,size) : null;
+  let painting=null;
+  if(aside && refined && frames.some(f=>f.head)) await new Promise(go=>{painting=aside(skin,size,go);painting.then(go,go);});
   let texture=painting ? null : fuse(skin,size,progress);
-  painting?.catch(()=>{});
   times.texture=clock()-t;t=clock();
   let hair=null, beside=[];
   if(refined && frames.some(f=>f.head)) {

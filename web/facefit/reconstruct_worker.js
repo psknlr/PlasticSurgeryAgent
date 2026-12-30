@@ -14,9 +14,9 @@ self.onmessage=async({data:{job,skin,size}})=>{
     if(skin) {const texture=fuse(skin,size);hand({result:texture},[texture.pixels.buffer,texture.seen.buffer]);return;}
     const [kernel,prior]=await Promise.all([loadKernel(),loadPrior()]);
     // Four cores or more: the colours in a second worker, whose pictures of the face are needed nowhere else by then.
-    const aside=navigator.hardwareConcurrency>=4 ? (skin,size)=>{
+    const aside=navigator.hardwareConcurrency>=4 ? (skin,size,onBegun)=>{
       const bare={...skin,cams:skin.cams.map(c=>({...c,of:null,frame:{...c.frame,head:outline(c.frame.head)}}))};
-      return assign(helper(),{skin:bare,size},bare.cams.map(c=>c.frame.crop?.data.buffer),()=>fuse(bare,size));
+      return assign(helper(),{skin:bare,size},bare.cams.map(c=>c.frame.crop?.data.buffer),()=>fuse(bare,size),undefined,{onBegun,patience:4000});
     } : null;
     const result=await reconstruct({...job,kernel,prior},text=>self.postMessage({progress:text}),aside);
     const {texture,hair,head}=result;

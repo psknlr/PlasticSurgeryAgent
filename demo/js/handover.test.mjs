@@ -11,6 +11,10 @@ test("the pictures are handed over once the worker is ready, each buffer once, a
   assert.deepEqual(w.sent,[[{job:1},[a]]]);
   assert.deepEqual([heard,w.ended],[["half"],true]);
 });
+test("whoever asked learns when the worker has the task, before its answer",async()=>{
+  const heard=[], w=worker({start:w=>w.onmessage({data:{ready:true}}),work:w=>queueMicrotask(()=>w.onmessage({data:{result:heard.slice()}}))}).start();
+  assert.deepEqual(await assign(w,{},[],()=>assert.fail(),undefined,{onBegun:()=>heard.push("begun")}),["begun"]);
+});
 test("a worker that cannot start leaves the pictures and the work here",async()=>{
   const w=worker({start:w=>w.onerror({})}).start();
   assert.equal(await assign(w,{},[new ArrayBuffer(8)],()=>"here"),"here");

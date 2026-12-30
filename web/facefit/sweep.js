@@ -1,8 +1,8 @@
 // Which frames of a moving view to keep. A video shows a face from everywhere between two profiles, most of it many
 // times over and some of it smeared; the reconstruction wants each direction once, sharp. Frames are offered as they
 // come, from a file or a live camera, and only the few being kept exist in memory.
-import {separation} from "./policy.js?v=clean1";
-import {watchEyes} from "./eyes.js?v=clean1";
+import {separation} from "./policy.js?v=quiet1";
+import {watchEyes} from "./eyes.js?v=quiet1";
 
 // `apart`: degrees between two kept views; `most`: how many are kept; `every`, `looks`, `extra`: how finely a file is
 // searched for them (seconds between looks, the first pass's limit, the second's); `tall`: the largest face crop.

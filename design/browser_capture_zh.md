@@ -224,3 +224,15 @@ python -m http.server --directory dist --bind 127.0.0.1 8080
 ```
 
 `--workspace` 在采集网页旁加入工作站的静态文件，供 Worker 部署使用（`deploy/cloudflare/deploy.sh` 自动运行）；两者共用的文件（Three.js、孪生证据脚本）必须逐字节一致，否则构建中止。不加该参数时得到只含采集网页的静态站，可自托管或发布到 GitHub Pages：复制新建的 dist 目录内容，包含隐藏文件 `.nojekyll`；`--cname` 会写入自定义域名的 `CNAME` 文件。只发布静态文件，避免混入源代码目录或采集数据。确保 JS、MJS 和 WebAssembly 的 MIME 类型正确，站点允许第一方相机访问。Worker 为采集网页加上与网页内声明相同的内容安全策略，并只允许本站使用相机（`Permissions-Policy: camera=(self)`）。采集网页本身无需数据库、上传地址、第三方分析脚本或在线推理接口。自托管时请保留素材和许可证声明，避免注入读取照片的第三方脚本。公开运行时使用 MediaPipe Tasks Vision 0.10.32 与仓库内 Three.js r187。
+
+## 2026-12-30 网站只留操作界面
+
+网站不再显示站外链接、GitHub 地址、使用说明（录制前建议、下载前检查、拍摄指南 PDF）和许可页入口。这些内容仍在仓库里：
+建议见本文「录制前」「下载前」，指南见 `capture_guide.pdf`，许可见 `web/facefit/credits.txt`。
+
+保留的几处各有原因：
+
+- 公开头模按 CC BY 3.0 署名，出现在示例回放页脚和「用公开头模试建」的提示中，网址为纯文本，不可点击。
+- `credits.txt`、`Apache-2.0.txt` 和 three.js 的 `LICENSE` 随文件一起发布，因为 MIT 与 Apache 2.0 要求随副本提供许可文本。页面只在源码注释中指向它。
+- 三圈采集需要打印标定卡，所以 `card.pdf` 只含指南第 1 页。
+- 拍摄时的实时提示、隐私说明和「不用于手术规划」的说明不变。

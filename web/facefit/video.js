@@ -13,10 +13,12 @@ const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reje
   good.forEach(n=>target.addEventListener(n,yes));bad.forEach(n=>target.addEventListener(n,no));
 });
 
-/** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. */
-export function take(sweep,estimator,source,width,height,time,{tall,head}={}) {
-  const seen=estimator.look(source,width,height);
-  const slot=sweep.offer({...seen,time,width,height});
+/** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. `judge(seen)`
+ * may refuse it (null), or say that it is `poor`: kept while there is no better. */
+export function take(sweep,estimator,source,width,height,time,{tall,head}={},judge=null) {
+  const seen=estimator.look(source,width,height), verdict=judge ? judge(seen,width,height,time) : {};
+  if(!verdict) return seen;
+  const slot=sweep.offer({...seen,...verdict,time,width,height});
   if(slot) {
     slot.crop=cutFace(source,seen.landmarks,width,height,tall);
     if(!slot.crop) sweep.drop(slot);
@@ -91,18 +93,15 @@ export async function readPhoto(file,estimator,{tall,head}=FAST) {
 }
 
 /** Watch a live camera until every direction is in, `finished()` says enough, or the camera stops. `aim(seen,width,height,time)`,
- * where given, is told of every look: until it returns true nothing is kept. */
+ * where given, judges every look as take() has it. */
 export async function watchCamera(video,estimator,{onLook,finished,live,aim=null,plan=FAST}) {
   const sweep=createSweep(plan);
-  let begun=!aim;
   while(live() && !finished()) {
     if(video.readyState>=2 && video.videoWidth) {
       const frame=await createImageBitmap(video), time=performance.now();  // hold still what is looked at
       try {
         if(!live()) break;
-        const seen=begun ? take(sweep,estimator,frame,frame.width,frame.height,time,plan) : estimator.look(frame,frame.width,frame.height);
-        if(aim) begun=aim(seen,frame.width,frame.height,time);
-        const state=sweep.state();
+        const seen=take(sweep,estimator,frame,frame.width,frame.height,time,plan,aim), state=sweep.state();
         onLook(seen,state);
         if(state.complete) return sweep;
       } finally {frame.close();}

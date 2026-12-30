@@ -144,8 +144,8 @@ function panel(t,{views=turn(),fail,facing}={}) {
     estimator:{close(){log.closed=true;}},
     video:{
       async watchCamera(video,estimator,{onLook,live,finished,plan,aim}) {
-        log.plan=plan;log.aimed=!!aim;const sweep=createSweep(plan);let begun=!aim;
-        for(const v of views) {if(!live()) return null;if(finished()) break;if(begun) sweep.offer(v);if(aim) begun=aim(v,1080,1920,v.time);onLook({...v,reasons:v.reasons},sweep.state());v.after?.();}
+        log.plan=plan;log.aimed=!!aim;const sweep=createSweep(plan);
+        for(const v of views) {if(!live()) return null;if(finished()) break;const verdict=aim ? aim(v,1080,1920,v.time) : {};if(verdict) sweep.offer({...v,...verdict});onLook({...v,reasons:v.reasons},sweep.state());v.after?.();}
         if(fail==="wait") {await gate;if(!live()) return null;}
         return sweep;
       },
@@ -196,6 +196,16 @@ test("with the outline on, nothing is kept until the face is in it, and the film
   assert.ok(log.cues.includes("closer") && log.cues.includes("ready") && log.cues.includes("faceLeft"));
   assert.ok(log.built[0].length>=18 && log.built[0].every(v=>v.time>=2600),"only what came after");
   assert.equal(el.sweepOutline.hidden,true);
+});
+test("a direction passed too fast is asked for again, gives way to a calm look, and still makes a model if no more comes",()=>{
+  const sweep=createSweep(DENSE), fast=turn(15).map(v=>({...v,time:v.time/2.5,poor:Math.abs(v.yaw)>15}));
+  for(const v of fast) sweep.offer(v);
+  let state=sweep.state();
+  assert.ok(state.ready && !state.complete && state.next==="right" && state.right<20,JSON.stringify(state));
+  const held=sweep.frames().filter(v=>v.poor).length;assert.ok(held>10);
+  for(const v of turn(15)) sweep.offer({...v,time:v.time*1.5+6000});
+  state=sweep.state();
+  assert.equal(state.next,null);assert.ok(sweep.frames().filter(v=>v.poor).length<held/3);
 });
 test("without the outline filming begins at once, as before",async t=>{
   const {el,log}=panel(t);

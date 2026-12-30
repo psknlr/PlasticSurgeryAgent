@@ -32,7 +32,7 @@ const usable=s=>s?.ok!==false && [s?.yaw,s?.pitch,s?.roll,s?.sharpness].every(Nu
   Math.abs(s.yaw)<=84 && Math.abs(s.pitch)<=40 && Math.abs(s.roll)<=28;
 // The sharpness of the face crop, less what the head turned since the last look (a turning head is a smeared one), and less for eyes
 // that are shut or look aside: a view with open, steady eyes from nearly the same place is the better one.
-const worth=s=>s.sharpness/(1+(s.speed||0)/40)*(1-.6*(s.fault||0));
+const worth=s=>s.sharpness/(1+(s.speed||0)/40)*(1-.6*(s.fault||0))*(s.poor ? .5 : 1);
 
 export function createSweep({apart,most,guard=false}=FAST) {
   const kept=[], eyes=watchEyes();
@@ -45,6 +45,7 @@ export function createSweep({apart,most,guard=false}=FAST) {
     const gap=last ? Math.abs(view.time-last.time) : 0;
     const speed=gap>0 && gap<600 ? 1000*separation(view,last)/gap : 0;
     last={yaw:view.yaw,pitch:view.pitch,time:view.time};
+    // A poor one (guide.js: turned too fast, too far off) fills its direction only until a good one comes.
     const candidate={...view,speed,fault:view.landmarks ? eyes(view) : 0};
     const held=new Map(), mine=guard ? direction(view) : null;
     if(guard) for(const k of kept) {const d=direction(k);held.set(d,(held.get(d)||0)+1);}
@@ -65,15 +66,20 @@ export function createSweep({apart,most,guard=false}=FAST) {
       kept.splice(kept.indexOf(tight),1);
     } else grown=now;
     kept.push(candidate);
-    const {left,right,low,high}=coverage(kept), reach=[left,right,-low,high];
+    const {left,right,low,high}=reached(), reach=[left,right,-low,high];
     if(reach.some((v,i)=>v>widest[i]+1)) {widest=widest.map((v,i)=>Math.max(v,reach[i]));wider=now;}
     return candidate;
   }
+  // Poor views make a model, but no direction counts as done by them: the head is asked there again, more slowly.
+  const reached=()=>{
+    const all=coverage(kept), good=kept.filter(v=>!v.poor);
+    return good.length===kept.length ? all : {...coverage(good),count:all.count,ready:all.ready};
+  };
   const drop=slot=>{const i=kept.indexOf(slot);if(i>=0) kept.splice(i,1);};
   // Every direction seen is enough for the fast sweep. The dense one also wants its views, or no more to be coming.
   const full=()=>kept.length>=most || most<=FAST.most || now-grown>PATIENCE;
   const stuck=s=>s.ready && Math.min(s.left,s.right)>=SIDES && now-wider>STUCK;
-  const state=()=>{const s=coverage(kept);return {...s,most,complete:(s.complete || stuck(s)) && full()};};
+  const state=()=>{const s=reached();return {...s,most,complete:(s.complete || stuck(s)) && full()};};
   return {offer,drop,frames:()=>[...kept].sort((a,b)=>a.yaw-b.yaw),state,get offered(){return offered;}};
 }
 

@@ -12,7 +12,7 @@ const WINDOW=450, QUICK=60, CALM=40;                  // ms over which a turn is
 const between=(v,a,b)=>v>=a && v<=b;
 
 export function createGuide() {
-  let begun=false, since=null, quick=false, past=[], size="";
+  let begun=false, waived=false, since=null, quick=false, past=[], size="";
   // Where the face is against the outline. Before filming the limits are the outline's own, afterwards wider: a head that
   // turns moves in the picture, and advice that comes and goes helps no one.
   function place(box,width,height) {
@@ -33,7 +33,7 @@ export function createGuide() {
   }
   return {
     /** One look: {yaw,pitch,roll,ok,face_box} from the detector, the picture's size, the time in ms. Returns {begun, held (0 to
-     * 1, how much of the wait is over), place ("face", "closer", "back", "centre" or null), quick, speed}. */
+     * 1, how much of the wait is over), place ("face", "closer", "back", "centre" or null), quick, poor (too quick or too far off for a good view), speed}. */
     look(seen,width,height,time) {
       const turning=speed(seen,time), where=place(seen.face_box,width,height);
       quick=turning>(quick ? CALM : QUICK);
@@ -42,10 +42,10 @@ export function createGuide() {
         if(where || !front || turning>QUICK) since=null;
         else {since??=time;begun=time-since>=HOLD;}
       }
-      return {begun,held:begun ? 1 : since===null ? 0 : Math.min(1,(time-since)/HOLD),place:where,front,quick,speed:turning};
+      return {begun,held:begun ? 1 : since===null ? 0 : Math.min(1,(time-since)/HOLD),place:where,front,quick,poor:quick || where==="closer" && !waived,speed:turning};
     },
     /** Begin without waiting for the outline. */
-    skip() {begun=true;},
+    skip() {begun=waived=true;},
   };
 }
 

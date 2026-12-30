@@ -32,7 +32,7 @@ input{accent-color:var(--green);width:17px;height:17px;margin:0;flex:none}
 header{background:white;border-bottom:1px solid var(--line)}
 .nav,.spread,.heading,#tabs,footer,.overlay,.subrow{justify-content:space-between}
 .nav{height:68px}
-.brand{color:var(--ink);font-weight:740;font-size:22px;letter-spacing:-1px;text-decoration:none!important}
+.brand{display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:740;font-size:22px;letter-spacing:-1px;text-decoration:none!important}
 nav{gap:24px}
 nav a{font-size:14px;font-weight:520;gap:6px}
 .heading{margin:26px 0 18px}

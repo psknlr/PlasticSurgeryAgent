@@ -1,7 +1,7 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
-import {cameraDenied,openCamera,release} from "./camera.js?v=sides1";
-import {phrases} from "./voice.js?v=sides1";
-import {DENSE,FAST,FINEST} from "./sweep.js?v=sides1";
+import {cameraDenied,openCamera,release} from "./camera.js?v=clean1";
+import {phrases} from "./voice.js?v=clean1";
+import {DENSE,FAST,FINEST} from "./sweep.js?v=clean1";
 
 const HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
 const why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
@@ -14,7 +14,7 @@ const TURN={
   environment:{front:"front",right:"right",left:"left",low:"down",high:"up"},
 };
 const HOW={front:"先看着镜头，让整张脸入镜。",right:"慢慢转，转到只看得见一侧脸为止。",left:"再慢慢转到另一侧。",
-  low:"回到正面，稍微抬头露出鼻底。",high:"最后稍微低头。"};
+  low:"回到正面，稍微抬头露出鼻底。",high:"最后低头，让镜头看到头顶。"};
 
 export function advice(state,facing) {
   const key=TURN[facing==="environment"?"environment":"user"][state.next];
@@ -22,7 +22,7 @@ export function advice(state,facing) {
 }
 
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=sides1"),import("./video.js?v=sides1"),import("./fit.js?v=sides1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=clean1"),import("./video.js?v=clean1"),import("./fit.js?v=clean1")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 

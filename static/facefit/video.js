@@ -1,7 +1,7 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=sides1";
-import {cutFace,cutHead} from "./crop.js?v=sides1";
+import {createSweep,schedule,between,FAST} from "./sweep.js?v=clean1";
+import {cutFace,cutHead} from "./crop.js?v=clean1";
 
 export const LONGEST=300, LARGEST=2*1024**3;
 const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reject)=>{
@@ -14,7 +14,7 @@ const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reje
 /** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. */
 export function take(sweep,estimator,source,width,height,time,tall) {
   const seen=estimator.look(source,width,height);
-  const slot=sweep.offer({...seen,time});
+  const slot=sweep.offer({...seen,time,width,height});
   if(slot) {
     slot.crop=cutFace(source,seen.landmarks,width,height,tall);
     if(!slot.crop) sweep.drop(slot);

@@ -322,8 +322,9 @@ export function fuse(mesh,size,onProgress=()=>{}) {
       values[4*idx]+=w*R;values[4*idx+1]+=w*G;values[4*idx+2]+=w*B;values[4*idx+3]+=w;
     },{zone,primary:n===0},(idx,weight)=>weight>.35*best[((idx/size|0)*wide|0)*small+((idx%size)*wide|0)]);
   }
-  // Bangs throw thin shadows on the skin below them, and those are none of its marks: fine detail is held back there.
-  const under=hair.count ? blur(hair.on,small,1,5*wide,3) : null, shade=under && Float32Array.from(under,(v,i)=>step(.002,.04,v)*(1-step(.6,1,brows[i]))*(1-step(.02,.3,feature[i])));
+  // Bangs throw thin shadows on the skin below them, and those are none of its marks: fine detail is
+  // held back there, but not where a brow is dark.
+  const under=hair.count ? blur(hair.on,small,1,5*wide,3) : null, shade=under && Float32Array.from(under,(v,i)=>step(.002,.04,v)*(1-step(.6,1,brows[i])*step(.96,.86,(middle[4*i]+middle[4*i+1])/(light[4*i]+light[4*i+1]+1)))*(1-step(.02,.3,feature[i])));
   const seen=new Uint8Array(size*size);
   let count=0;
   for(let i=0;i<values.length;i+=4) if (values[i+3]>1e-9) {

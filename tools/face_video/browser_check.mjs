@@ -1,7 +1,7 @@
 // The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
 // "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
 // under the page's own content policy, and the preview.
-//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,photo | --ways guide] [--hair] [--old]
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,photo | --ways guide [--phone]] [--hair] [--old]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
 // screenshots, and prints times; with --hair the video has some and the model must too, --sides
 // asks for both ears and the neck measured, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
@@ -15,7 +15,7 @@ import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
 
 const {values:o}=parseArgs({options:{site:{type:"string"},dir:{type:"string"},chrome:{type:"string",default:"google-chrome"},
   limit:{type:"string",default:"90"},hair:{type:"boolean",default:false},styles:{type:"boolean",default:false},
-  sides:{type:"boolean",default:false},ways:{type:"string",default:"file,live,fast,finest,photo"},old:{type:"boolean",default:false},print:{type:"boolean",default:false}}});
+  sides:{type:"boolean",default:false},ways:{type:"string",default:"file,live,fast,finest,photo"},old:{type:"boolean",default:false},phone:{type:"boolean",default:false},print:{type:"boolean",default:false}}});
 const site=resolve(o.site), dir=resolve(o.dir), work=mkdtempSync(join(tmpdir(),"facefit-")), limit=1000*Number(o.limit);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",
@@ -36,12 +36,13 @@ const chrome=spawn(o.chrome,["--headless=new","--no-sandbox","--no-first-run","-
   "--use-fake-device-for-media-stream",`--use-file-for-fake-video-capture=${join(work,"camera.mjpeg")}`,"about:blank"],{stdio:"ignore"});
 // (guide) Someone who sits too far off, then beside the middle, then well, turns away too fast and in the end as they should.
 if(o.ways==="guide") {
-  const put=(t,filter,more)=>`[0:v]trim=${t},setpts=${more}*(PTS-STARTPTS),crop=900:1010,${filter},fps=30,setsar=1`;
-  const beside="scale=-2:1080,pad=1920:1080:-1:-1:gray";
+  const put=(t,filter,more)=>`[0:v]trim=${t},setpts=${more}*(PTS-STARTPTS),${o.phone ? "" : "crop=900:1010,"}${filter},fps=30,setsar=1`;
+  const [small,beside,well]=o.phone ? ["scale=-2:1100,pad=1080:1920:-1:-1:gray","crop=840:1920:240:0,pad=1080:1920:0:0:gray","null"] :
+    ["scale=-2:560,pad=1920:1080:-1:-1:gray","scale=-2:1080,pad=1920:1080:60:-1:gray","scale=-2:1080,pad=1920:1080:-1:-1:gray"];
   const turned=.2*Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",join(dir,"video.mp4")]));
   execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-filter_complex",
-    put("0:0.4","scale=-2:560,pad=1920:1080:-1:-1:gray","7")+"[a];"+put("0:0.4","scale=-2:1080,pad=1920:1080:60:-1:gray","6")+"[b];"+
-    put("0:0.4",beside,"5")+"[c];"+put(`0.4:${turned.toFixed(2)}`,beside,".35")+"[d];"+put("0:99",beside,"1.7")+"[e];[a][b][c][d][e]concat=n=5:v=1[v]",
+    put("0:0.4",small,"7")+"[a];"+put("0:0.4",beside,"6")+"[b];"+
+    put("0:0.4",well,"5")+"[c];"+put(`0.4:${turned.toFixed(2)}`,well,".35")+"[d];"+put("0:99",well,"1.7")+"[e];[a][b][c][d][e]concat=n=5:v=1[v]",
     "-map","[v]","-r","30","-c:v","mjpeg","-q:v","5",join(work,"camera.mjpeg")]);
 }
 // One frame from the middle of the front view, for the page's guess from a single photograph.
@@ -135,6 +136,7 @@ try {
     return wrong;
   };
   for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
+  if(o.phone) await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
   for(const way of o.ways.split(",")) {     // the last two: the file again, in the other modes

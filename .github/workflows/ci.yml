@@ -100,6 +100,7 @@ jobs:
           mkdir guided && cp run/video.mp4 guided/
           node tools/face_video/browser_check.mjs --site dist --dir guided --hair --ways guide --limit 150 --print
           python tools/face_video/score.py run/truth.npz guided/browser_guide.json --worst 1.0
+          node tools/face_video/browser_check.mjs --site dist --dir guided --hair --ways guide --phone --limit 150 --print
       - name: From video to model in Chrome
         run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles
       - name: A bald head with other ears and another neck, measured in Chrome

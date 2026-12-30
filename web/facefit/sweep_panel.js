@@ -61,7 +61,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepWait").setAttribute("stroke-dasharray",`${100*part} 100`);
     $("sweepWait").setAttribute("visibility",part>0 ? "visible" : "hidden");
     $("sweepArrow").setAttribute("visibility",turn===undefined ? "hidden" : "visible");
-    $("sweepArrow").setAttribute("transform",`rotate(${turn||0})`);
+    $("sweepArrow").setAttribute("transform",`rotate(${turn||0})${turn===90 ? " translate(-32 0)" : ""}`);
   }
   function show(next) {
     phase=next;
@@ -152,7 +152,7 @@ export function createSweepPanel($,page,tools=loadTools) {
       gauge(state);
       // Every direction is in, but not yet the number of views: keep moving.
       const more=!state.next && !state.complete;
-      const next=more ? {key:"done",title:"再慢慢转一遍",tip:"角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && seen.reasons?.[0], wrong=guide && !lost && correction(look);
+      const next=more ? {key:"done",title:"再慢慢转一遍",tip:"角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && !(guide && look.side) && seen.reasons?.[0], wrong=guide && !lost && correction(look);
       text("sweepSignal",lost || wrong?.[1] || next.title);
       text("sweepHint",lost ? "" : wrong?.[2] || next.tip);
       if(guide) text("sweepSay",$("sweepSignal").textContent);

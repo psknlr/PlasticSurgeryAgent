@@ -45,6 +45,11 @@ test("while the head turns the outline forgives what turning does to the picture
   assert.equal(say({size:.95}),undefined);
   assert.equal(say({dx:.33}),"centre");
 });
+test("a face that turned out of sight is not told to mind the light",()=>{
+  const g=createGuide(), none={ok:false,yaw:null,pitch:null,roll:null,face_box:null};run(g,0,900,()=>seen());
+  assert.equal(g.look(none,W,H,1000).side,false);
+  run(g,1100,300,()=>seen(66));assert.equal(g.look(none,W,H,1500).side,true);
+});
 test("the outline leaves room for the hair and for a head seen from the side, on a phone and on a computer",()=>{
   for(const [w,h] of [[1080,1920],[1920,1080],[640,480]]) {
     const {x,y,tall}=aimFor(w,h), px=tall*h;

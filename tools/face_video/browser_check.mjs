@@ -150,7 +150,7 @@ try {
       for(const end=Date.now()+limit;Date.now()<end;await sleep(150)) {
         seen=await ask(look);
         if(seen.says!==said) story.push(((Date.now()-start)/1000).toFixed(1)+"s "+(said=seen.says));
-        for(const [stage,name] of Object.entries({refine:/比对|镜头与面部/,texture:/纹理|颜色/,hair:/重建头发/,head:/耳朵和颈部/,file:/准备本机|写入|导出/})) if(name.test(seen.says)) began[stage]??=((Date.now()-start)/1000).toFixed(1);
+        for(const [stage,name] of Object.entries({refine:/比对|镜头与面部/,texture:/光照|纹理/,hair:/重建头发/,head:/耳朵和颈部/,file:/准备本机|写入|导出/})) if(name.test(seen.says)) began[stage]??=((Date.now()-start)/1000).toFixed(1);
         if(seen.done || seen.notice) break;
       }
       if(!seen.done && !seen.notice) throw Error("timed out. It said:\n  "+story.slice(-25).join("\n  "));

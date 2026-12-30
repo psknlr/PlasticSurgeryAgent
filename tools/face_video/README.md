@@ -30,6 +30,27 @@ python tools/face_video/score.py out/a/truth.npz out/a/video.json
 `--light hard` puts one lamp high and to a side, with shadows, `--eyes` opens the eyes, which then blink and glance
 aside, and `--below DEGREES` keeps the camera under the face, so that no picture shows the crown.
 
+`--light side` puts a window beside the head and a lamp behind it, `--shine 3` makes the skin oily enough to clip to
+white, and `--brows light|thin` gives fairer or thinner eyebrows.
+
+## Results, 30 December 2026: side light, oily skin, fair brows, soft film
+
+Four new heads (`z1` to `z4`: fringe, crop, short hair and fringe again; side light on three) show what real films did: a
+two-tone cap, rings at the back, brows wiped off with the bangs, a ridge beside the nose, a white spot by the ear. 162
+views each. Millimetres; face: mean over all vertices; ears: mean over the true ears' skin (`score_sides.py`).
+
+| | Before | Now |
+| --- | --- | --- |
+| Face, six heads settings were chosen on (`z1` `z2` `z3` `g2` `h1` `w4`) | 0.445 | 0.397 |
+| Face, four others (`z4` `w1` `w2` `w3`) | 0.649 | 0.567 |
+| Nose, the same six and four | 0.707, 0.970 | 0.621, 0.864 |
+| Ears in full view (`g2`, `w4`) | 1.12, 1.23 | 1.04, 1.14 |
+| Ears that stand far out (`z2`) | 5.23 | 5.03 |
+| Ears half under hair (`z1`, `z3`, `z4`) | 6.50, 6.45, 8.25 | 2.71, 6.23, 6.39 |
+| Views used of 162, `z1` blurred and grainy | 126 | 162 |
+
+The part of an ear that shows below the hair is now 1 to 4 mm off (4 to 12 before); its hidden upper end is a guess.
+
 ## Results, 29 December 2026: bangs, a hard lamp, moving eyes, no crown
 
 Four videos made with those options (seeds 81 to 84), before (f021183) and after. The first two columns are

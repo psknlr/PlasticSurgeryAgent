@@ -1,8 +1,10 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=quiet1";
-import {cutFace,cutHead} from "./crop.js?v=quiet1";
+import {createSweep,schedule,between,FAST} from "./sweep.js?v=true1";
+import {cutFace,cutHead} from "./crop.js?v=true1";
+import {separation} from "./policy.js?v=true1";
 
+const HEADS=3.5;                                      // degrees between two views that both keep a picture of the head
 export const LONGEST=300, LARGEST=2*1024**3;
 const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reject)=>{
   const end=fn=>value=>{clearTimeout(timer);good.forEach(n=>target.removeEventListener(n,yes));bad.forEach(n=>target.removeEventListener(n,no));fn(value);};
@@ -12,13 +14,16 @@ const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reje
 });
 
 /** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. */
-export function take(sweep,estimator,source,width,height,time,tall) {
+export function take(sweep,estimator,source,width,height,time,{tall,head}={}) {
   const seen=estimator.look(source,width,height);
   const slot=sweep.offer({...seen,time,width,height});
   if(slot) {
     slot.crop=cutFace(source,seen.landmarks,width,height,tall);
     if(!slot.crop) sweep.drop(slot);
-    else Object.assign(slot,{width,height,role:"capture",picture:cutHead(source,seen.landmarks,width,height)});
+    else {
+      Object.assign(slot,{width,height,role:"capture"});
+      if(!sweep.frames().some(k=>k.picture && k!==slot && separation(k,slot)<HEADS)) slot.picture=cutHead(source,seen.landmarks,width,height,head);
+    }
   }
   return seen;
 }
@@ -51,7 +56,7 @@ export async function readVideo(file,estimator,{onLook=()=>{},stopped=()=>false,
         const there=settled(player,["seeked"]);
         player.currentTime=Math.min(t,duration-.02);
         await there;
-        const seen=take(sweep,estimator,player,width,height,1000*t,plan.tall);
+        const seen=take(sweep,estimator,player,width,height,1000*t,plan);
         looks.push({...seen,landmarks:null,time:1000*t});
         onLook(Math.min(1,++done/planned),sweep.state());
         await new Promise(resolve=>setTimeout(resolve,0));
@@ -75,7 +80,7 @@ export async function watchCamera(video,estimator,{onLook,finished,live,plan=FAS
       const frame=await createImageBitmap(video), time=performance.now();  // hold still what is looked at
       try {
         if(!live()) break;
-        const seen=take(sweep,estimator,frame,frame.width,frame.height,time,plan.tall), state=sweep.state();
+        const seen=take(sweep,estimator,frame,frame.width,frame.height,time,plan), state=sweep.state();
         onLook(seen,state);
         if(state.complete) return sweep;
       } finally {frame.close();}

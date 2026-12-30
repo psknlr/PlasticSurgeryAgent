@@ -136,6 +136,18 @@ test("views close together all take part, and a smeared one is left out without 
   assert.ok(gap(flat(dense.positions))<.5*gap(refineTo(levels,flat(interpolating(fitViews(model,frames)).positions),0,3)));
 });
 
+test("a soft, grainy view that shows only its coarser detail is kept, not thrown out for want of pores",async()=>{
+  const soften=f=>{
+    let from=Float32Array.from(f.crop.data);
+    for(let round=0;round<3;round++) for(const by of [4,4*W]) {const to=from.slice();for(let i=2*by;i<to.length-2*by;i++) to[i]=(from[i-2*by]+from[i-by]+from[i]+from[i+by]+from[i+2*by])/5;from=to;}
+    const data=new Uint8ClampedArray(from.length);for(let i=0;i<data.length;i+=4) {const e=7*gauss();for(let c=0;c<3;c++) data[i+c]=from[i+c]+e;data[i+3]=255;}
+    return {...f,crop:{...f.crop,data}};
+  };
+  const cage=fitViews(model,frames.map((f,i)=>i===3 || i===8 ? soften(f) : f));
+  const refined=await refineFace(cage,flat(interpolating(cage).positions),cage.cams.map(c=>pyramid(c.frame.crop)));
+  assert.equal(refined?.cams.length,frames.length);
+});
+
 test("one call reconstructs a face from its views and says what it rests on",async()=>{
   const messages=[];
   const {dense,texture,stats}=await reconstruct({model,weights:null,frames,usePrior:false,size:128},m=>messages.push(m));

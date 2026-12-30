@@ -3,8 +3,8 @@
 // for every person, kept apart from the reconstruction. The styles (styles.js) grow on the same head.
 //
 // Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
-import {surfaceNets,facing} from "./hair.js?v=quiet1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=quiet1";
+import {surfaceNets,facing} from "./hair.js?v=true1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=true1";
 
 export const clamp=(v,a,b)=>v<a?a:v>b?b:v, mix=(a,b,t)=>a+t*(b-a);
 export const ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
@@ -84,7 +84,7 @@ export const slope=(x,y,z,out)=>{
   const h=.05,a=skin(x+h,y,z)-skin(x-h,y,z),b=skin(x,y+h,z)-skin(x,y-h,z),c=skin(x,y,z+h)-skin(x,y,z-h),n=Math.hypot(a,b,c)||1;
   out[0]=a/n;out[1]=b/n;out[2]=c/n;return out;
 };
-const FLOOR=-15.5;
+const FLOOR=-15.5, EAR=.12;
 let bald=null;
 const solid=(f,low,cell,n)=>{
   const field=new Float32Array(n[0]*n[1]*n[2]);
@@ -99,7 +99,7 @@ const solid=(f,low,cell,n)=>{
 export function head() {
   if(bald) return bald;
   const plain=solid((x,y,z)=>Math.max(skin(x,y,z),FLOOR-y),[-11.2,-16.4,-17.6],.42,[54,80,63]), first=plain.p.length/3;
-  const whole=(x,y,z)=>blend(skin(x,y,z),auricle(x,y,z),.35), left=solid(whole,[5.6,-3.0,-9.0],.15,[36,58,46]);
+  const whole=(x,y,z)=>blend(skin(x,y,z),auricle(x,y,z),.35), left=solid(whole,[5.6,-3.0,-9.0],EAR,[5.4,8.7,6.9].map(v=>Math.ceil(v/EAR)));
   const out=[], seat=new Int32Array(left.p.length/3).fill(-1), p=Array.from(plain.p), t=Array.from(plain.t), shade=new Array(first).fill(1);
   const stands=i=>out[i]??=skin(left.p[3*i],left.p[3*i+1],left.p[3*i+2]);
   const keep=[];

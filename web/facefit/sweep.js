@@ -1,16 +1,17 @@
 // Which frames of a moving view to keep. A video shows a face from everywhere between two profiles, most of it many
 // times over and some of it smeared; the reconstruction wants each direction once, sharp. Frames are offered as they
 // come, from a file or a live camera, and only the few being kept exist in memory.
-import {separation} from "./policy.js?v=quiet1";
-import {watchEyes} from "./eyes.js?v=quiet1";
+import {separation} from "./policy.js?v=true1";
+import {watchEyes} from "./eyes.js?v=true1";
 
 // `apart`: degrees between two kept views; `most`: how many are kept; `every`, `looks`, `extra`: how finely a file is
-// searched for them (seconds between looks, the first pass's limit, the second's); `tall`: the largest face crop.
+// searched for them (seconds between looks, the first pass's limit, the second's); `tall`: the largest face crop; `head`:
+// the largest picture of the whole head. Those are kept from every few degrees only, large ones being large.
 // Dense keeps every direction several times over, so that noise averages out. It asks more of a phone's memory and time.
-export const FAST={apart:6.5,most:26,every:.16,looks:64,extra:36,tall:960};
-export const DENSE={apart:1.2,most:81,every:.065,looks:220,extra:80,tall:640};
+export const FAST={apart:6.5,most:26,every:.16,looks:64,extra:36,tall:960,head:640};
+export const DENSE={apart:1.2,most:81,every:.065,looks:220,extra:80,tall:640,head:640};
 // Twice as many again, for a computer: on the rendered videos of tools/face_video they come out as close as 81 do.
-export const FINEST={apart:.5,most:162,every:.065,looks:340,extra:160,tall:640};
+export const FINEST={apart:.5,most:162,every:.065,looks:340,extra:160,tall:640,head:840};
 const PATIENCE=2500;                                  // ms of filming that adds no view, after which enough is enough
 // Not every neck or detector reaches 58 degrees or a tilt. From SIDES on both sides on, STUCK ms without a
 // degree more in any direction count as every direction; otherwise filming would never end by itself.

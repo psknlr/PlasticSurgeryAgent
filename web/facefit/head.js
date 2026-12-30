@@ -183,20 +183,37 @@ const openEdge=(p,triangles)=>{
 };
 /** Finds the nearest of some points quickly: a search in boxes. Returns f(x,y,z) => index, with f.d the distance. */
 export function finder(p,ids,cell) {
-  const key=(a,b,c)=>((a+512)*1024+b+512)*1024+c+512, bins=new Map(), at=v=>Math.floor(v/cell);
-  for(const i of ids) {const k=key(at(p[3*i]),at(p[3*i+1]),at(p[3*i+2]));bins.has(k) ? bins.get(k).push(i) : bins.set(k,[i]);}
+  const at=v=>Math.floor(v/cell), m=ids.length, low=[Infinity,Infinity,Infinity], high=[-Infinity,-Infinity,-Infinity];
+  for(let q=0;q<m;q++) for(let k=0;k<3;k++) {const a=at(p[3*ids[q]+k]);if(a<low[k]) low[k]=a;if(a>high[k]) high[k]=a;}
+  // The boxes lie in one row, each a stretch of `list`: far quicker to look up than by name.
+  const [A,B,C]=m ? low.map((l,k)=>high[k]-l+1) : [0,0,0];
+  if(!(A*B*C<3e7)) throw Error("finder: points too far apart");
+  const start=new Uint32Array(A*B*C+1), box=new Uint32Array(m), list=new Uint32Array(m);
+  for(let q=0;q<m;q++) {const i=3*ids[q];box[q]=((at(p[i])-low[0])*B+at(p[i+1])-low[1])*C+at(p[i+2])-low[2];start[box[q]+1]++;}
+  for(let k=0;k<A*B*C;k++) start[k+1]+=start[k];
+  const next=start.slice();for(let q=0;q<m;q++) list[next[box[q]]++]=ids[q];
   const f=(x,y,z,far=6)=>{
-    const a=at(x),b=at(y),c=at(z);let best=Infinity,who=-1;
+    const a=at(x)-low[0],b=at(y)-low[1],c=at(z)-low[2];let best=Infinity,who=-1;
     for(let r=0;r<=far;r++) {
       if(best<=((r-1)*cell)**2 && r) break;
-      for(let u=-r;u<=r;u++) for(let v=-r;v<=r;v++) for(let w=-r;w<=r;w+=Math.max(Math.abs(u),Math.abs(v))===r || !r ? 1 : 2*r)
-        for(const i of bins.get(key(a+u,b+v,c+w))||[]) {
-          const d=(p[3*i]-x)**2+(p[3*i+1]-y)**2+(p[3*i+2]-z)**2;if(d<best) {best=d;who=i;}
+      for(let u=Math.max(-r,-a);u<=r && a+u<A;u++) for(let v=Math.max(-r,-b);v<=r && b+v<B;v++) {
+        const row=((a+u)*B+b+v)*C, side=u===r || u===-r || v===r || v===-r;
+        for(let w=-r;w<=r;w+=side || !r ? 1 : 2*r) {
+          if(c+w<0 || c+w>=C) continue;
+          for(let k=start[row+c+w],end=start[row+c+w+1];k<end;k++) {
+            const i=list[k],o=3*i,d=(p[o]-x)**2+(p[o+1]-y)**2+(p[o+2]-z)**2;if(d<best) {best=d;who=i;}
+          }
         }
+      }
     }
     f.d=Math.sqrt(best);return who;
   };
-  f.near=(x,y,z)=>{const out=[];for(let u=-1;u<2;u++) for(let v=-1;v<2;v++) for(let w=-1;w<2;w++) out.push(...bins.get(key(at(x)+u,at(y)+v,at(z)+w))||[]);return out;};
+  f.near=(x,y,z)=>{
+    const out=[],a=at(x)-low[0],b=at(y)-low[1],c=at(z)-low[2];
+    for(let u=Math.max(0,a-1);u<=a+1 && u<A;u++) for(let v=Math.max(0,b-1);v<=b+1 && v<B;v++) for(let w=Math.max(0,c-1);w<=c+1 && w<C;w++)
+      for(let k=start[(u*B+v)*C+w],end=start[(u*B+v)*C+w+1];k<end;k++) out.push(list[k]);
+    return out;
+  };
   return f;
 }
 /** How opaque the face is towards its edge, 0..1 by vertex: over the last `width` it gives way to the head under it. */

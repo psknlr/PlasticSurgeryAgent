@@ -413,6 +413,7 @@ function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
 /** Bends a joined plain head to the points found beside the face. bust: makeBust's, with a face; cloud: merge's; u: a
  * centimetre. Resolves to {positions, seen: how surely each corner was found (0 to 1), ears: whether each was}. */
 export function bend(bust,cloud,u,haired=false,views=[]) {
+  const plainly=(B,at)=>{B.fill(0);for(let k=0;k<3;k++) {B[M*k+k]=1;B[M*k+3]=at[k]/u;}};      // the generic ear, put there
   const {all:t,first,under,drop,away,skinTriangles:skinT}=bust, n=bust.positions.length/3, plain=head().p, q=cloud.points, m=cloud.count;
   const rest=Float64Array.from(bust.positions), base=rest.slice(0,3*first), ring=neighbours({triangles:skinT,n:first}), seen=new Float32Array(n);
   const toPoint=finder(q,Array.from({length:m},(_,i)=>i),.5*u), mark=new Uint32Array(m);let turn=0;
@@ -446,13 +447,13 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
       const x=q[3*j],y=q[3*j+1],z=q[3*j+2];
       if(Math.abs(y-mid[1])<4.6*u && Math.abs(z-mid[2])<4*u && Math.abs(x-mid[0])<3.5*u && stand(x,y,z)>.45) mine.push(j);
     }
-    let found=mine.length>250;let B=null;
+    let found=mine.length>250, start=null;let B=null;
     let now=e.slice();
     if(found) {
       const pick=mine.filter((_,i)=>i%Math.ceil(mine.length/900)===0), toMine=finder(q,mine,.6*u);
       // Where to start: the place and size whose nearest corners are closest to the points, tried on a grid.
       const N0=vertexNormals(e,T), outer=Array.from({length:half},(_,a)=>a).filter(a=>a%3===0 && skin(plain[3*(from+a)],plain[3*(from+a)+1],plain[3*(from+a)+2])>.3 && Math.abs(N0[3*a])+N0[3*a+2]>.3);
-      let least=Infinity,start=null;const few=pick.filter((_,i)=>i%4===0);
+      let least=Infinity;const few=pick.filter((_,i)=>i%4===0);
       for(const size of [.85,1,1.17]) for(const turn of [0,.45]) {
        const s=side ? -1 : 1, co=size*Math.cos(turn), si=size*Math.sin(turn), pose=[co,0,-s*si,0,size,0,s*si,0,co];
        for(let dy=-1.2;dy<=1.21;dy+=.6) for(let dz=-1.2;dz<=2.41;dz+=.6) {
@@ -509,9 +510,18 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
       const tall=outer.reduce(([l,h],a)=>[Math.min(l,now[3*a+1]),Math.max(h,now[3*a+1])],[Infinity,-Infinity]);
       if(tall[1]-tall[0]<(haired ? 4.4 : 4.2)*u || haired && least>.78 && tall[1]-tall[0]<5.2*u || part(()=>true)<.45 || part(y=>y>.7*u)<.7) {
         // Its place is, about: the generic ear is put there.
-        found=false;B.fill(0);for(let k=0;k<3;k++) {B[M*k+k]=1;B[M*k+3]=start[1][k]/u;}put();seen.fill(0,from,from+half);}
+        found=false;plainly(B,start[1]);put();seen.fill(0,from,from+half);}
     }
-    ears.push(found);shapes.push({now,found,from,e,mid,B,T,side});
+    ears.push(found);shapes.push({now,found,from,e,mid,B,T,side,at:start?.[1]});
+  }
+  const rimOf=(s,now,B,lost)=>hug(views.filter(v=>s.side ? v.yaw<-28 : v.yaw>28),{...s,now,B,u,lost,held:a=>seen[s.from+a],
+    high:a=>skin(plain[3*(s.from+a)],plain[3*(s.from+a)+1],plain[3*(s.from+a)+2])});
+  // Points alone can take the lower half of an ear for a small one that leans. Where the hair hides much of its outline
+  // that is what it is, and neither its lean nor its size may be passed on to the other ear.
+  if(haired && views.length) for(const s of shapes) if(s.found) {
+    const rim=rimOf(s,s.now.slice(),s.B.slice(),false);
+    if(rim.share<.2 || rim.hidden<=.33) continue;
+    s.found=ears[s.side]=false;plainly(s.B,s.at);bent(s.e,s.mid,s.B,u,s.now);seen.fill(0,s.from,s.from+half);
   }
   // An ear that is hidden is taken to be like the other one, or at least to be in the same place.
   for(const [one,other] of [[0,1],[1,0]]) if(!shapes[one].found && (shapes[other].found || !shapes[one].B && shapes[other].B)) {
@@ -520,7 +530,7 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
   // The points are few at an ear's thin rim, and end before it. Where the rim is, its outline in the pictures says.
   const lost=!ears[0] && !ears[1], pointed=ears.slice();
   if(views.length) for(const s of shapes) {
-    const now=s.now.slice(),B=s.B?.slice() || Float64Array.from({length:3*M},(_,k)=>k%(M+1)===0 ? 1 : 0), rim=hug(views.filter(v=>s.side ? v.yaw<-28 : v.yaw>28),{...s,now,B,u,lost,held:a=>seen[s.from+a],high:a=>skin(plain[3*(s.from+a)],plain[3*(s.from+a)+1],plain[3*(s.from+a)+2])});
+    const now=s.now.slice(),B=s.B?.slice() || Float64Array.from({length:3*M},(_,k)=>k%(M+1)===0 ? 1 : 0), rim=rimOf(s,now,B,lost);
     if(rim.share<.2) continue;
     if(rim.top>.3) {
       // The edge of the hair passes for the top of an ear that goes on under it: from the lobe up it is given an ordinary height.

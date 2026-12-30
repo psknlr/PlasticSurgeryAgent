@@ -6,7 +6,7 @@
 // Camera: x = (right.p+tx)/depth, y = (up.p+ty)/depth, depth = d-view.p, y up; pixels are f*x and f*y from the centre.
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
 import {startKernel} from "./kernel.js?v=learn1";
-import {likeliest} from "./prior.js?v=learn1";
+import {laid,likeliest} from "./prior.js?v=learn1";
 import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=learn1";
 
 const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
@@ -798,8 +798,13 @@ function reshape(cams,images,level,p,rest,levels,fine,stiffness,least,prior) {
   }
   // The surface so far says what kind of face this is; the likeliest one of that kind then takes the template's place.
   let next=follow(p,rest,normal,offset,weight,ring,stiffness,3*NOISE*2**level);
-  const like=prior && likeliest(prior,levels,next,weight,ring,fine,{kernel:K});
-  if(like) next=follow(p,like.at(fine),normal,offset,weight,ring,1.5*stiffness,3*NOISE*2**level);
+  const kin=prior && likeliest(prior,levels,next,weight,ring,fine,{kernel:K});
+  let like=null;
+  if(kin) {
+    const to=kin.at(3);
+    like=laid(next,vertexNormals(next,mesh.triangles),to,vertexNormals(to,levels[3].triangles),neighbours(levels[3]));
+    next=follow(p,like,normal,offset,weight,ring,1.5*stiffness,3*NOISE*2**level);
+  }
   return {p:next,weight:sure,like};
 }
 
@@ -816,7 +821,7 @@ async function refine(cage,control,images,progress,prior) {
   for(let k=1;k<=3;k++) rest.push(refineTo(levels,rest[k-1],k-1,k));
   let cams=cage.cams.map(c=>({...camera(c),of:c})), fine=ROUNDS[0][1], p=rest[fine], weight, like=null;
   for(const [round,[level,next,stiffness]] of ROUNDS.entries()) {
-    p=refineTo(levels,p,fine,next);fine=next;
+    p=refineTo(levels,p,fine,next);like&&=refineTo(levels,like,fine,next);fine=next;
     progress(round/ROUNDS.length);
     await pause();
     const settled=settle(cams,images,level,p,levels,fine,round===0);
@@ -825,9 +830,9 @@ async function refine(cage,control,images,progress,prior) {
       break;                                         // too soft for the finest match: keep what the coarser ones found
     }
     ({cams,images}=settled);
-    ({p,weight,like}=reshape(cams,images,level,p,like?.at(fine) ?? rest[fine],levels,fine,stiffness,round===0?.6:.75,prior));
+    ({p,weight,like}=reshape(cams,images,level,p,like ?? rest[fine],levels,fine,stiffness,round===0?.6:.75,prior));
     // Early on, start the next round from the likeliest face itself: a dent once made would be matched from its bottom.
-    if(like && round<3) p=like.at(fine);
+    if(like && round<3) p=like;
   }
   p=fair(refineTo(levels,p,fine,3),neighbours(levels[3]));
   // A match gone wrong must not pass for a face: the lens has to be one a camera can have, the surface near the

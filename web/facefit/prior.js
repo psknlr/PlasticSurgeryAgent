@@ -28,6 +28,23 @@ function walk(p,ring,x,y,z,i) {
   return i;
 }
 
+const ease=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
+
+/** p moved along its normals onto another surface of the same mesh, `to`: the shape is that one's, while every vertex stays
+ * at its own feature of the face, where the landmarks put it. ring: neighbours in `to`. */
+export function laid(p,normal,to,toNormal,ring) {
+  const out=p.slice();
+  for(let i=0,q=0;q<p.length;i++,q+=3) {
+    const j=3*walk(to,ring,p[q],p[q+1],p[q+2],i), a=toNormal[j],b=toNormal[j+1],c=toNormal[j+2];
+    const facing=normal[q]*a+normal[q+1]*b+normal[q+2]*c;
+    if(!(facing>.3)) continue;                       // the two say different things here: it stays, by degrees
+    let h=((to[j]-p[q])*a+(to[j+1]-p[q+1])*b+(to[j+2]-p[q+2])*c)/facing;
+    h*=ease(.3,.6,facing)*ease(1,.5,Math.abs(h));
+    for(let k=0;k<3;k++) out[q+k]+=h*normal[q+k];
+  }
+  return out;
+}
+
 function solve(A,b,n) {                              // symmetric and positive, by Cholesky; the upper half is given
   for(let j=0;j<n;j++) {
     for(let k=0;k<j;k++) {const f=A[k*n+j];if(f) for(let i=j;i<n;i++) A[j*n+i]-=f*A[k*n+i];}

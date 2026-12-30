@@ -237,7 +237,7 @@ dialog input{margin-top:3px}
 #sweepFrame path{fill:none;stroke:#fff;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;transition:stroke .2s,opacity .3s}
 #sweepFrame .oval{stroke:#ffd276;stroke-width:3}
 #sweepFrame .head,#sweepFrame .level{opacity:.6;stroke-dasharray:2 7}
-#sweepFrame .wait{stroke:#70fbca;stroke-width:6}
+#sweepFrame .wait{stroke:#70fbca;stroke-width:3.6;vector-effect:none}
 #sweepFrame #sweepArrow path{stroke:#70fbca;stroke-width:5}
 #sweepOutline[data-state="good"] .oval{stroke:#70fbca}
 #sweepOutline[data-state="film"] .oval{stroke:#ffffffa0}

@@ -146,10 +146,11 @@ try {
         if(/生成三维|推测面部/.test($("sweepSignal").textContent)) globalThis.__b??=Date.now();
         return {done:!$("review").hidden && $("details").textContent,notice:!$("sweepNotice").hidden && $("sweepNotice").textContent,
           says:[$("sweepSignal").textContent,$("sweepHint").textContent,$("sweepCount").textContent,v.videoWidth+"x"+v.videoHeight].join(" | ")};})()`;
-      let seen,said="";const story=[];
+      let seen,said="";const story=[], began={};       // when each stage of the building was first named
       for(const end=Date.now()+limit;Date.now()<end;await sleep(150)) {
         seen=await ask(look);
         if(seen.says!==said) story.push(((Date.now()-start)/1000).toFixed(1)+"s "+(said=seen.says));
+        for(const [stage,name] of Object.entries({refine:/比对|镜头与面部/,texture:/纹理|颜色/,hair:/重建头发/,head:/耳朵和颈部/,file:/准备本机|写入|导出/})) if(name.test(seen.says)) began[stage]??=((Date.now()-start)/1000).toFixed(1);
         if(seen.done || seen.notice) break;
       }
       if(!seen.done && !seen.notice) throw Error("timed out. It said:\n  "+story.slice(-25).join("\n  "));
@@ -179,7 +180,7 @@ try {
       if((o.hair || o.sides) && way==="file") await headShots(way);
       if(o.styles && way==="file") failed+=await tryStyles();
       const guess=way==="photo", refined=guess ? /Guessed from one/.test(mesh.extras.geometry) : /skin detail/.test(mesh.extras.geometry), plain=!o.old && !(mesh.extras.learned && mesh.extras.compiled);
-      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,
+      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
       const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !guess && !(seenHair>.3), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);

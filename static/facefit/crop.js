@@ -1,6 +1,6 @@
 // The part of a photograph or video frame that holds the face, as pixels in memory. A face taller than LIMIT is
 // reduced to it: finer skin than that costs time and memory and moves the surface by less than its own noise.
-import {headWindow} from "./hair.js?v=quiet1";
+import {headWindow} from "./hair.js?v=true1";
 const LIMIT=960;
 
 /** Where to cut: the landmarks' box and a margin, in photograph pixels, with the scale to keep it at. */
@@ -33,10 +33,22 @@ export function cutFace(source,landmarks,width,height,limit) {
   const box=faceWindow(landmarks,width,height,limit);
   return box && cut(source,box);
 }
-/** The whole head and its hair, small: hair is found by its outline, not by its detail. */
-export function cutHead(source,landmarks,width,height) {
-  const box=headWindow(landmarks,width,height);
+/** The whole head and its hair. Hair is found by its outline, in a small copy; its strands and the ears are drawn from this. */
+export function cutHead(source,landmarks,width,height,tall) {
+  const box=headWindow(landmarks,width,height,tall);
   return box && cut(source,box);
+}
+/** A picture no taller than `tall`, each pixel the mean of those it covers. */
+export function smaller(picture,tall=420) {
+  const {data,width,height,x0,y0,scale}=picture, k=tall/height;
+  if(k>=1) return picture;
+  const w=Math.floor(width*k),h=Math.floor(height*k),out=new Uint8ClampedArray(4*w*h);
+  for(let y=0,o=0;y<h;y++) for(let x=0;x<w;x++,o+=4) {
+    const l=Math.floor(x/k),r=Math.max(l+1,Math.floor((x+1)/k)),t=Math.floor(y/k),b=Math.max(t+1,Math.floor((y+1)/k)),n=(r-l)*(b-t);
+    for(let c=0;c<3;c++) {let s=0;for(let j=t;j<b;j++) for(let i=l;i<r;i++) s+=data[4*(j*width+i)+c];out[o+c]=s/n;}
+    out[o+3]=255;
+  }
+  return {data:out,width:w,height:h,x0,y0,scale:scale*k};
 }
 export function releaseCanvas() {
   if(canvas) canvas.width=canvas.height=0;

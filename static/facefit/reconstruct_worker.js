@@ -1,5 +1,5 @@
 // Runs one reconstruction away from the page. Messages stay between this page and its own worker.
-import {reconstruct} from "./reconstruct.js?v=quiet1";
+import {reconstruct} from "./reconstruct.js?v=true1";
 self.onmessage=async({data})=>{
   try {
     const result=await reconstruct(data,text=>self.postMessage({progress:text}));

@@ -1,5 +1,6 @@
-import { dot, normals, project } from "./fit_geometry.js?v=quiet1";
-import { eyeFaults } from "./eyes.js?v=quiet1";
+import { dot, normals, project } from "./fit_geometry.js?v=true1";
+import { eyeFaults } from "./eyes.js?v=true1";
+import { spread } from "./hair.js?v=true1";
 
 // Barycentric rasterizer in pixel-centre coordinates.
 function raster(size,a,b,c,visit) {
@@ -51,7 +52,7 @@ function projectCage(cam,mesh,N,{zone,primary=false,even=false}) {
 }
 
 // Calls add(texel, weight, r, g, b, hair) for every texel of the texture that this view shows.
-function contribute(cam,mesh,N,uv,size,add,how) {
+function contribute(cam,mesh,N,uv,size,add,how,wanted=null) {
   const {pv,depths}=projectCage(cam,mesh,N,how), near=how.even ? .3 : .25;
   // The crop of the photograph around the face: its corner and its pixels per photograph pixel.
   const {data,width,height,x0,y0,scale}=cam.frame.crop, W=cam.frame.width*scale,H=cam.frame.height*scale, head=cam.frame.head;
@@ -61,7 +62,7 @@ function contribute(cam,mesh,N,uv,size,add,how) {
     if ((b.u-a.u)*(c.v-a.v)-(c.u-a.u)*(b.v-a.v)>=0 || a.weight+b.weight+c.weight<.012) continue;
     raster(size,uv[i],uv[j],uv[k],(idx,u,v,w)=>{
       const weight=u*a.weight+v*b.weight+w*c.weight;
-      if (weight<.004) return;
+      if (weight<.004 || wanted && !wanted(idx,weight)) return;
       const su=u*a.u+v*b.u+w*c.u, sv=u*a.v+v*b.v+w*c.v, x=W*su-x0*scale-.5, y=H*sv-y0*scale-.5;
       if (x<0 || y<0 || x>=width-1 || y>=height-1) return;
       const zx=Math.round(u*a.z[0]+v*b.z[0]+w*c.z[0]);
@@ -107,6 +108,7 @@ function fill(values,n) {
 // ---- which views, and how much of each ----------------------------------------------------------------------------------
 // Use a bounded subset of the fitting views for texture. A view whose hair was marked can keep the hair off the skin; one
 // with open eyes that look where they mostly look serves the eyes.
+const MORE=16;
 function sources(cams) {
   const targets = [[0,0],[-34,0],[34,0],[-66,0],[66,0],[0,-18],[0,18],[-42,-16],[42,-16],[-42,20],[42,20]];
   const fault=eyeFaults(cams.map(c=>({yaw:c.angle,pitch:c.pitch,landmarks:c.frame.landmarks,width:c.frame.width,height:c.frame.height})));
@@ -117,24 +119,36 @@ function sources(cams) {
     for(let i=1;i<cams.length;i++) if(score(cams[i],i)<score(cams[best],best)) best=i;
     return best;
   });
-  return [...new Set(chosen)].map(i=>({cam:cams[i],fault:fault[i]}));
+  const main=[...new Set(chosen)], rest=cams.map((c,i)=>({i,yaw:c.angle,pitch:c.pitch})).filter(({i})=>!main.includes(i) && fault[i]<.5);
+  return {views:main.map(i=>({cam:cams[i],fault:fault[i]})),more:spread(rest,MORE).map(({i})=>({cam:cams[i],fault:fault[i]}))};
 }
 const step=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
 const RIM=[127,162,21,54,103,67,109,10,338,297,332,284,251,389,356];   // the face's edge over forehead and temples
 
 /** Of every corner: how much it belongs to an eye or the mouth (0 to 1, with a soft edge), whose detail comes from one
- * view alone, and whether hair may be told from a brow there. */
+ * view alone, and to a brow, which is no hair that hangs and stays as it is. */
 function regions(p) {
   const mid=ids=>[0,1,2].map(k=>ids.reduce((s,i)=>s+p[i][k],0)/ids.length), far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
   const right=mid([33,133,159,145]),left=mid([263,362,386,374]),mouth=mid([61,291,0,17]);
   const unit=far(right,left)/6.34;                      // the template's centimetre on this face
   const oval=(q,c,a,b)=>Math.hypot((q[0]-c[0])/(a*unit),(q[1]-c[1])/(b*unit));
-  const brow=[70,63,105,66,107,300,293,334,296,336].map(i=>p[i]);
   return p.map(q=>({
     eye:Math.max(...[right,left].map(c=>step(1,.55,oval(q,c,2.25,1.5)))),
     mouth:step(1,.55,oval(q,mouth,3.7,2.1)),
-    brow:Math.max(...brow.map(b=>step(.95,.5,far(q,b)/unit))),
+    brow:Math.max(...BROWS.map(b=>step(.55,0,toStrip(q,b,p)/unit))),
   }));
+}
+// The brows as the detector places them: a strip each, [upper edge], [lower edge], from the temple to the nose.
+const BROWS=[[[70,63,105,66,107],[46,53,52,65,55]],[[300,293,334,296,336],[276,283,282,295,285]]];
+// How far a point is from the strip between two edges; 0 inside. Seen from the front.
+function toStrip(q,[up,low],p) {
+  const ring=[...up,...low.slice().reverse()].map(i=>p[i]);let best=Infinity,inside=false;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
+    const a=ring[j],b=ring[i],x=b[0]-a[0],y=b[1]-a[1],t=Math.max(0,Math.min(1,((q[0]-a[0])*x+(q[1]-a[1])*y)/(x*x+y*y||1)));
+    best=Math.min(best,Math.hypot(q[0]-a[0]-t*x,q[1]-a[1]-t*y));
+    if(a[1]>q[1]!==b[1]>q[1] && q[0]<x*(q[1]-a[1])/y+a[0]) inside=!inside;
+  }
+  return inside ? 0 : best;
 }
 
 // ---- light and hair, at a quarter of the texture's size -------------------------------------------------------------------
@@ -147,12 +161,23 @@ function lowTones(view,mesh,N,uv,zone,size) {
   return {sum,hair};
 }
 function blur(a,n,channels,radius,rounds=3) {
-  const out=a.slice(), line=new Float32Array(n);
-  for(let round=0;round<rounds;round++) for(const across of [true,false]) for(let c=0;c<channels;c++) for(let r=0;r<n;r++) {
-    const at=i=>channels*(across ? r*n+i : i*n+r)+c;
-    let s=0;for(let i=0;i<Math.min(n,radius);i++) s+=out[at(i)];
-    for(let i=0;i<n;i++) {if(i+radius<n) s+=out[at(i+radius)];if(i-radius-1>=0) s-=out[at(i-radius-1)];line[i]=s;}
-    for(let i=0;i<n;i++) out[at(i)]=line[i]/(2*radius+1);
+  let out=a.slice(), to=new Float32Array(a.length);
+  const row=n*channels, sum=new Float64Array(row), by=1/(2*radius+1), first=Math.min(n,radius);
+  for(let round=0;round<rounds;round++) {
+    for(let y=0,o=0;y<n;y++,o+=row) for(let c=0;c<channels;c++) {
+      let s=0;for(let i=0;i<first;i++) s+=out[o+i*channels+c];
+      for(let i=0,k=o+c;i<n;i++,k+=channels) {if(i+radius<n) s+=out[k+radius*channels];if(i>radius) s-=out[k-(radius+1)*channels];to[k]=s*by;}
+    }
+    [out,to]=[to,out];
+    sum.fill(0);                                         // down, a whole row at a time: the next number is always the next in memory
+    for(let y=0;y<first;y++) for(let k=0,o=y*row;k<row;k++) sum[k]+=out[o+k];
+    for(let y=0;y<n;y++) {
+      const o=y*row;
+      if(y+radius<n) for(let k=0,q=o+radius*row;k<row;k++) sum[k]+=out[q+k];
+      if(y>radius) for(let k=0,q=o-(radius+1)*row;k<row;k++) sum[k]-=out[q+k];
+      for(let k=0;k<row;k++) to[o+k]=sum[k]*by;
+    }
+    [out,to]=[to,out];
   }
   return out;
 }
@@ -181,20 +206,22 @@ function hairOn(tones,uvs,brow,feature,skinny,size) {
   const skin=cheek[cheek.length>>1]||128, top=Math.round(uvs[10][1]*size), low=Math.round(uvs[9][1]*size), far=Math.round(.17*size);
   const calm=[];for(let i=0;i<h.length;i++) if(l[i]>0 && h[i]>=0 && h[i]<.05 && skinny[i] && !feature[i] && !brow[i]) calm.push(busy[i]);
   const usual=calm.sort((a,b)=>a-b)[calm.length>>1]||0;
-  const on=new Uint8Array(h.length), stack=[], steps=new Uint8Array(h.length);
+  const on=new Uint8Array(h.length), past=new Uint8Array(h.length), stack=[], steps=new Uint8Array(h.length);
   const enter=(i,from)=>{
-    if(on[i] || !skinny[i]) return;
-    // Over a brow it takes more: the mask often takes one for hair.
-    const mass=h[i]>.30+.42*brow[i], ends=steps[from]<far && i>=0 && Math.floor(i/size)<low+4 && !(brow[i]>.35) && !(feature[i]>.2) &&
+    if(past[i] || !skinny[i]) return;
+    // A brow is no hair that hangs, though the mask often takes one for it, a fair one above all: it is passed over.
+    const mass=h[i]>.30, ends=steps[from]<far && i>=0 && Math.floor(i/size)<low+4 && !(feature[i]>.2) &&
       (h[i]>.10 || busy[i]>Math.max(.012,2.6*usual) || dark[i]>=0 && dark[i]<.45*skin);
-    if(mass || ends) {on[i]=1;steps[i]=mass ? 0 : steps[from]+1;stack.push(i);}
+    if(mass || ends) {past[i]=1;if(!(brow[i]>.3)) on[i]=1;steps[i]=mass ? 0 : steps[from]+1;stack.push(i);}
   };
   for(const r of RIM) {
     const x=Math.round(uvs[r][0]*size-.5),y=Math.round(uvs[r][1]*size-.5);
-    for(let b=-4;b<=9;b++) for(let a=-7;a<=7;a++) if(x+a>=0&&x+a<size&&y+b>=0&&y+b<size) {const i=(y+b)*size+x+a;if(h[i]>.30+.42*brow[i]) enter(i,i);}
+    for(let b=-4;b<=9;b++) for(let a=-7;a<=7;a++) if(x+a>=0&&x+a<size&&y+b>=0&&y+b<size) {
+      const i=(y+b)*size+x+a;if(h[i]>.30 || h[i]>.04 && busy[i]>Math.max(.018,4*usual)) enter(i,i);}
   }
   for(let q=0;q<stack.length;q++) {const i=stack[q],x=i%size;if(x) enter(i-1,i);if(x<size-1) enter(i+1,i);if(i>=size) enter(i-size,i);if(i<size*(size-1)) enter(i+size,i);}
-  return stack.length<.0004*size*size ? none : {on:Float32Array.from(on),count:stack.length};
+  const count=on.reduce((a,b)=>a+b,0);
+  return count<.0004*size*size ? none : {on:Float32Array.from(on),count};
 }
 
 /** Blend the views' colours in texture space. Every camera's frame carries its face crop. Pure: no canvas.
@@ -203,36 +230,45 @@ function hairOn(tones,uvs,brow,feature,skinny,size) {
  * wide soft borders; fine detail then comes mostly from the view that sees a place best, and that of the eyes and the mouth
  * from one view alone. Nothing changes from one texel to the next because another view takes over. Hair that hangs over
  * the forehead is left out, with its shadow: the skin goes on under it. */
+const SHARP=4, TEXEL=1, CRISP=1.2;
 export function fuse(mesh,size,onProgress=()=>{}) {
-  const views=sources(mesh.cams), N=normals(mesh.positions,mesh.triangles), zone=regions(mesh.positions);
+  const {views,more}=sources(mesh.cams), N=normals(mesh.positions,mesh.triangles), zone=regions(mesh.positions);
   const small=size>=256 ? size>>2 : size, place=n=>mesh.uvs.map(([u,v])=>[u*n-.5,v*n-.5]), uvLow=place(small), uv=place(size), cells=small*small;
   onProgress("正在统一各角度的光照…");
-  const tones=views.map(v=>({...lowTones(v.cam,mesh,N,uvLow,zone,small),marked:!!v.cam.frame.head}));
-  const spread=new Float32Array(cells), feature=new Float32Array(cells), skinny=new Float32Array(cells);
+  const tones=[...views,...more].map(v=>({...lowTones(v.cam,mesh,N,uvLow,zone,small),marked:!!v.cam.frame.head,fault:v.fault}));
+  const brows=new Float32Array(cells), feature=new Float32Array(cells), skinny=new Float32Array(cells);
   for(const [i,j,k] of mesh.triangles) raster(small,uvLow[i],uvLow[j],uvLow[k],(idx,u,v,w)=>{
-    const f=q=>u*zone[i][q]+v*zone[j][q]+w*zone[k][q];feature[idx]=Math.max(f("eye"),.8*f("mouth"));spread[idx]=f("brow");skinny[idx]=1;});
-  const hair=hairOn(tones,mesh.uvs,spread,feature,skinny,small), wide=Math.max(1,Math.round(small/64));
+    const f=q=>u*zone[i][q]+v*zone[j][q]+w*zone[k][q];feature[idx]=Math.max(f("eye"),.8*f("mouth"));brows[idx]=f("brow");skinny[idx]=1;});
+  const hair=hairOn(tones,mesh.uvs,brows,feature,skinny,small), wide=Math.max(1,Math.round(small/64));
   // Hair with a margin, soft: strands beyond the mask and the darkest of their shadow.
-  const near=hair.count ? blur(hair.on,small,1,wide,2) : hair.on, off=Float32Array.from(near,(v,i)=>step(.01,.13,v)*(1-.9*spread[i]*(1-hair.on[i])));
+  const near=hair.count ? blur(hair.on,small,1,wide,2) : hair.on, off=Float32Array.from(near,(v,i)=>step(.01,.13,v)*(1-step(.05,.75,brows[i])));
   // Low tones of each view, mostly from plain skin: eyes and lips would colour what is round them, and hair says nothing of skin.
-  const lows=tones.map(({sum},v)=>{
+  const lows=tones.map(({sum,fault})=>{
     const a=new Float32Array(4*cells);
-    for(let i=0;i<cells;i++) {const k=(1-(.6+.4*views[v].fault)*feature[i])*(1-off[i]);for(let c=0;c<4;c++) a[4*i+c]=k*sum[4*i+c];}
+    for(let i=0;i<cells;i++) {const k=(1-(.6+.4*fault)*feature[i])*(1-.5*brows[i])*(1-off[i]);for(let c=0;c<4;c++) a[4*i+c]=k*sum[4*i+c];}
     return blur(a,small,4,Math.max(1,Math.round(small/32)),3);
   });
   // One gain per view and colour first, against the front view where both see skin; then what differs from place to place.
-  const total=new Float32Array(4*cells), gains=views.map(()=>[1,1,1]), EPS=1e-3;
-  for(let round=0;round<4;round++) {
+  // A highlight wanders over the skin while the head turns: a view that is much lighter somewhere than the others are there,
+  // and paler, shows the lamp and not the skin, and says little of it.
+  const total=new Float32Array(4*cells), gains=lows.map(()=>[1,1,1]), EPS=1e-3, glint=lows.map(()=>new Float32Array(cells).fill(1));
+  for(let round=0;round<6;round++) {
     total.fill(0);
     lows.forEach((a,v)=>{for(let i=0;i<cells;i++) if(a[4*i+3]>EPS) {
-      const w=a[4*i+3];for(let c=0;c<3;c++) total[4*i+c]+=gains[v][c]*a[4*i+c];total[4*i+3]+=w;}});
-    lows.forEach((a,v)=>{
-      const s=[0,0,0];let m=1e-9;
-      for(let i=0;i<cells;i++) if(a[4*i+3]>EPS && total[4*i+3]>EPS) {
-        const w=a[4*i+3];m+=w;for(let c=0;c<3;c++) s[c]+=w*Math.log((total[4*i+c]/total[4*i+3]+1)/(gains[v][c]*a[4*i+c]/a[4*i+3]+1));}
-      for(let c=0;c<3;c++) gains[v][c]*=Math.exp(s[c]/m);
-    });
-    const base=gains[0].slice();for(const g of gains) for(let c=0;c<3;c++) g[c]/=base[c];
+      const g=glint[v][i];for(let c=0;c<3;c++) total[4*i+c]+=g*gains[v][c]*a[4*i+c];total[4*i+3]+=g*a[4*i+3];}});
+    if(round<4) {
+      lows.forEach((a,v)=>{
+        const s=[0,0,0];let m=1e-9;
+        for(let i=0;i<cells;i++) if(a[4*i+3]>EPS && total[4*i+3]>EPS) {
+          const w=a[4*i+3];m+=w;for(let c=0;c<3;c++) s[c]+=w*Math.log((total[4*i+c]/total[4*i+3]+1)/(gains[v][c]*a[4*i+c]/a[4*i+3]+1));}
+        for(let c=0;c<3;c++) gains[v][c]*=Math.exp(s[c]/m);
+      });
+      const base=gains[0].slice();for(const g of gains) for(let c=0;c<3;c++) g[c]/=base[c];
+    }
+    if(round>0) lows.forEach((a,v)=>{for(let i=0;i<cells;i++) if(a[4*i+3]>EPS && total[4*i+3]>EPS) {
+      const q=k=>(gains[v][k]*a[4*i+k]/a[4*i+3]+2)/(total[4*i+k]/total[4*i+3]+2), up=.3*q(0)+.59*q(1)+.11*q(2), pale=Math.max(0,q(2)/q(0)-1);
+      glint[v][i]=1/(1+(Math.max(0,up-1.05+pale)/.12)**2);
+    }});
   }
   const light=new Float32Array(4*cells);
   for(let i=0;i<cells;i++) for(let c=0;c<4;c++) light[4*i+c]=!(total[4*i+3]>EPS && off[i]<.5) ? 0 : c<3 ? total[4*i+c]/total[4*i+3] : 1;
@@ -247,6 +283,26 @@ export function fuse(mesh,size,onProgress=()=>{}) {
   });
 
   const values=new Float32Array(4*size*size), scale=small/size;
+  // Middle tones, down to about a millimetre, from all the views at once: what the lamp does to one of them is lost among the
+  // others. Only the eyes and the mouth, which move, are the front view's.
+  const middle=new Float32Array(4*cells), plain=tones.map(({sum})=>{const a=new Float32Array(sum.length);for(let i=0;i<cells;i++) if(sum[4*i+3]>EPS) {for(let c=0;c<3;c++) a[4*i+c]=sum[4*i+c]/sum[4*i+3];a[4*i+3]=1;}return a;});
+  tones.forEach(({sum,hair:h,marked},v)=>{
+    const a=plain[v],g=shades[v];
+    for(let i=0;i<cells;i++) if(a[4*i+3]) {
+      const q=c=>(a[4*i+c]*g[4*i+c]+2)/(light[4*i+c]+2), up=.3*q(0)+.59*q(1)+.11*q(2), pale=Math.max(0,q(2)/q(0)-1), own=feature[i], share=sum[4*i+3];
+      let w=share*glint[v][i]/(1+(Math.max(0,up-1.12+.6*pale)/.12)**2);
+      if(marked && hair.count && off[i]>.001) w*=1-.98*step(.1,.4,h[i]/share);
+      w*=v ? (1-own)**2+1e-4 : 1+8*own;
+      for(let c=0;c<3;c++) middle[4*i+c]+=w*a[4*i+c]*g[4*i+c];middle[4*i+3]+=w;
+    }
+  });
+  for(let i=0;i<cells;i++) if(middle[4*i+3]>1e-6) {for(let c=0;c<3;c++) middle[4*i+c]/=middle[4*i+3];middle[4*i+3]=1;} else middle[4*i]=middle[4*i+1]=middle[4*i+2]=middle[4*i+3]=0;
+  fill(middle,small);
+  const soft=blur(middle,small,4,TEXEL,2);plain.length=views.length;
+  for(let v=0;v<plain.length;v++) {fill(plain[v],small);plain[v]=blur(plain[v],small,4,TEXEL,2);}
+  // How well the best view sees each place: the others need not be looked at there.
+  const best=new Float32Array(cells);
+  views.forEach(({cam},n)=>contribute(cam,mesh,N,uvLow,small,(idx,weight)=>{if(weight>best[idx]) best[idx]=weight;},{zone,primary:n===0}));
   const sample=(a,ch,c,x,y)=>{                         // a small map between its texels
     x=Math.max(0,Math.min(small-1.001,(x+.5)*scale-.5));y=Math.max(0,Math.min(small-1.001,(y+.5)*scale-.5));
     const ix=x|0,iy=y|0,fx=x-ix,fy=y-iy,o=ch*(iy*small+ix)+c,r=ch*small;
@@ -254,19 +310,28 @@ export function fuse(mesh,size,onProgress=()=>{}) {
   };
   for (let n=0;n<views.length;n++) {
     onProgress("正在融合可见纹理 · "+(n+1)+" / "+views.length);
-    const g=shades[n], marked=tones[n].marked;
+    const g=shades[n], marked=tones[n].marked, wide=small/size;
     contribute(views[n].cam,mesh,N,uv,size,(idx,weight,r,gr,b,h)=>{
       const x=idx%size,y=(idx-x)/size;
       if(hair.count) {const o=sample(off,1,0,x,y);if(o>.995) return;if(marked && o>.001) weight*=1-.98*step(.1,.4,h);}
-      values[4*idx]+=weight*r*sample(g,4,0,x,y);values[4*idx+1]+=weight*gr*sample(g,4,1,x,y);values[4*idx+2]+=weight*b*sample(g,4,2,x,y);
-      values[4*idx+3]+=weight;
-    },{zone,primary:n===0});
+      // Finer than that, how a view differs from its own middle tones there: the one that sees the place best says it. The
+      // mean of several would be a soft, waxy skin.
+      const own=plain[n], R=(r+2)/(sample(own,4,0,x,y)+2),G=(gr+2)/(sample(own,4,1,x,y)+2),B=(b+2)/(sample(own,4,2,x,y)+2);
+      const lit=(r*sample(g,4,0,x,y)+gr*sample(g,4,1,x,y)+2)/(sample(soft,4,0,x,y)+sample(soft,4,1,x,y)+2);
+      const w=weight**SHARP/(1+(Math.max(0,lit-1.25)/.15)**2);
+      values[4*idx]+=w*R;values[4*idx+1]+=w*G;values[4*idx+2]+=w*B;values[4*idx+3]+=w;
+    },{zone,primary:n===0},(idx,weight)=>weight>.35*best[((idx/size|0)*wide|0)*small+((idx%size)*wide|0)]);
   }
+  // Bangs throw thin shadows on the skin below them, and those are none of its marks: fine detail is
+  // held back there, but not where a brow is dark.
+  const under=hair.count ? blur(hair.on,small,1,5*wide,3) : null, shade=under && Float32Array.from(under,(v,i)=>step(.002,.04,v)*(1-step(.6,1,brows[i])*step(.96,.86,(middle[4*i]+middle[4*i+1])/(light[4*i]+light[4*i+1]+1)))*(1-step(.02,.3,feature[i])));
   const seen=new Uint8Array(size*size);
   let count=0;
-  for(let i=0;i<values.length;i+=4) if (values[i+3]>.004) {
+  for(let i=0;i<values.length;i+=4) if (values[i+3]>1e-9) {
     seen[i>>2]=1;count++;
-    for(let k=0;k<3;k++) values[i+k]/=values[i+3];
+    const x=(i>>2)%size,y=((i>>2)-x)/size;
+    const held=shade ? sample(shade,1,0,x,y) : 0, least=.3+.67*held, most=2.4-1.37*held;
+    for(let k=0;k<3;k++) values[i+k]=(sample(soft,4,k,x,y)+2)*Math.max(least,Math.min(most,(values[i+k]/values[i+3])**CRISP))-2;
   } else values[i+3]=values[i]=values[i+1]=values[i+2]=0;
   if (count<.3*size*size*(hair.count ? .8 : 1)) throw Error("可见纹理不足，请补拍正面和左右斜面。");
   fill(values,size);

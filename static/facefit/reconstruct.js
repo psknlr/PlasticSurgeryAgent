@@ -1,13 +1,13 @@
 // One face from its views: the landmark fit, then the photographs' own evidence, then the texture. No canvas, no
 // network and no page: the same function runs in a worker, on the page and in Node.
-import {fitWithPrior,interpolating} from "./fit_geometry.js?v=quiet1";
-import {denseSurface,experiment} from "./shape.js?v=quiet1";
-import {pyramid,refineFace} from "./photometric.js?v=quiet1";
-import {flat,unflat,hierarchy} from "./surface.js?v=quiet1";
-import {fuse} from "./fit_texture.js?v=quiet1";
-import {growHair} from "./hair.js?v=quiet1";
-import {wholeHead} from "./head.js?v=quiet1";
-import {measureSides,colourSides} from "./sides.js?v=quiet1";
+import {fitWithPrior,interpolating} from "./fit_geometry.js?v=true1";
+import {denseSurface,experiment} from "./shape.js?v=true1";
+import {pyramid,refineFace} from "./photometric.js?v=true1";
+import {flat,unflat,hierarchy} from "./surface.js?v=true1";
+import {fuse} from "./fit_texture.js?v=true1";
+import {growHair} from "./hair.js?v=true1";
+import {wholeHead} from "./head.js?v=true1";
+import {measureSides,colourSides} from "./sides.js?v=true1";
 
 /** frames: [{yaw,pitch,width,height,landmarks,role,crop:{data,width,height,x0,y0,scale}, head?:{picture,mask}}]; the
  * views with a head window and its hair mask (hair.js) also give the hair, or null when there is none to show. */

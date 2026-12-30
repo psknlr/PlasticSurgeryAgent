@@ -96,6 +96,15 @@ jobs:
           python tools/face_video/render.py run --head wide --motion turn --seed 21 --seconds 11 --fps 15 --hair short --away 520
       - name: From video to model in Chrome
         run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles
+      - name: TEMPORARY the version before, on the same machine
+        if: always()
+        run: |
+          git fetch -q --depth 1 origin main && git worktree add -q ../before FETCH_HEAD
+          python ../before/tools/build_browser.py --out before
+          mkdir old && cp run/* old/ && rm -f old/browser_*
+          node tools/face_video/browser_check.mjs --site before --dir old --hair --old --ways file,finest || true
+          node tools/face_video/browser_check.mjs --site dist --dir run --hair --ways file,finest
+          python tools/face_video/score.py old/truth.npz old/browser_file.json old/browser_finest.json
       - name: A bald head with other ears and another neck, measured in Chrome
         run: |
           python tools/face_video/render.py sides --head original --parts large --motion turn --seed 23 --seconds 9 --fps 15
@@ -113,6 +122,7 @@ jobs:
       - name: How close it came
         run: |
           python tools/face_video/score.py run/truth.npz run/browser_file.json run/browser_live.json run/browser_fast.json run/browser_finest.json --worst 1.0
+          python tools/face_video/score.py run/truth.npz run/browser_photo.json --worst 2.5
           for way in file live fast finest; do
             python tools/face_video/score_hair.py run/truth.npz run/browser_$way.json run/browser_${way}_hair.json --worst 8
           done

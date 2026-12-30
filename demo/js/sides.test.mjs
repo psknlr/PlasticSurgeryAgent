@@ -4,7 +4,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {asMeasured,fitHead,head,headNote,makeBust,wholeHead} from "../../web/facefit/head.js";
-import {measureSides} from "../../web/facefit/sides.js";
+import {measureSides,agree} from "../../web/facefit/sides.js";
 import {depthMap,facing,lens} from "../../web/facefit/hair.js";
 import {denseSurface} from "../../web/facefit/shape.js";
 
@@ -92,4 +92,28 @@ test("too few pictures, or none that agree, leave the plain head",()=>{
   assert.equal(measureSides(views.slice(0,5),false)(plain,face,warp.size),null);
   for(const v of views) for(let i=0;i<v.picture.data.length;i+=4) v.picture.data.set([180,140,120],i);
   assert.deepEqual(build(measureSides(views,false)).measured,{left:false,right:false,neck:0});
+});
+
+test("matching along eight ways with two rows in hand gives, bit for bit, what whole pictures gave",()=>{
+  const L=20;
+  const whole=({W,H,cost,on},P1=.06,P2=.45)=>{
+    const sum=new Float32Array(cost.length);
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]) {
+      const path=new Float32Array(cost.length);
+      for(let yy=0;yy<H;yy++) for(let xx=0;xx<W;xx++) {
+        const x=dx<0 ? W-1-xx : xx,y=dy<0 ? H-1-yy : yy,i=y*W+x,a=x-dx,b=y-dy,j=b*W+a;
+        if(!on[i]) continue;
+        const from=a>=0 && b>=0 && a<W && b<H && on[j] ? path.subarray(j*L,j*L+L) : null, low=from ? Math.min(...from) : 0;
+        for(let l=0;l<L;l++) path[i*L+l]=from ? Math.min(from[l],l ? from[l-1]+P1 : Infinity,l<L-1 ? from[l+1]+P1 : Infinity,low+P2)+cost[i*L+l]-low : cost[i*L+l];
+      }
+      for(let i=0;i<sum.length;i++) sum[i]+=path[i];
+    }
+    return sum;
+  };
+  let seed=5;const random=()=>((seed=seed*48271%2147483647)/2147483647);
+  for(let k=0;k<12;k++) {
+    const W=1+Math.floor(random()*30),H=1+Math.floor(random()*30);
+    const job={W,H,cost:Float32Array.from({length:W*H*L},()=>2*random()),on:Uint8Array.from({length:W*H},()=>random()<[.4,.8,1][k%3])};
+    assert.deepEqual(agree(job),whole(job));
+  }
 });

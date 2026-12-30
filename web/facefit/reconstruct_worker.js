@@ -1,9 +1,26 @@
-// Runs one reconstruction away from the page. Messages stay between this page and its own worker.
-import {reconstruct} from "./reconstruct.js?v=true1";
-self.onmessage=async({data})=>{
+// Runs one reconstruction away from the page. Messages stay between this page and its own workers. It says when it is
+// ready: only then does the page hand over the pictures, which move here and are not copied.
+import {reconstruct} from "./reconstruct.js?v=learn1";
+import {fuse} from "./fit_texture.js?v=learn1";
+import {loadKernel} from "./kernel.js?v=learn1";
+import {loadPrior} from "./prior.js?v=learn1";
+import {assign,helper} from "./handover.js?v=learn1";
+
+const hand=(message,buffers)=>self.postMessage(message,[...new Set(buffers.filter(Boolean))]);
+// Of a head's picture the colours need to know where the hair is; its pixels stay here, for the hair.
+const outline=head=>head && {mask:head.mask,picture:{...head.picture,data:null}};
+self.onmessage=async({data:{job,skin,size}})=>{
   try {
-    const result=await reconstruct(data,text=>self.postMessage({progress:text}));
+    if(skin) {const texture=fuse(skin,size);hand({result:texture},[texture.pixels.buffer,texture.seen.buffer]);return;}
+    const [kernel,prior]=await Promise.all([loadKernel(),loadPrior()]);
+    // Four cores or more: the colours in a second worker, whose pictures of the face are needed nowhere else by then.
+    const aside=navigator.hardwareConcurrency>=4 ? (skin,size)=>{
+      const bare={...skin,cams:skin.cams.map(c=>({...c,of:null,frame:{...c.frame,head:outline(c.frame.head)}}))};
+      return assign(helper(),{skin:bare,size},bare.cams.map(c=>c.frame.crop?.data.buffer),()=>fuse(bare,size));
+    } : null;
+    const result=await reconstruct({...job,kernel,prior},text=>self.postMessage({progress:text}),aside);
     const {texture,hair,head}=result;
-    self.postMessage({result},[texture.pixels.buffer,texture.seen.buffer,...hair?[hair.atlas.pixels.buffer]:[],...head?[head.positions.buffer]:[]]);
+    hand({result},[texture.pixels.buffer,texture.seen.buffer,hair?.atlas.pixels.buffer,head?.positions.buffer]);
   } catch(e) {self.postMessage({error:e?.message || "处理失败，请检查可用内存。"});}
 };
+self.postMessage({ready:true});

@@ -3,8 +3,8 @@
 // for every person, kept apart from the reconstruction. The styles (styles.js) grow on the same head.
 //
 // Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
-import {surfaceNets,facing} from "./hair.js?v=true1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=true1";
+import {surfaceNets,facing} from "./hair.js?v=learn1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=learn1";
 
 export const clamp=(v,a,b)=>v<a?a:v>b?b:v, mix=(a,b,t)=>a+t*(b-a);
 export const ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};

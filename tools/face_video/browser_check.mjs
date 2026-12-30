@@ -1,7 +1,7 @@
 // The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
 // "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
 // under the page's own content policy, and the preview.
-//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest] [--hair]
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,photo] [--hair] [--old]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
 // screenshots, and prints times; with --hair the video has some and the model must too, --sides
 // asks for both ears and the neck measured, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
@@ -15,7 +15,7 @@ import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
 
 const {values:o}=parseArgs({options:{site:{type:"string"},dir:{type:"string"},chrome:{type:"string",default:"google-chrome"},
   limit:{type:"string",default:"90"},hair:{type:"boolean",default:false},styles:{type:"boolean",default:false},
-  sides:{type:"boolean",default:false},ways:{type:"string",default:"file,live,fast,finest"},print:{type:"boolean",default:false}}});
+  sides:{type:"boolean",default:false},ways:{type:"string",default:"file,live,fast,finest,photo"},old:{type:"boolean",default:false},print:{type:"boolean",default:false}}});
 const site=resolve(o.site), dir=resolve(o.dir), work=mkdtempSync(join(tmpdir(),"facefit-")), limit=1000*Number(o.limit);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",
@@ -34,6 +34,19 @@ execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-vf"
 const chrome=spawn(o.chrome,["--headless=new","--no-sandbox","--no-first-run","--disable-gpu-sandbox","--enable-unsafe-swiftshader",
   "--window-size=1200,1000","--remote-debugging-port=0",`--user-data-dir=${join(work,"profile")}`,"--use-fake-ui-for-media-stream",
   "--use-fake-device-for-media-stream",`--use-file-for-fake-video-capture=${join(work,"camera.mjpeg")}`,"about:blank"],{stdio:"ignore"});
+// One frame from the middle of the front view, for the page's guess from a single photograph.
+execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-frames:v","1","-q:v","2",join(work,"photo.jpg")]);
+// The most memory the page's own process and its workers held: they share one process.
+const profile=join(work,"profile");
+const held=()=>{
+  let most=0;
+  for(const p of readdirSync("/proc")) if(/^\d+$/.test(p)) try {
+    const line=readFileSync(`/proc/${p}/cmdline`,"utf8");
+    if(!line.includes("--type=renderer") || !line.includes(profile)) continue;
+    most=Math.max(most,Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${p}/status`,"utf8"))?.[1]||0)/1024);
+  } catch { /* gone meanwhile */ }
+  return Math.round(most);
+};
 let failed=0;
 try {
   const portFile=join(work,"profile/DevToolsActivePort");
@@ -115,7 +128,8 @@ try {
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
   for(const way of o.ways.split(",")) {     // the last two: the file again, in the other modes
-    const from=complaints.length;
+    const from=complaints.length;let peak=0;
+    const watch=setInterval(()=>{peak=Math.max(peak,held());},250);
     try {
       await send("Page.navigate",{url:home});
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
@@ -126,10 +140,10 @@ try {
       await ask(`(()=>{const a=document.getElementById("agree");a.checked=true;a.onchange();document.getElementById("yes").click();})()`);
       if(way!=="live") {
         const {root}=await send("DOM.getDocument"), {nodeId}=await send("DOM.querySelector",{nodeId:root.nodeId,selector:"#sweepFile"});
-        await send("DOM.setFileInputFiles",{nodeId,files:[join(dir,"video.mp4")]});
+        await send("DOM.setFileInputFiles",{nodeId,files:[way==="photo" ? join(work,"photo.jpg") : join(dir,"video.mp4")]});
       }
       const look=`(()=>{const $=id=>document.getElementById(id), v=$("sweepVideo");
-        if($("sweepSignal").textContent.includes("生成三维")) globalThis.__b??=Date.now();
+        if(/生成三维|推测面部/.test($("sweepSignal").textContent)) globalThis.__b??=Date.now();
         return {done:!$("review").hidden && $("details").textContent,notice:!$("sweepNotice").hidden && $("sweepNotice").textContent,
           says:[$("sweepSignal").textContent,$("sweepHint").textContent,$("sweepCount").textContent,v.videoWidth+"x"+v.videoHeight].join(" | ")};})()`;
       let seen,said="";const story=[];
@@ -158,20 +172,21 @@ try {
         triangles:Array.from(hair.indices),seen:Array.from(hair.observed)}));
       if(mesh.head) writeFileSync(join(dir,`browser_${way}_head.json`),JSON.stringify({positions:Array.from(mesh.head.positions,x=>20*x),
         triangles:Array.from(mesh.head.indices),seen:Array.from(mesh.head.observed),measured:mesh.head.measured}));
-      if(o.hair) {
+      if(o.hair && hair) {
         await ask(`document.getElementById("model").shadowRoot.querySelector('[data-view="left45"]').click()`);
         await sleep(400);await shot(`browser_${way}_hair.png`);
       }
       if((o.hair || o.sides) && way==="file") await headShots(way);
       if(o.styles && way==="file") failed+=await tryStyles();
-      const refined=/skin detail/.test(mesh.extras.geometry);
-      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,page:seen.done,refined,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,
+      const guess=way==="photo", refined=guess ? /Guessed from one/.test(mesh.extras.geometry) : /skin detail/.test(mesh.extras.geometry), plain=!o.old && !(mesh.extras.learned && mesh.extras.compiled);
+      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
-      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !(seenHair>.3), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !guess && !(seenHair>.3), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
-      if(!refined || few || bald || headless || unmeasured || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,views,seenHair,headless,measured:m,failedPreview,errors});}
+      if(!refined || plain || few || bald || headless || unmeasured || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,plain,views,seenHair,headless,measured:m,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
+    finally {clearInterval(watch);}
   }
   if(outside.length) {failed++;console.error("requests beyond reading this site:",outside);}
   socket.close();

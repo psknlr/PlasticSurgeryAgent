@@ -1,13 +1,13 @@
 // One face from its views: the landmark fit, then the photographs' own evidence, then the texture. No canvas, no
 // network and no page: the same function runs in a worker, on the page and in Node.
-import {fitWithPrior,interpolating} from "./fit_geometry.js?v=sides1";
-import {denseSurface,experiment} from "./shape.js?v=sides1";
-import {pyramid,refineFace} from "./photometric.js?v=sides1";
-import {flat,unflat,hierarchy} from "./surface.js?v=sides1";
-import {fuse} from "./fit_texture.js?v=sides1";
-import {growHair} from "./hair.js?v=sides1";
-import {wholeHead} from "./head.js?v=sides1";
-import {measureSides} from "./sides.js?v=sides1";
+import {fitWithPrior,interpolating} from "./fit_geometry.js?v=clean1";
+import {denseSurface,experiment} from "./shape.js?v=clean1";
+import {pyramid,refineFace} from "./photometric.js?v=clean1";
+import {flat,unflat,hierarchy} from "./surface.js?v=clean1";
+import {fuse} from "./fit_texture.js?v=clean1";
+import {growHair} from "./hair.js?v=clean1";
+import {wholeHead} from "./head.js?v=clean1";
+import {measureSides,colourSides} from "./sides.js?v=clean1";
 
 /** frames: [{yaw,pitch,width,height,landmarks,role,crop:{data,width,height,x0,y0,scale}, head?:{picture,mask}}]; the
  * views with a head window and its hair mask (hair.js) also give the hair, or null when there is none to show. */
@@ -54,7 +54,7 @@ export async function reconstruct({model,weights,frames,usePrior,size=1024},prog
   progress("正在测量耳朵和颈部…");
   // Ears and neck as the views show them, on a stand-in for the rest: the face stands without it.
   try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),
-    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair)});} catch {head=null;}
+    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair),colour:colourSides(beside)});} catch {head=null;}
   stats.head=head?.measured ?? null;
   times.head=clock()-t;t=clock();
   if(weights) {

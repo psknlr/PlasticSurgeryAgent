@@ -232,3 +232,9 @@ dialog input{margin-top:3px}
 .reach label{display:grid;gap:4px}
 .reach i{display:block;height:6px;border-radius:4px;background:#e3ebe8;overflow:hidden}
 .reach b{display:block;height:100%;width:0;background:#178a72;transition:width .2s}
+.tips{margin:14px 10px;padding:10px 14px;border-radius:10px;background:#e7f5ee;color:#0b4f40;font-size:14px;line-height:1.6}
+.camera .tips{background:#e7f5ee;color:#0b4f40}
+.tips summary{cursor:pointer;font-weight:600}
+.tips ol,.tips ul{margin:8px 0 2px;padding-left:22px}
+.tips li{margin:4px 0}
+.tips p{margin:8px 0 0}

@@ -10,6 +10,7 @@ modules run unchanged; only decoding differs outside a browser.
 | `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), or takes the stills of the guided mode (`--stills 9`) |
 | `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
+| `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
 | `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
 
 The head is the public scan this repository already ships ("Infinite, 3D Head Scan" by Lee Perry-Smith, CC BY 3.0),
@@ -24,6 +25,25 @@ python tools/face_video/detect.py out/a/video.mp4 dist/static/facefit/face_landm
 node tools/face_video/run.mjs out/a
 python tools/face_video/score.py out/a/truth.npz out/a/video.json
 ```
+
+`render.py` can also make the conditions that spoil a home recording: `--hair fringe` hangs bangs over the forehead,
+`--light hard` puts one lamp high and to a side, with shadows, `--eyes` opens the eyes, which then blink and glance
+aside, and `--below DEGREES` keeps the camera under the face, so that no picture shows the crown.
+
+## Results, 29 December 2026: bangs, a hard lamp, moving eyes, no crown
+
+Four videos made with those options (seeds 81 to 84), before (f021183) and after. The first two columns are
+`score_skin.py`'s; ears count only where they are not under hair.
+
+| Head | Forehead streaked | Steepest border, levels/mm | Face, mm | Ears, mm |
+|---|---|---|---|---|
+| Original, bangs | 42% → 0% | 33 → 25 | 0.47 → 0.45 | hidden |
+| Hump, bangs | 46% → 0% | 23 → 17 | 0.51 → 0.49 | hidden |
+| Asymmetric, bangs | 47% → 0% | 22 → 16 | 0.74 → 0.71 | hidden |
+| Wide, cropped | 0% → 0% | 31 → 24 | 0.46 → 0.48 | 1.5 → 1.3 |
+
+About 16 to 24 levels remain at the edge of the lips and in the folds of the lids, which are real. The four heads share
+one scan's skin, and none is a person's recording.
 
 ## Results, 28 December 2026
 

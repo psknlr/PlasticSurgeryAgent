@@ -1,7 +1,7 @@
 // Local-only review of a normalized face. No ruler, diagnostic overlays or device storage.
 import * as T from "../vendor/three/three.min.js";
-import { parseTwinGlb } from "../js/twin_evidence.js?v=sides1";
-import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=sides1";
+import { parseTwinGlb } from "../js/twin_evidence.js?v=clean1";
+import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=clean1";
 
 const active = new WeakMap();
 const views = {
@@ -329,7 +329,7 @@ export async function showModel(element, glb, stats = {}) {
     const canvas = $("canvas");
     renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     // The styles come with the page's own code; a preview works without them.
-    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=sides1", import.meta.url)).catch(() => null);
+    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=clean1", import.meta.url)).catch(() => null);
     if (disposed) return dispose;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     const geometry = new T.BufferGeometry(), texture = new T.Texture(bitmap);
@@ -373,6 +373,8 @@ export async function showModel(element, glb, stats = {}) {
         clay: new T.MeshStandardMaterial({ color: 0xa08c7a, roughness: .9, side: T.DoubleSide }),
         coverage: new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
       };
+      // Where hair and scalp all but touch, the hair is in front.
+      for (const look of Object.values(looks)) Object.assign(look, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -8 });
       owned.push(...Object.values(looks));
       hair = { mesh: new T.Mesh(shape, looks.color), looks };
       shape.computeBoundingSphere();

@@ -1,7 +1,7 @@
 // Trying a hairstyle on in the preview: the buttons, the strands' look, and the plain head under them.
 // Nothing here changes the reconstruction or the download.
-import {STYLES,COLORS,groom,wear} from "./styles.js?v=sides1";
-import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=sides1";
+import {STYLES,COLORS,groom,wear} from "./styles.js?v=clean1";
+import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=clean1";
 
 const vertex=`
 attribute vec4 along; attribute vec4 tone; varying vec3 vN,vT; varying vec2 vTone;
@@ -10,16 +10,17 @@ void main() {
   vTone=tone.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
 }`;
 // Light runs along a strand in two streaks, a sharp one of the light's colour and a wide one of the hair's
-// (Kajiya and Kay's model). The light stays with the viewer.
+// (Kajiya and Kay's model). The light stays with the viewer. The sharp one is faint and a little warm: more of it, and
+// dark hair turns to a washed-out grey.
 const fragment=`
 uniform vec3 color; uniform float plain; varying vec3 vN,vT; varying vec2 vTone;
 float streak(vec3 t,vec3 n,vec3 h,float shift,float e) {float d=dot(normalize(t+shift*n),h);return pow(max(0.,1.-d*d),e);}
 void main() {
   vec3 n=normalize(vN),t=normalize(vT),l=normalize(vec3(-.35,.75,.6)),h=normalize(l+vec3(0.,0.,1.));
   float lit=.42+.58*clamp(.5+.5*dot(n,l),0.,1.),front=clamp(.25+.9*dot(n,l),0.,1.),r=vTone.y-.5,k=vTone.x*vTone.x;
-  vec3 base=color*(.78+.44*vTone.y);
+  vec3 base=color*(.80+.40*vTone.y);
   vec3 c=base*lit*1.15;
-  if(plain<.5) c+=front*(streak(t,n,h,-.12+.16*r,45.)*(.05+.22*color)+streak(t,n,h,.14+.2*r,9.)*base*.9);
+  if(plain<.5) c+=front*(streak(t,n,h,-.12+.16*r,60.)*(vec3(.014,.012,.010)+.30*color)+streak(t,n,h,.14+.2*r,9.)*base*.8);
   gl_FragColor=vec4(k*c,1.);
   #include <colorspace_fragment>
 }`;
@@ -73,13 +74,14 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     const style=STYLES[current], rgb=style ? COLORS[tint][1] : [0,0,0], out=bust.mesh.geometry.attributes.color, c=new T.Color();
     strands.uniforms.color.value.setRGB(...(look==="color" ? rgb : look==="clay" ? [.30,.24,.19] : [.42,.42,.42]));
     strands.uniforms.plain.value=look==="color" ? 0 : 1;
-    const {colors,thin,scalp}=bust.made, roots=style?.soft ? thin : scalp, rate=head ? mixed : v=>c.setRGB(v,v,v,T.SRGBColorSpace).r;
+    const {colors,thin,scalp,own}=bust.made, roots=style?.soft ? thin : scalp, rate=head ? mixed : v=>c.setRGB(v,v,v,T.SRGBColorSpace).r;
     if(head && look==="coverage") {
       const c0=new T.Color(0x9aa5a2);for(let i=0;i<out.count;i++) out.setXYZ(i,c0.r,c0.g,c0.b);
       if(bust.made.seat) for(const [i,k] of bust.made.seat) out.setXYZ(i,...head.sure.subarray(3*k,3*k+3));
     } else for(let i=0;i<roots.length;i++) {
-      const w=style ? roots[i] : 0;
-      out.setXYZ(i,...[0,1,2].map(k=>rate(colors[3*i+k])*(1-w)+.6*w*rgb[k]));
+      // Under a style the scalp is all but the hair's own colour: it has gaps. The skin is the person's, as in the file.
+      const w=style ? style.soft ? roots[i] : Math.min(1,1.15*roots[i]) : 0, mine=own ? own[4*i+3] : 0;
+      out.setXYZ(i,...[0,1,2].map(k=>(mine*(own ? own[4*i+k] : 0)+(1-mine)*Math.min(1,rate(colors[3*i+k])*(own ? bust.made.rate[k] : 1)))*(1-w)+.6*w*rgb[k]));
     }
     out.needsUpdate=true;
     bust.mesh.material=look==="clay" ? clay : look==="coverage" && head ? head.looks.coverage : skin;

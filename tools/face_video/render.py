@@ -101,12 +101,12 @@ def normals(V, F):
     return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
 
 
-def path(motion: str, count: int, rng, aim, away: float = 0):
+def path(motion: str, count: int, rng, aim, away: float = 0, below: float = 0):
     """Camera pose per frame in the head's own frame, and the light's rotation (a turning head moves under it)."""
     t = np.linspace(0, 1, count)
     knots = [0, .06, .24, .30, .58, .64, .76, .82, .91, 1]
     yaw = np.interp(t, knots, [0, 0, -72, -72, 72, 72, 0, 0, 0, 0])
-    pitch = np.interp(t, knots, [0, 0, 3, 3, -3, -3, 0, -20, 22, 0])
+    pitch = np.interp(t, knots, [0, 0, 3, 3, -3, -3, 0, -20, 22 - below, 0]) - below
     soft = np.hanning(2 * max(3, count // 30) + 1)
     smooth = lambda v: np.convolve(np.pad(v, len(soft) // 2, mode="edge"), soft / soft.sum(), mode="valid")
     drift = lambda scale: smooth(smooth(rng.normal(0, scale * 4, count)))
@@ -124,10 +124,54 @@ def path(motion: str, count: int, rng, aim, away: float = 0):
     return poses, yaw, pitch
 
 
+def lamps(light):
+    """Where light comes from (camera's x right, y down, z into the scene; towards the lamp), its power, and the rest."""
+    if light == "hard":                                      # one lamp, high and to a side: what the capture guide warns of
+        return ((np.array([-.62, -.62, -.48]), 1.05), (np.array([.75, -.1, -.65]), .06)), .20, .10
+    return ((np.array([-.5, -.55, -.67]), .62), (np.array([.75, -.1, -.65]), .26)), .42, .16
+
+
+def eyes_at(k, fps, seed):
+    """How far open the eyes are (0 to 1) and where they look (mm right and up of the middle), frame by frame."""
+    rng = np.random.default_rng(seed + 4242)
+    t, at, blinks = k / fps, 0.0, []
+    while at < 60:
+        at += rng.uniform(.9, 2.4)
+        blinks.append(at)
+    o = min(1 - np.exp(-((t - b) / .11) ** 2) for b in blinks)
+    look, at = np.zeros(2), 0.0
+    while at < t:                                            # the gaze jumps now and then, and stays
+        look = rng.normal(0, 1, 2) * [2.6, .9] * (rng.random() < .55)
+        at += rng.uniform(.5, 1.6)
+    return float(o), look
+
+
+def paint_eyes(rgb, d, wide, look):
+    """Open eyes on the scan's closed lids: d are skin points in mm from the nose tip; rgb linear, blue first."""
+    out = rgb.copy()
+    for side in (-1, 1):
+        x, y = side * (d[:, 0] - side * EYE[0]), d[:, 1] - EYE[1] - .06 * side * (d[:, 0] - side * EYE[0])
+        half = np.sqrt(np.clip(1 - (x / 14.0) ** 2, 0, 1))
+        top, low = 5.6 * wide * half, -3.4 * wide * half
+        near = (np.abs(x) < 16) & (np.abs(y) < 9) & (d[:, 2] > -60)
+        soft = lambda v: np.clip(v / .5 + .5, 0, 1)[:, None]
+        ball = soft(np.minimum(top - y, y - low)) * near[:, None]
+        r = np.hypot(x - side * look[0], y - .8 - look[1])
+        eye = np.array([.62, .64, .66]) * (1 - .35 * (np.abs(x[:, None]) / 14) ** 2)
+        eye = eye + soft(5.7 - r) * (np.array([.035, .06, .11]) * (.6 + .6 * (r[:, None] / 5.7)) - eye)
+        eye = eye * (1 - .93 * soft(2.3 - r))
+        eye = eye + soft(.9 - np.hypot(x - side * look[0] + 1.8, y - 2.8 - look[1])) * (.9 - eye)
+        lash = np.exp(-((y - top) / .8) ** 2) * (half > .05) * near
+        out = out + ball * (eye * (1 - .35 * np.exp(-np.clip(top - y, 0, None) / 1.3))[:, None] - out)
+        out = out * (1 - .85 * lash[:, None])
+    return out
+
+
+EYE = (32.0, 33.0)
 STATE = {}
 
 
-def setup(variant, motion, focal, seed, k1, move, dim, clutter, style=None, parts="scan"):
+def setup(variant, motion, focal, seed, k1, move, dim, clutter, style=None, parts="scan", light="soft", eyes=False, fps=15):
     V, F, uv, tip = load_head(variant, parts)
     tex = lambda name: cv2.imread(str(HEAD / name)).astype(np.float32) / 255
     rng = np.random.default_rng(seed + 999)
@@ -137,7 +181,7 @@ def setup(variant, motion, focal, seed, k1, move, dim, clutter, style=None, part
             x, y, w, h = rng.integers([0, 0, 15, 15], [W, H, 220, 160])
             wall[y:y + h, x:x + w] = rng.choice([rng.random(3) * 3 - 1, [.1, .6, 1.4]])
     N = normals(V, F)
-    STATE["hair"] = None
+    STATE.update(hair=None, light=light, eyes=eyes, fps=fps)
     if style:
         P = strands.grow(style, V, F, N, tip, seed)
         q, T, along, which = strands.dense(P)
@@ -174,7 +218,7 @@ def comb(img, depth, R, t):
     eye = eye / np.linalg.norm(eye, axis=1, keepdims=True)
     value = np.full(len(q), .30, np.float32)
     shine = np.zeros(len(q), np.float32)
-    for way, power in ((np.array([-.5, -.55, -.67]), .62), (np.array([.75, -.1, -.65]), .26)):
+    for way, power in lamps(s["light"])[0]:
         way = way / np.linalg.norm(way)
         value += power * np.sqrt(np.clip(1 - (Tl @ way) ** 2, 0, 1))
         half = way - eye
@@ -184,6 +228,30 @@ def comb(img, depth, R, t):
     x, y, out = x[order], y[order], out[order].astype(np.float32)
     for dx, dy in ((1, 0), (0, 0)):
         img[y + dy, x + dx] = out
+
+
+def shadows(V, points, way, R):
+    """How much of the first lamp the head and its hair keep from each point, 0 to 1."""
+    s = STATE
+    way = way / np.linalg.norm(way)
+    way = R.T @ way if s["motion"] == "turn" else way * [1, -1, -1]
+    a = np.cross(way, [0, 1, 0]); a /= np.linalg.norm(a)
+    frame, size, cell = np.stack([a, np.cross(way, a), way]), 420, 1.0
+    put = lambda q: ((q - s["tip"] + [0, 0, 90]) @ frame.T) * [1 / cell, 1 / cell, 1] + [size / 2, size / 2, 0]
+    q = put(V)
+    near = rasterize(q[:, :2], 2000 - q[:, 2], s["F"], size, size, cull=0).depth.astype(np.float32)
+    near = np.where(np.isfinite(near) & (near > 0), near, 1e9)
+    if s["hair"]:
+        h = put(s["hair"][0][::4])
+        x, y = np.clip(h[:, 0].astype(int), 0, size - 1), np.clip(h[:, 1].astype(int), 0, size - 1)
+        np.minimum.at(near, (y, x), (2000 - h[:, 2]).astype(np.float32))
+    p = put(points)
+    out = np.zeros(len(p), np.float32)
+    for dx in (-1.5, 0, 1.5):
+        for dy in (-1.5, 0, 1.5):
+            x, y = np.clip((p[:, 0] + dx).astype(int), 0, size - 1), np.clip((p[:, 1] + dy).astype(int), 0, size - 1)
+            out += np.clip((2000 - p[:, 2] - near[y, x] - 2.5) / 2, 0, 1) / 9
+    return .9 * out[:, None]
 
 
 def frame(job):
@@ -215,19 +283,25 @@ def frame(job):
     n /= np.linalg.norm(n, axis=1, keepdims=True)
     nc = n @ R.T                                   # x right, y down, z into the scene
     lit = nc if s["motion"] == "turn" else n * [1, -1, -1]    # room light: fixed to the camera, or to the head
-    key = np.array([-.5, -.55, -.67]), np.array([.75, -.1, -.65])
-    shade = .42 + .16 * -lit[:, 1:2]
+    key, ambient, sky = lamps(s["light"])
+    shade = ambient + sky * -lit[:, 1:2]
+    here = np.einsum("nk,nkj->nj", b, V[ids])
+    lost = shadows(V, here, key[0][0], R) if s["light"] == "hard" else 0
     gloss = np.zeros((len(n), 1), np.float32)
     ray = np.stack([(xs + .5 - cam.cx) / cam.f, (ys + .5 - cam.cy) / cam.f, np.ones(len(xs))], 1)
     ray /= np.linalg.norm(ray, axis=1, keepdims=True)
     eye = ray if s["motion"] == "turn" else (ray @ R) * [1, -1, -1]
-    for way, power in zip(key, (.62, .26)):
+    for which, (way, power) in enumerate(key):
         way = way / np.linalg.norm(way)
+        power = power * (1 - lost) if which == 0 else power
         shade = shade + power * np.clip((lit @ way + .15) / 1.15, 0, None)[:, None]
         half = way - eye
         half /= np.linalg.norm(half, axis=1, keepdims=True)
         gloss = gloss + power * .22 * np.clip((lit * half).sum(1), 0, None)[:, None] ** 28
-    img[ys, xs] = 1.25 * (look(s["color"]) * shade + gloss * look(s["spec"]))
+    albedo = look(s["color"])
+    if s["eyes"]:
+        albedo = paint_eyes(albedo, here - s["tip"], *eyes_at(k, s["fps"], s["seed"]))
+    img[ys, xs] = 1.25 * (albedo * shade + gloss * look(s["spec"]))
     if s["hair"]:
         comb(img, ras.depth, R, t)
     rng = np.random.default_rng(s["seed"] * 100003 + k)
@@ -256,6 +330,9 @@ def main() -> None:
     p.add_argument("--dim", type=float, default=1, help="sensor noise, times the default: 3 is a dim room")
     p.add_argument("--clutter", action="store_true", help="hard edges behind the head")
     p.add_argument("--hair", choices=strands.STYLES, help="grow synthetic hair (hair.py) on the scan's bare scalp")
+    p.add_argument("--light", choices=("soft", "hard"), default="soft", help="hard is one lamp high at a side, with cast shadows")
+    p.add_argument("--eyes", action="store_true", help="open eyes, painted on, that blink and look about")
+    p.add_argument("--below", type=float, default=0, help="degrees the camera stays below the face, so that the crown is never seen")
     p.add_argument("--away", type=float, default=0, help="millimetres from phone to head; 430 or 480 by the motion")
     p.add_argument("--seconds", type=float, default=13)
     p.add_argument("--fps", type=int, default=15)
@@ -265,7 +342,7 @@ def main() -> None:
     V, F, _, tip = load_head(a.head, a.parts)
     aim = tip + np.array([0, -12, -55])
     count, rng = round(a.seconds * a.fps), np.random.default_rng(a.seed)
-    poses, yaw, pitch = path(a.motion, count, rng, aim, a.away)
+    poses, yaw, pitch = path(a.motion, count, rng, aim, a.away, a.below)
     cam = Camera(W, H, a.focal, W / 2, H / 2)
     where = np.array([cam.project(R, t, (tip + [0, 0, -15])[None])[0][0] for R, t in poses])
     speeds = np.gradient(where, axis=0) * a.fps / 70                    # a 1/70 s exposure
@@ -273,7 +350,7 @@ def main() -> None:
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(a.fps),
          "-i", "-", "-c:v", "libx264", "-preset", "medium", "-b:v", f"{a.fps * 0.4:.1f}M", "-g", str(a.fps),
          "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(a.out / "video.mp4")], stdin=subprocess.PIPE)
-    with ProcessPoolExecutor(a.jobs, initializer=setup, initargs=(a.head, a.motion, a.focal, a.seed, a.k1, a.move, a.dim, a.clutter, a.hair, a.parts)) as pool:
+    with ProcessPoolExecutor(a.jobs, initializer=setup, initargs=(a.head, a.motion, a.focal, a.seed, a.k1, a.move, a.dim, a.clutter, a.hair, a.parts, a.light, a.eyes, a.fps)) as pool:
         for data in pool.map(frame, [(k, poses[k], speeds[k]) for k in range(count)]):
             encoder.stdin.write(data)
     encoder.stdin.close()
@@ -286,7 +363,7 @@ def main() -> None:
         more = {"solid": np.packbits(whole), "hair": np.packbits(only), "shape": whole.shape, "origin": origin, "cell": cell}
     np.savez_compressed(a.out / "truth.npz", vertices=V.astype("<f4"), triangles=F.astype("<i4"), tip=tip, **more)
     (a.out / "truth.json").write_text(json.dumps({
-        "head": a.head, "parts": a.parts, "hair": a.hair, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
+        "head": a.head, "parts": a.parts, "hair": a.hair, "light": a.light, "eyes": a.eyes, "below": a.below, "motion": a.motion, "move": a.move, "dim": a.dim, "clutter": a.clutter, "seed": a.seed, "fps": a.fps, "width": W, "height": H,
         "focal": a.focal, "k1": a.k1, "yaw": yaw.round(3).tolist(), "pitch": pitch.round(3).tolist(),
         "frames": [{"R": R.round(8).tolist(), "t": t.round(5).tolist()} for R, t in poses]}))
     print(a.out, count, "frames")

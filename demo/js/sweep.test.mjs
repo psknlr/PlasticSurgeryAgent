@@ -191,10 +191,10 @@ test("with the outline on, nothing is kept until the face is in it, and the film
   el.sweepRecord.onclick();await flush();
   assert.equal(log.aimed,true);
   assert.deepEqual(said[5],["请靠近一点","wait","","直接开始录制"]);
-  assert.ok(said.some(s=>s[0]==="很好，请保持不动" && s[1]==="good" && !s[2]));
+  assert.ok(said.some(s=>s[0]==="很好，请保持不动" && s[1]==="good"));
   assert.ok(said.some(s=>s[1]==="film" && s[2] && s[3]==="就用这些角度建模"));
   assert.ok(log.cues.includes("closer") && log.cues.includes("ready") && log.cues.includes("faceLeft"));
-  assert.ok(log.built[0].length>=18 && log.built[0].every(v=>v.time>=2600),"only what came after");
+  assert.ok(log.built[0].length>=18 && log.built[0].every(v=>v.time>=2000),"nothing from before");
   assert.equal(el.sweepOutline.hidden,true);
 });
 test("a direction passed too fast is asked for again, gives way to a calm look, and still makes a model if no more comes",()=>{

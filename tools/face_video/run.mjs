@@ -64,7 +64,7 @@ else if(o.stills) {
       tile.set(rgba.subarray(s,s+4),4*(r*W0+c));
     }
     const seen={...v,ok:true,sharpness:quality(tile).detail,face_box:[l/W,t/H,w/W,h/H]}, look=guide?.look(seen,W,H,v.time);
-    if(!guide || look.begun) sweep.offer(guide ? {...seen,poor:look.poor} : seen);
+    if(!guide || look.keep) sweep.offer(guide ? {...seen,poor:look.poor} : seen);
     if((o.live || guide) && sweep.state().complete) {ended=v.time/1000;break;}
   }
   picked=sweep.frames();

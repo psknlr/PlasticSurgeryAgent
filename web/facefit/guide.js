@@ -33,7 +33,8 @@ export function createGuide() {
   }
   return {
     /** One look: {yaw,pitch,roll,ok,face_box} from the detector, the picture's size, the time in ms. Returns {begun, held (0 to
-     * 1, how much of the wait is over), place ("face", "closer", "back", "centre" or null), quick, poor (too quick or too far off for a good view), speed}. */
+     * 1, how much of the wait is over), place ("face", "closer", "back", "centre" or null), quick, keep (begun, or about to: the still looks at
+     * the front are the best there are), poor (too quick or too far off for a good view), speed}. */
     look(seen,width,height,time) {
       const turning=speed(seen,time), where=place(seen.face_box,width,height);
       quick=turning>(quick ? CALM : QUICK);
@@ -42,7 +43,7 @@ export function createGuide() {
         if(where || !front || turning>QUICK) since=null;
         else {since??=time;begun=time-since>=HOLD;}
       }
-      return {begun,held:begun ? 1 : since===null ? 0 : Math.min(1,(time-since)/HOLD),place:where,front,quick,poor:quick || where==="closer" && !waived,speed:turning};
+      return {begun,held:begun ? 1 : since===null ? 0 : Math.min(1,(time-since)/HOLD),place:where,front,quick,keep:begun || since!==null,poor:quick || where==="closer" && !waived,speed:turning};
     },
     /** Begin without waiting for the outline. */
     skip() {begun=waived=true;},

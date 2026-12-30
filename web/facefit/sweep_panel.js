@@ -137,7 +137,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     guide=$("sweepGuide").checked ? createGuide() : null;
     const aim=guide && ((seen,width,height,time)=>{
       look=guide.look(seen,width,height,time);look.size=[width,height];
-      return look.begun ? {poor:look.poor} : null;
+      return look.keep ? {poor:look.poor} : null;
     });
     const sweep=await reader.watchCamera(video,estimator,{plan,live:()=>current(mine),finished:()=>enough,aim,onLook(seen,state) {
       if(guide) outline(...look.size,state);

@@ -208,7 +208,7 @@ try {
         // It has to have said what was wrong, kept nothing meanwhile, and begun by itself.
         console.log(JSON.stringify({told}));
         const says=told.map(g=>g[1]), missing=["请靠近一点","请移到画面中间","很好，请保持不动","请转慢一点"].filter(s=>!says.includes(s));
-        const early=told.slice(0,says.indexOf("很好，请保持不动")+1).filter(g=>g[2]);
+        const early=told.slice(0,says.indexOf("很好，请保持不动")).filter(g=>g[2]);
         if(missing.length || early.length) {failed++;console.error("guide problems:",{missing,early});}
       }
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));

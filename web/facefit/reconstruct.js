@@ -1,14 +1,14 @@
 // One face from its views: the landmark fit, then the photographs' own evidence, then the texture. No canvas, no
 // network and no page: the same function runs in a worker, on the page and in Node.
-import {fitWithPrior,interpolating} from "./fit_geometry.js?v=learn1";
-import {denseSurface,experiment} from "./shape.js?v=learn1";
-import {refineFace} from "./photometric.js?v=learn1";
-import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=learn1";
-import {fromOne} from "./prior.js?v=learn1";
-import {fuse} from "./fit_texture.js?v=learn1";
-import {growHair} from "./hair.js?v=learn1";
-import {wholeHead} from "./head.js?v=learn1";
-import {measureSides,colourSides} from "./sides.js?v=learn1";
+import {fitWithPrior,interpolating} from "./fit_geometry.js?v=guide1";
+import {denseSurface,experiment} from "./shape.js?v=guide1";
+import {refineFace} from "./photometric.js?v=guide1";
+import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=guide1";
+import {fromOne} from "./prior.js?v=guide1";
+import {fuse} from "./fit_texture.js?v=guide1";
+import {growHair} from "./hair.js?v=guide1";
+import {wholeHead} from "./head.js?v=guide1";
+import {measureSides,colourSides} from "./sides.js?v=guide1";
 
 const threes=t=>Array.from({length:t.length/3},(_,i)=>[t[3*i],t[3*i+1],t[3*i+2]]);
 // One photograph: the template's mesh, moved to where the statistics put this face.

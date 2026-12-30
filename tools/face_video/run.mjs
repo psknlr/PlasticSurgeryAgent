@@ -35,6 +35,9 @@ function cut(rgba,box) {
 }
 const views=lm.frames.map((f,i)=>{
   if(!f) return null;
+  // What pose.js refuses while filming: a face cut off by the edge, or too small.
+  const xs=f.slice(0,468).map(p=>p[0]),ys=f.slice(0,468).map(p=>p[1]), tall=Math.max(...ys)-Math.min(...ys);
+  if(Math.min(...xs,...ys)<.018 || Math.max(...xs,...ys)>.982 || tall*H<.15*Math.max(W,H)) return null;
   const landmarks=f.map(([x,y])=>({x,y})), pose=estimatePose(prepared,landmarks,W,H);
   return pose && {i,time:1000*i/fps,...pose,landmarks,width:W,height:H,role:"capture"};
 }).filter(Boolean);

@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f3f6f5">
   <title>PlastiCraft · 三维面部采集</title>
-  <link rel="stylesheet" href="./static/facefit/style.css?v=quiet2">
-  <script type="module" src="./static/facefit/main.js?v=learn1"></script>
+  <link rel="stylesheet" href="./static/facefit/style.css?v=guide1">
+  <script type="module" src="./static/facefit/main.js?v=guide1"></script>
 </head>
 <!-- Third-party notices: static/facefit/credits.txt -->
 <body>
@@ -78,10 +78,20 @@
             <ellipse cx="120" cy="70" rx="31" ry="42"/><path d="M120 60v17l-6 4h9M108 95q12 7 24 0M106 57h8m12 0h8"/>
             <path d="M52 92q68 58 136 0" stroke-dasharray="3 7"/><path d="m60 88-10 3 4 10m126-13 10 3-4 10"/></g></svg>
         </div>
+        <div id="sweepOutline" hidden aria-hidden="true">
+          <svg id="sweepFrame" viewBox="0 0 1080 1920"><g id="sweepAim">
+            <path class="head" d="M-39-12C-45-62-24-78 0-78S45-62 39-12M-41-14c-7-4-9 4-7 13s5 13 9 12M41-14c7-4 9 4 7 13s-5 13-9 12M-22 45c0 14-2 20-14 25M22 45c0 14 2 20 14 25"/>
+            <path class="oval" d="M0-50C24-50 37-32 37-6S20 50 0 50-37 20-37-6-24-50 0-50Z"/>
+            <path class="wait" id="sweepWait" pathLength="100" d="M0-50C24-50 37-32 37-6S20 50 0 50-37 20-37-6-24-50 0-50Z"/>
+            <path class="level" d="M-24-9h13M11-9h13M0-6v19M-10 29q10 5 20 0"/>
+            <g id="sweepArrow"><path d="m58-12 9 12-9 12m9-24 9 12-9 12m9-24 9 12-9 12"/></g></g></svg>
+          <p id="sweepSay"></p>
+        </div>
         <div class="overlay"><div class="stageInfo"><span id="sweepCount"></span></div>
           <button type="button" id="sweepLens" aria-pressed="false" aria-label="切换前置自拍或后置拍摄"><b id="sweepLensText"></b></button></div>
       </div>
       <div class="instructions" role="status"><h2 id="sweepSignal"></h2><p id="sweepHint"></p></div>
+      <div class="subrow"><label id="sweepGuideLabel"><input type="checkbox" id="sweepGuide">人脸轮廓辅助：对准轮廓后自动开始录制，离得太远或转得太快时提示</label></div>
       <div class="reach" aria-label="已拍到的角度">
         <label>左转<i><b id="reachRight"></b></i></label><label>右转<i><b id="reachLeft"></b></i></label>
         <label>抬头<i><b id="reachLow"></b></i></label><label>低头<i><b id="reachHigh"></b></i></label>

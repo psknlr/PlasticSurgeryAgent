@@ -7,6 +7,8 @@ export const phrases = Object.freeze({
   faceLeft:"请向左转脸", faceRight:"请向右转脸", faceUp:"请稍微抬头", faceDown:"请稍微低头",
   level:"请竖直握持手机", hold:"请保持稳定", ready:"很好，可以了",
   next:"已收录，请移至下一机位", done:"本组拍摄完成", retry:"未收录，请重拍", check:"请单独拍摄核验照",
+  // Said by the device's own Mandarin voice; without one the picture says it.
+  slower:"请转慢一点", back:"请离远一点", centre:"请移到画面中间",
 });
 
 // Never pass through free text, filenames, pixel data, or face measurements.
@@ -53,7 +55,7 @@ function localMandarin(env) {
 }
 
 export function createVoice(status, {
-  env=globalThis, load=()=>import("./voice_clips.js?v=learn1"), now=()=>performance.now()
+  env=globalThis, load=()=>import("./voice_clips.js?v=guide1"), now=()=>performance.now()
 }={}) {
   let enabled=false, audible=false, voice=null, context=null, bank=null;
   let current=null, source=null, utterance=null, revision=0, watchdog;
@@ -118,6 +120,7 @@ export function createVoice(status, {
       if (!buffer) {
         const {clips}=await (bank??=load());
         if (id!==revision) return;
+        if (!clips[key]) { ended(id); return; }
         const bytes=Uint8Array.from(atob(clips[key]),c=>c.charCodeAt(0));
         buffer=await ctx.decodeAudioData(bytes.buffer);
         if (id!==revision) return;

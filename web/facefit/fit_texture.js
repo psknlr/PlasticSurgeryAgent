@@ -1,6 +1,6 @@
-import { dot, normals, project } from "./fit_geometry.js?v=learn1";
-import { eyeFaults } from "./eyes.js?v=learn1";
-import { spread } from "./hair.js?v=learn1";
+import { dot, normals, project } from "./fit_geometry.js?v=guide1";
+import { eyeFaults } from "./eyes.js?v=guide1";
+import { spread } from "./hair.js?v=guide1";
 
 // Barycentric rasterizer in pixel-centre coordinates.
 function raster(size,a,b,c,visit) {

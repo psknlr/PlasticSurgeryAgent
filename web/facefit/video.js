@@ -1,8 +1,8 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=learn1";
-import {cutFace,cutHead} from "./crop.js?v=learn1";
-import {separation} from "./policy.js?v=learn1";
+import {createSweep,schedule,between,FAST} from "./sweep.js?v=guide1";
+import {cutFace,cutHead} from "./crop.js?v=guide1";
+import {separation} from "./policy.js?v=guide1";
 
 const HEADS=3.5;                                      // degrees between two views that both keep a picture of the head
 export const LONGEST=300, LARGEST=2*1024**3;
@@ -90,15 +90,19 @@ export async function readPhoto(file,estimator,{tall,head}=FAST) {
   } finally {image.close();}
 }
 
-/** Watch a live camera until every direction is in, `finished()` says enough, or the camera stops. */
-export async function watchCamera(video,estimator,{onLook,finished,live,plan=FAST}) {
+/** Watch a live camera until every direction is in, `finished()` says enough, or the camera stops. `aim(seen,width,height,time)`,
+ * where given, is told of every look: until it returns true nothing is kept. */
+export async function watchCamera(video,estimator,{onLook,finished,live,aim=null,plan=FAST}) {
   const sweep=createSweep(plan);
+  let begun=!aim;
   while(live() && !finished()) {
     if(video.readyState>=2 && video.videoWidth) {
       const frame=await createImageBitmap(video), time=performance.now();  // hold still what is looked at
       try {
         if(!live()) break;
-        const seen=take(sweep,estimator,frame,frame.width,frame.height,time,plan), state=sweep.state();
+        const seen=begun ? take(sweep,estimator,frame,frame.width,frame.height,time,plan) : estimator.look(frame,frame.width,frame.height);
+        if(aim) begun=aim(seen,frame.width,frame.height,time);
+        const state=sweep.state();
         onLook(seen,state);
         if(state.complete) return sweep;
       } finally {frame.close();}

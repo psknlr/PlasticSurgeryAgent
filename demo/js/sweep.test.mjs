@@ -143,9 +143,9 @@ function panel(t,{views=turn(),fail,facing}={}) {
   const tools=async()=>({
     estimator:{close(){log.closed=true;}},
     video:{
-      async watchCamera(video,estimator,{onLook,live,finished,plan}) {
-        log.plan=plan;const sweep=createSweep(plan);
-        for(const v of views) {if(!live()) return null;if(finished()) break;sweep.offer(v);onLook({...v,reasons:v.reasons},sweep.state());}
+      async watchCamera(video,estimator,{onLook,live,finished,plan,aim}) {
+        log.plan=plan;log.aimed=!!aim;const sweep=createSweep(plan);let begun=!aim;
+        for(const v of views) {if(!live()) return null;if(finished()) break;if(begun) sweep.offer(v);if(aim) begun=aim(v,1080,1920,v.time);onLook({...v,reasons:v.reasons},sweep.state());v.after?.();}
         if(fail==="wait") {await gate;if(!live()) return null;}
         return sweep;
       },
@@ -177,6 +177,30 @@ test("one take goes from the camera to the preview with no further tap, and the 
   assert.equal(log.shown.length,1);
   assert.equal(log.busy.at(-1),false);
   for(const cue of ["faceLeft","faceRight","faceUp","faceDown","done"]) assert.ok(log.cues.includes(cue),cue);
+});
+
+test("with the outline on, nothing is kept until the face is in it, and the filming then goes on to the end",async t=>{
+  const box=h=>[.5-.38*h*16/9,.47-h/2,.76*h*16/9,h], said=[];
+  const look=()=>said.push([el.sweepSay.textContent,el.sweepOutline.attrs["data-state"],el.sweepCount.textContent,el.sweepFinish.textContent]);
+  const early=Array.from({length:20},(_,i)=>({...view(0,0,10,i*100),face_box:box(.2),after:look}));
+  const wait=Array.from({length:10},(_,i)=>({...view(0,0,10,2000+i*100),face_box:box(.35),after:look}));
+  const film=turn().map(v=>({...v,time:v.time*2+3100,face_box:box(.35),after:look}));
+  const {el,log}=panel(t,{views:[...early,...wait,...film]});
+  el.sweepGuide.checked=true;el.sweepGuide.onchange();
+  assert.equal(el.sweepRecord.textContent,"对准后自动录制");
+  el.sweepRecord.onclick();await flush();
+  assert.equal(log.aimed,true);
+  assert.deepEqual(said[5],["请靠近一点","wait","","直接开始录制"]);
+  assert.ok(said.some(s=>s[0]==="很好，请保持不动" && s[1]==="good" && !s[2]));
+  assert.ok(said.some(s=>s[1]==="film" && s[2] && s[3]==="就用这些角度建模"));
+  assert.ok(log.cues.includes("closer") && log.cues.includes("ready") && log.cues.includes("faceLeft"));
+  assert.ok(log.built[0].length>=18 && log.built[0].every(v=>v.time>=2600),"only what came after");
+  assert.equal(el.sweepOutline.hidden,true);
+});
+test("without the outline filming begins at once, as before",async t=>{
+  const {el,log}=panel(t);
+  el.sweepRecord.onclick();await flush();
+  assert.equal(log.aimed,false);assert.equal(el.sweepRecord.textContent,"开始录制");assert.equal(log.built.length,1);
 });
 
 test("a file goes the same way without opening a camera, and the picker is emptied",async t=>{

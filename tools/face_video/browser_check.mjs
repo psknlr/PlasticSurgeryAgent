@@ -1,7 +1,7 @@
 // The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
 // "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
 // under the page's own content policy, and the preview.
-//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,photo] [--hair] [--old]
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,photo | --ways guide] [--hair] [--old]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
 // screenshots, and prints times; with --hair the video has some and the model must too, --sides
 // asks for both ears and the neck measured, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
@@ -34,6 +34,16 @@ execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-vf"
 const chrome=spawn(o.chrome,["--headless=new","--no-sandbox","--no-first-run","--disable-gpu-sandbox","--enable-unsafe-swiftshader",
   "--window-size=1200,1000","--remote-debugging-port=0",`--user-data-dir=${join(work,"profile")}`,"--use-fake-ui-for-media-stream",
   "--use-fake-device-for-media-stream",`--use-file-for-fake-video-capture=${join(work,"camera.mjpeg")}`,"about:blank"],{stdio:"ignore"});
+// (guide) Someone who sits too far off, then beside the middle, then well, turns away too fast and in the end as they should.
+if(o.ways==="guide") {
+  const put=(t,filter,more="")=>`[0:v]trim=${t},setpts=${more||"1"}*(PTS-STARTPTS),crop=1080:1240,${filter},fps=30,setsar=1`;
+  const beside="scale=-2:1080,pad=1920:1080:-1:-1:gray";
+  const turned=.2*Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",join(dir,"video.mp4")]));
+  execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-filter_complex",
+    put("0:0.4","scale=-2:560,pad=1920:1080:-1:-1:gray","7")+"[a];"+put("0:0.4","scale=-2:1080,pad=1920:1080:60:-1:gray","6")+"[b];"+
+    put("0:0.4",beside,"5")+"[c];"+put(`0.4:${turned.toFixed(2)}`,beside,".6")+"[d];"+put("0:99",beside,"1.7")+"[e];[a][b][c][d][e]concat=n=5:v=1[v]",
+    "-map","[v]","-r","30","-c:v","mjpeg","-q:v","5",join(work,"camera.mjpeg")]);
+}
 // One frame from the middle of the front view, for the page's guess from a single photograph.
 execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-frames:v","1","-q:v","2",join(work,"photo.jpg")]);
 // The most memory the page's own process and its workers held: they share one process.
@@ -135,22 +145,30 @@ try {
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
       if(way==="file") await shot("browser_page.png");
       await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest"}[way]||"sweepDense"}").click()`);
+      if(way==="guide") {
+        await ask(`document.getElementById("sweepGuide").click()`);
+        await shot("guide_ready.png");
+      }
       const start=Date.now();
-      await ask(`document.getElementById("${way==="live"?"sweepRecord":"sweepImport"}").click()`);
+      await ask(`document.getElementById("${way==="live" || way==="guide"?"sweepRecord":"sweepImport"}").click()`);
       await ask(`(()=>{const a=document.getElementById("agree");a.checked=true;a.onchange();document.getElementById("yes").click();})()`);
-      if(way!=="live") {
+      if(way!=="live" && way!=="guide") {
         const {root}=await send("DOM.getDocument"), {nodeId}=await send("DOM.querySelector",{nodeId:root.nodeId,selector:"#sweepFile"});
         await send("DOM.setFileInputFiles",{nodeId,files:[way==="photo" ? join(work,"photo.jpg") : join(dir,"video.mp4")]});
       }
       const look=`(()=>{const $=id=>document.getElementById(id), v=$("sweepVideo");
         if(/生成三维|推测面部/.test($("sweepSignal").textContent)) globalThis.__b??=Date.now();
-        return {done:!$("review").hidden && $("details").textContent,notice:!$("sweepNotice").hidden && $("sweepNotice").textContent,
+        return {guide:!$("sweepOutline")?.hidden && [$("sweepOutline").dataset.state,$("sweepSay").textContent,$("sweepCount").textContent],done:!$("review").hidden && $("details").textContent,notice:!$("sweepNotice").hidden && $("sweepNotice").textContent,
           says:[$("sweepSignal").textContent,$("sweepHint").textContent,$("sweepCount").textContent,v.videoWidth+"x"+v.videoHeight].join(" | ")};})()`;
-      let seen,said="";const story=[], began={};       // when each stage of the building was first named
+      let seen,said="";const story=[], began={}, told=[];       // when each stage of the building was first named
       for(const end=Date.now()+limit;Date.now()<end;await sleep(150)) {
         seen=await ask(look);
         if(seen.says!==said) story.push(((Date.now()-start)/1000).toFixed(1)+"s "+(said=seen.says));
         for(const [stage,name] of Object.entries({refine:/比对|镜头与面部/,texture:/光照|纹理/,hair:/重建头发/,head:/耳朵和颈部/,file:/准备本机|写入|导出/})) if(name.test(seen.says)) began[stage]??=((Date.now()-start)/1000).toFixed(1);
+        if(way==="guide" && seen.guide && told.at(-1)?.[1]!==seen.guide[1]) {
+          told.push(seen.guide);
+          if(!told.slice(0,-1).some(g=>g[1]===seen.guide[1])) await shot(`guide_${told.length}.png`);
+        }
         if(seen.done || seen.notice) break;
       }
       if(!seen.done && !seen.notice) throw Error("timed out. It said:\n  "+story.slice(-25).join("\n  "));
@@ -184,6 +202,13 @@ try {
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
       const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !guess && !(seenHair>.3), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
+      if(way==="guide") {
+        // It has to have said what was wrong, kept nothing meanwhile, and begun by itself.
+        console.log(JSON.stringify({told}));
+        const says=told.map(g=>g[1]), missing=["请靠近一点","请移到画面中间","很好，请保持不动","请转慢一点"].filter(s=>!says.includes(s));
+        const early=told.slice(0,says.indexOf("很好，请保持不动")+1).filter(g=>g[2]);
+        if(missing.length || early.length) {failed++;console.error("guide problems:",{missing,early});}
+      }
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
       if(!refined || plain || few || bald || headless || unmeasured || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,plain,views,seenHair,headless,measured:m,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}

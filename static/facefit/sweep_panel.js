@@ -1,7 +1,7 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
-import {cameraDenied,openCamera,release} from "./camera.js?v=true1";
-import {phrases} from "./voice.js?v=true1";
-import {DENSE,FAST,FINEST} from "./sweep.js?v=true1";
+import {cameraDenied,openCamera,release} from "./camera.js?v=learn1";
+import {phrases} from "./voice.js?v=learn1";
+import {DENSE,FAST,FINEST,LEAST} from "./sweep.js?v=learn1";
 
 const HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
 const why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
@@ -22,7 +22,7 @@ export function advice(state,facing) {
 }
 
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=true1"),import("./video.js?v=true1"),import("./fit.js?v=true1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=learn1"),import("./video.js?v=learn1"),import("./fit.js?v=learn1")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 
@@ -74,8 +74,8 @@ export function createSweepPanel($,page,tools=loadTools) {
   async function build(sweep,buildFace,mine) {
     const state=sweep.state();
     if(!state.ready) throw Error(!state.count ? "没有找到清晰的人脸。请在光线均匀处重拍，让整张脸入镜。" :
-      !(Math.max(state.left,state.right)>=28) ? "转头角度不够。请从正面慢慢转向左右两侧，各至少 30°，再试一次。" :
-      "缺少"+(state.right<28?"左转":"右转")+"的画面。两侧都要转到，中间不要跳过。");
+      !(Math.max(state.left,state.right)>=LEAST) ? "转头角度不够。请从正面慢慢转向左右两侧，各至少 "+LEAST+"°，再试一次。" :
+      "缺少"+(state.right<LEAST?"左转":"右转")+"的画面。两侧都要转到，中间不要跳过。");
     show("building");
     text("sweepSignal","正在生成三维模型…");
     const result=await buildFace(sweep.frames(),message=>{if(mine===token) text("sweepHint",message);},false);
@@ -140,12 +140,25 @@ export function createSweepPanel($,page,tools=loadTools) {
     await build(sweep,buildFace,mine);
   });
 
+  const guess=file=>run(async mine=>{
+    const {estimator,video:reader,buildFace}=await load();
+    if(!current(mine)) return;
+    const frame=await reader.readPhoto(file,estimator,plan);
+    if(!current(mine)) return;
+    show("building");
+    text("sweepSignal","正在按这张照片推测面部形状…");
+    const result=await buildFace([frame],message=>{if(current(mine)) text("sweepHint",message);},false);
+    if(!current(mine)) return;
+    show("idle");
+    await page.present(result,"");
+  });
+
   $("sweepRecord").onclick=()=>page.authorize(()=>{if(!page.voice.on()) page.voice.toggle();record();},"允许使用相机");
-  $("sweepImport").onclick=()=>page.authorize(()=>$("sweepFile").click(),"选择视频");
+  $("sweepImport").onclick=()=>page.authorize(()=>$("sweepFile").click(),"选择视频或照片");
   $("sweepFile").onchange=()=>{
     const [file]=$("sweepFile").files;
     $("sweepFile").value="";
-    if(file && page.consented()) read(file);
+    if(file && page.consented()) (/^image\//.test(file.type) ? guess : read)(file);
   };
   $("sweepFinish").onclick=()=>{enough=true;$("sweepFinish").disabled=true;};
   $("sweepStop").onclick=stop;

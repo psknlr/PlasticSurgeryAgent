@@ -1,10 +1,11 @@
 // Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=true1";
-import {encodeTexture} from "./fit_texture.js?v=true1";
-import {cutFace,releaseCanvas} from "./crop.js?v=true1";
-import {findHair} from "./hair_mask.js?v=true1";
-import {flat,vertexNormals} from "./surface.js?v=true1";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=learn1";
+import {encodeTexture} from "./fit_texture.js?v=learn1";
+import {cutFace,releaseCanvas} from "./crop.js?v=learn1";
+import {assign,helper} from "./handover.js?v=learn1";
+import {findHair} from "./hair_mask.js?v=learn1";
+import {flat,vertexNormals} from "./surface.js?v=learn1";
 
 const padded = n=>Math.ceil(n/4)*4;
 /** `hair` (hair.js, with its atlas as a JPEG) becomes a second mesh in the same units, so that either can be hidden;
@@ -82,10 +83,11 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null) {
     ...head && {samplers:[{wrapS:33648,wrapT:33648,minFilter:9987,magFilter:9729}]},
     buffers:[{byteLength:offset}],bufferViews,accessors,
     extras:{units:"normalized",metric:false,vertices:n,level:3,geometry:stats.synthetic?"Synthetic head generated from PCA modes, no physical scale.":
-        stats.refined?"Template surface moved to agree with the photographs' skin detail and profiles, no physical scale.":
+        stats.refined?"Template surface moved to agree with the photographs' skin detail and profiles"+(stats.learned ? ", and where they show little filled in as faces are" : "")+", no physical scale.":
+        stats.single ? "Guessed from one photograph: the likeliest face with these landmarks. Depth is statistical, not measured." :
         "Inferred template fit with no physical scale.",
       synthetic:!!stats.synthetic,shapePrior:stats.synthetic||stats.usedPrior?"plasticraft.synthetic-shape.v1":null,
-      simulationIncluded:false,
+      simulationIncluded:false,...!stats.synthetic && {learned:!!stats.learned,compiled:!!stats.compiled},
       ...hair && {hair:"Volume inside the hair's outlines, painted from the views. _OBSERVED=0 was seen by no view and is a guess."},
       ...head && {head:"A plain head bent to meet the face and coloured from its skin. _OBSERVED says how surely the views placed a corner of the ears or the neck, 0 to 1; 0 is an estimate, as the skull always is."},
       appearance:"_OBSERVED=1 means sampled colour, never measured shape.",purpose:"Visual preview only. Not for clinical measurements."},
@@ -99,22 +101,12 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null) {
 
 // Reconstruction in a worker keeps the page responsive. A browser without module workers does it here.
 async function compute(job,onProgress) {
-  let worker;
-  try {worker=new Worker(new URL("./reconstruct_worker.js?v=true1",import.meta.url),{type:"module"});} catch {worker=null;}
-  const inline=async()=>(await import("./reconstruct.js?v=true1")).reconstruct(job,onProgress);
-  if(!worker) return inline();
-  try {
-    return await new Promise((resolve,reject)=>{
-      worker.onmessage=({data})=>{
-        if(data.progress) onProgress(data.progress);
-        else if(data.error) reject(Error(data.error));
-        else resolve(data.result);
-      };
-      // The script itself would not start (blocked or unsupported): nothing has been computed yet.
-      worker.onerror=event=>{event.preventDefault?.();resolve(null);};
-      worker.postMessage(job);
-    }) || await inline();
-  } finally {worker.terminate();}
+  const pictures=job.frames.flatMap(f=>[f.crop?.data.buffer,f.head?.picture.data.buffer,f.head?.mask.buffer,f.head?.fine?.data.buffer]);
+  return assign(helper(),{job},pictures,async()=>{
+    const [{reconstruct},{loadKernel},{loadPrior}]=await Promise.all([import("./reconstruct.js?v=learn1"),import("./kernel.js?v=learn1"),import("./prior.js?v=learn1")]);
+    const [kernel,prior]=await Promise.all([loadKernel(),loadPrior()]);
+    return reconstruct({...job,kernel,prior},onProgress);
+  },onProgress);
 }
 
 async function withCrops(frames) {

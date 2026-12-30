@@ -1,8 +1,8 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=true1";
-import {cutFace,cutHead} from "./crop.js?v=true1";
-import {separation} from "./policy.js?v=true1";
+import {createSweep,schedule,between,FAST} from "./sweep.js?v=learn1";
+import {cutFace,cutHead} from "./crop.js?v=learn1";
+import {separation} from "./policy.js?v=learn1";
 
 const HEADS=3.5;                                      // degrees between two views that both keep a picture of the head
 export const LONGEST=300, LARGEST=2*1024**3;
@@ -70,6 +70,24 @@ export async function readVideo(file,estimator,{onLook=()=>{},stopped=()=>false,
     player.removeAttribute("src");player.load();
     URL.revokeObjectURL(url);
   }
+}
+
+const TURNED=20;                                      // degrees from the front beyond which a single picture says too little
+/** One photograph: the view it gives, for a guess at the face. Read and dropped like a frame of a video. */
+export async function readPhoto(file,estimator,{tall,head}=FAST) {
+  if(!file?.size || file.size>64*1024**2) throw Error("请选择 64 MB 以内的照片。");
+  let image;
+  try {image=await createImageBitmap(file,{imageOrientation:"from-image"});} catch {throw Error("无法读取这张照片。请改用 JPEG 或 PNG。");}
+  try {
+    const {width,height}=image;
+    if(Math.min(width,height)<480) throw Error("照片短边至少需要 480 像素。");
+    let seen;for(let k=0;k<3;k++) seen=estimator.look(image,width,height);   // the detector settles on a face it has seen before
+    if(!seen.landmarks) throw Error("没有找到清晰的人脸。请换一张光线均匀、整张脸入镜的照片。");
+    if(!(Math.abs(seen.yaw)<=TURNED && Math.abs(seen.pitch)<=TURNED)) throw Error("请使用正面照：脸正对镜头，不要侧脸、仰头或低头。");
+    const crop=cutFace(image,seen.landmarks,width,height,tall);
+    if(!crop) throw Error("照片中的人脸太小，请换一张更近的照片。");
+    return {...seen,width,height,role:"capture",crop,picture:cutHead(image,seen.landmarks,width,height,head)};
+  } finally {image.close();}
 }
 
 /** Watch a live camera until every direction is in, `finished()` says enough, or the camera stops. */

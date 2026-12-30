@@ -1,6 +1,6 @@
-import { dot, normals, project } from "./fit_geometry.js?v=true1";
-import { eyeFaults } from "./eyes.js?v=true1";
-import { spread } from "./hair.js?v=true1";
+import { dot, normals, project } from "./fit_geometry.js?v=learn1";
+import { eyeFaults } from "./eyes.js?v=learn1";
+import { spread } from "./hair.js?v=learn1";
 
 // Barycentric rasterizer in pixel-centre coordinates.
 function raster(size,a,b,c,visit) {
@@ -333,7 +333,7 @@ export function fuse(mesh,size,onProgress=()=>{}) {
     const held=shade ? sample(shade,1,0,x,y) : 0, least=.3+.67*held, most=2.4-1.37*held;
     for(let k=0;k<3;k++) values[i+k]=(sample(soft,4,k,x,y)+2)*Math.max(least,Math.min(most,(values[i+k]/values[i+3])**CRISP))-2;
   } else values[i+3]=values[i]=values[i+1]=values[i+2]=0;
-  if (count<.3*size*size*(hair.count ? .8 : 1)) throw Error("可见纹理不足，请补拍正面和左右斜面。");
+  if (count<.3*size*size*(mesh.cams.length===1 ? .4 : hair.count ? .8 : 1)) throw Error("可见纹理不足，请补拍正面和左右斜面。");
   fill(values,size);
   // Skin that hair hid gets the light of its place and the fine grain of this face's plainest skin.
   if(hair.count) patch(values,seen,onwards(values,seen,off,size,small),off,blur(hair.on,small,1,3*wide,2),mesh.uvs,sample,size);

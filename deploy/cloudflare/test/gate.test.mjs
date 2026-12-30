@@ -263,7 +263,7 @@ test("the files Cloudflare serves carry the Worker's own policies: the workspace
     assert.equal(h.get("Permissions-Policy"), CAMERA, path);
     assert.equal(h.get("X-Content-Type-Options"), "nosniff", path);
   }
-  const pdf = headersFor(rules, "/static/facefit/guide.pdf");
+  const pdf = headersFor(rules, "/static/facefit/card.pdf");
   assert.equal(pdf.get("Content-Security-Policy"), null, "a browser's PDF viewer runs under no page's policy");
   assert.equal(pdf.get("X-Frame-Options"), "DENY");
   assert.equal(headersFor(rules, "/index.html").get("Content-Security-Policy"), null, "the Worker serves the entry (run_worker_first)");

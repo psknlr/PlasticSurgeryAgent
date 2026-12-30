@@ -148,7 +148,7 @@ curl -A "$UA" -fsS --max-time 30 -D "$work/capture.txt" -o "$work/capture.html" 
 grep -q 'static/facefit/main.js' "$work/capture.html" || fail "$SITE_URL/ is not the capture page"
 grep -qi "^content-security-policy:.*'wasm-unsafe-eval'" "$work/capture.txt" || fail "$SITE_URL/ has not the capture page's policy"
 grep -qi '^permissions-policy: camera=(self)' "$work/capture.txt" || fail "$SITE_URL/ may not use the camera"
-for f in face_landmarker.task vision_bundle.mjs sample.html sample.glb guide.pdf; do
+for f in face_landmarker.task vision_bundle.mjs sample.html sample.glb card.pdf; do
   curl -A "$UA" -fsS --max-time 60 -o /dev/null "$SITE_URL/static/facefit/$f" || fail "$SITE_URL/static/facefit/$f is not served"
 done
 type=$(curl -A "$UA" -fsS --max-time 60 -o /dev/null -w '%{content_type}' "$SITE_URL/static/facefit/wasm/vision_wasm_internal.wasm") \
@@ -184,5 +184,5 @@ else
   echo "the console takes sign-ins from $SITE_URL (sign-out answered $code); its Turnstile widget must list $host too"
 fi
 if [ "$replaces_pages" = 1 ]; then
-  echo "::notice::$host is served by this Worker now, not by GitHub Pages. Keep the gh-pages branch: the build reads the guide and the sample from it. GitHub Pages may be turned off (Settings → Pages); left on, its github.io address forwards here."
+  echo "::notice::$host is served by this Worker now, not by GitHub Pages. Keep the gh-pages branch: the build reads the sample from it. GitHub Pages may be turned off (Settings → Pages); left on, its github.io address forwards here."
 fi

@@ -63,7 +63,7 @@ serves the same page (see [DNS](#what-it-needs-once)).
   requests elsewhere), and may use the camera. The workspace's pages get a policy that allows only this origin and
   Turnstile; the workspace page may use the camera for its own photograph capture, the sign-in page may not. API
   answers get `default-src 'none'; sandbox`. FastAPI's `/docs` page is allowed jsDelivr, which it loads Swagger UI
-  from. `_headers` gives the files Cloudflare serves the same policies, and the printable guide none, since a page
+  from. `_headers` gives the files Cloudflare serves the same policies, and the printable calibration card none, since a page
   policy could stop a browser's PDF viewer. `test/gate.test.mjs` holds the two to each other.
 
 ## What it needs (once)
@@ -90,7 +90,7 @@ serves the same page (see [DNS](#what-it-needs-once)).
    in one step, and the deploy then checks the site over HTTPS. Any other record stops the deploy before anything
    changes. If Cloudflare declines to replace the Pages record, the deploy says so: delete that CNAME in the zone's
    DNS and run it again (the capture page is offline in between).
-5. **After the move.** Keep the `gh-pages` branch: the build reads the guide and the public-scan sample from it.
+5. **After the move.** Keep the `gh-pages` branch: the build reads the public-scan sample from it.
    GitHub Pages no longer serves plasti.impf.ai. Turn it off under Settings → Pages, or leave it, and its github.io
    address keeps forwarding to plasti.impf.ai.
 

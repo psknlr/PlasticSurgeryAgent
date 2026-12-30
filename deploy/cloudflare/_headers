@@ -19,6 +19,6 @@
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 
-# The printable guide: a policy written for pages could stop a browser's own PDF viewer from showing it.
-/static/facefit/guide.pdf
+# The printable calibration card: a policy written for pages could stop a browser's own PDF viewer from showing it.
+/static/facefit/card.pdf
   ! Content-Security-Policy

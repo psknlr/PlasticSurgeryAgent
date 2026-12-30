@@ -5,7 +5,7 @@ Every downloaded file is checked against ``web/facefit/assets.lock.json``. Each 
 * the MediaPipe web runtime from Google's npm package, whose tarball must match the integrity value npm
   publishes for that version; the files are read from the verified tarball in memory, never unpacked to disk;
 * the face landmark model from the URL the twin worker pins (``plasticraft/twin/models.py``);
-* the guide, the sample head and its views, which were made for this project, from this repository's
+* the sample head and its views, which were made for this project, from this repository's
   published ``gh-pages`` copy.
 
 ``--workspace`` adds the signed-in workspace's own files (``plasticraft/api/static``) under ``static/``, for the one
@@ -45,13 +45,13 @@ HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])
 CODE = (
     "archive.js", "backend.js", "camera.js", "fit.js", "fit_geometry.js", "fit_texture.js", "index.html",
     "main.js", "pixels.js", "policy.js", "pose.js", "viewer.js", "sample.html", "sample.js",
-    "style.css", "credits.txt", "voice.js", "voice_clips.js",
+    "style.css", "credits.txt", "card.pdf", "voice.js", "voice_clips.js",
     "shape.js", "shape_prior.json", "generator.html", "generator.js",
     "surface.js", "photometric.js", "crop.js", "reconstruct.js", "reconstruct_worker.js",
     "sweep.js", "video.js", "sweep_panel.js", "hair.js", "hair_mask.js", "head.js", "sides.js", "eyes.js", "styles.js", "wig.js",
 )
 ASSETS = {
-    "face_landmarker.task", "hair_segmenter.tflite", "guide.pdf", "sample.glb", "sample-views.json", "vision_bundle.mjs",
+    "face_landmarker.task", "hair_segmenter.tflite", "sample.glb", "sample-views.json", "vision_bundle.mjs",
     *(f"wasm/vision_wasm{suffix}_internal.{ext}" for suffix in ("", "_nosimd") for ext in ("wasm", "js")),
 }
 

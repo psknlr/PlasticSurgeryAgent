@@ -231,3 +231,19 @@ dialog input{margin-top:3px}
 .reach label{display:grid;gap:4px}
 .reach i{display:block;height:6px;border-radius:4px;background:#e3ebe8;overflow:hidden}
 .reach b{display:block;height:100%;width:0;background:#178a72;transition:width .2s}
+#sweepGuideLabel{font-size:13px;cursor:pointer}
+#sweepOutline{position:absolute;inset:0;pointer-events:none}
+#sweepFrame{display:block;width:100%;height:100%}
+#sweepFrame path{fill:none;stroke:#fff;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;transition:stroke .2s,opacity .3s}
+#sweepFrame .oval{stroke:#ffd276;stroke-width:3}
+#sweepFrame .head,#sweepFrame .level{opacity:.6;stroke-dasharray:2 7}
+#sweepFrame .wait{stroke:#70fbca;stroke-width:3.6;vector-effect:none}
+#sweepFrame #sweepArrow path{stroke:#70fbca;stroke-width:5}
+#sweepOutline[data-state="good"] .oval{stroke:#70fbca}
+#sweepOutline[data-state="film"] .oval{stroke:#ffffffa0}
+#sweepOutline[data-state="film"] .head{opacity:.25}
+#sweepOutline[data-state="film"] .level{opacity:0}
+#sweepOutline[data-state="warn"] .head,#sweepOutline[data-state="warn"] .level{opacity:0}
+#sweepOutline p{position:absolute;left:12px;right:12px;bottom:12px;margin:auto;width:fit-content;padding:7px 16px;border-radius:12px;background:#071e1fdb;color:#fff;font-size:clamp(18px,3.4dvh,25px);font-weight:650;text-align:center}
+#sweepOutline p:empty{display:none}
+#sweepOutline[data-state="warn"] p{background:#ffd276;color:#4a2d00}

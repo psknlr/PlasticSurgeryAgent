@@ -1,6 +1,6 @@
 // Conditional statistical shape model. Only cohorts of synthetic heads enter training.
-import {interpolating,regularise} from "./fit_geometry.js?v=learn1";
-import {flat,unflat,hierarchy,refineTo,textureAt} from "./surface.js?v=learn1";
+import {interpolating,regularise} from "./fit_geometry.js?v=guide1";
+import {flat,unflat,hierarchy,refineTo,textureAt} from "./surface.js?v=guide1";
 
 const count=468, schema="plasticraft.synthetic-shape.v1";
 const vector=v=>Array.isArray(v)&&v.length===count*3&&v.every(x=>Number.isFinite(x)&&Math.abs(x)<20);

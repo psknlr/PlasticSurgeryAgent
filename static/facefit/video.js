@@ -1,8 +1,8 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=learn1";
-import {cutFace,cutHead} from "./crop.js?v=learn1";
-import {separation} from "./policy.js?v=learn1";
+import {createSweep,schedule,between,FAST} from "./sweep.js?v=guide1";
+import {cutFace,cutHead} from "./crop.js?v=guide1";
+import {separation} from "./policy.js?v=guide1";
 
 const HEADS=3.5;                                      // degrees between two views that both keep a picture of the head
 export const LONGEST=300, LARGEST=2*1024**3;
@@ -13,10 +13,12 @@ const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reje
   good.forEach(n=>target.addEventListener(n,yes));bad.forEach(n=>target.addEventListener(n,no));
 });
 
-/** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. */
-export function take(sweep,estimator,source,width,height,time,{tall,head}={}) {
-  const seen=estimator.look(source,width,height);
-  const slot=sweep.offer({...seen,time,width,height});
+/** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. `judge(seen)`
+ * may refuse it (null), or say that it is `poor`: kept while there is no better. */
+export function take(sweep,estimator,source,width,height,time,{tall,head}={},judge=null) {
+  const seen=estimator.look(source,width,height), verdict=judge ? judge(seen,width,height,time) : {};
+  if(!verdict) return seen;
+  const slot=sweep.offer({...seen,...verdict,time,width,height});
   if(slot) {
     slot.crop=cutFace(source,seen.landmarks,width,height,tall);
     if(!slot.crop) sweep.drop(slot);
@@ -90,15 +92,16 @@ export async function readPhoto(file,estimator,{tall,head}=FAST) {
   } finally {image.close();}
 }
 
-/** Watch a live camera until every direction is in, `finished()` says enough, or the camera stops. */
-export async function watchCamera(video,estimator,{onLook,finished,live,plan=FAST}) {
+/** Watch a live camera until every direction is in, `finished()` says enough, or the camera stops. `aim(seen,width,height,time)`,
+ * where given, judges every look as take() has it. */
+export async function watchCamera(video,estimator,{onLook,finished,live,aim=null,plan=FAST}) {
   const sweep=createSweep(plan);
   while(live() && !finished()) {
     if(video.readyState>=2 && video.videoWidth) {
       const frame=await createImageBitmap(video), time=performance.now();  // hold still what is looked at
       try {
         if(!live()) break;
-        const seen=take(sweep,estimator,frame,frame.width,frame.height,time,plan), state=sweep.state();
+        const seen=take(sweep,estimator,frame,frame.width,frame.height,time,plan,aim), state=sweep.state();
         onLook(seen,state);
         if(state.complete) return sweep;
       } finally {frame.close();}

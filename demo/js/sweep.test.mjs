@@ -182,9 +182,9 @@ test("one take goes from the camera to the preview with no further tap, and the 
 test("with the outline on, nothing is kept until the face is in it, and the filming then goes on to the end",async t=>{
   const box=h=>[.5-.38*h*16/9,.47-h/2,.76*h*16/9,h], said=[];
   const look=()=>said.push([el.sweepSay.textContent,el.sweepOutline.attrs["data-state"],el.sweepCount.textContent,el.sweepFinish.textContent]);
-  const early=Array.from({length:20},(_,i)=>({...view(0,0,10,i*100),face_box:box(.2),after:look}));
-  const wait=Array.from({length:10},(_,i)=>({...view(0,0,10,2000+i*100),face_box:box(.35),after:look}));
-  const film=turn().map(v=>({...v,time:v.time*2+3100,face_box:box(.35),after:look}));
+  const early=Array.from({length:20},(_,i)=>({...view(0,0,10,i*100),face_box:box(.15),after:look}));
+  const wait=Array.from({length:10},(_,i)=>({...view(0,0,10,2000+i*100),face_box:box(.27),after:look}));
+  const film=turn().map(v=>({...v,time:v.time*2+3100,face_box:box(.27),after:look}));
   const {el,log}=panel(t,{views:[...early,...wait,...film]});
   el.sweepGuide.checked=true;el.sweepGuide.onchange();
   assert.equal(el.sweepRecord.textContent,"对准后自动录制");

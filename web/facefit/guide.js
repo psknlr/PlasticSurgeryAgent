@@ -2,13 +2,13 @@
 // enough to begin, and whether the head turns too fast. It only looks at what the detector says; pictures never come here.
 import {separation} from "./policy.js?v=guide1";
 
-// The face from its hairline to its chin, as the detector's box has it. Large enough for the skin to be seen, with room
-// for the hair, and for a head seen from the side, which is wider than one from the front.
+// The face from its hairline to its chin, as the detector's box has it: about what a phone sees at 45 cm. That is large
+// enough for the skin to be seen, and leaves room for the hair and for a head seen from the side, which is wider.
 export function aimFor(width,height) {
-  return {x:.5,y:.47,tall:Math.min(.56*height,.62*width)/height};
+  return {x:.5,y:.47,tall:.48*Math.min(width,height)/height};
 }
 const HOLD=700;                                       // ms the face stays in the outline before filming begins
-const WINDOW=450, QUICK=45, CALM=30;                  // ms over which a turn is measured; degrees a second that are too many, and fine again
+const WINDOW=450, QUICK=60, CALM=40;                  // ms over which a turn is measured; degrees a second that are too many, and fine again
 const between=(v,a,b)=>v>=a && v<=b;
 
 export function createGuide() {
@@ -18,7 +18,7 @@ export function createGuide() {
   function place(box,width,height) {
     if(!box) return "face";
     const aim=aimFor(width,height), [l,t,w,h]=box, ratio=h/aim.tall;
-    const near=size==="back" ? 1.3 : begun ? 1.55 : 1.4, far=size==="closer" ? .82 : begun ? .66 : .74;
+    const near=size==="back" ? 1.3 : begun ? 1.55 : 1.4, far=size==="closer" ? .76 : begun ? .6 : .68;
     size=ratio<far ? "closer" : ratio>near ? "back" : "";
     if(size) return size;
     if(begun) return l<.03 || l+w>.97 || t<.03 || t+h>.97 ? "centre" : null;

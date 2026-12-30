@@ -41,7 +41,7 @@ if(o.ways==="guide") {
   const turned=.2*Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",join(dir,"video.mp4")]));
   execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-filter_complex",
     put("0:0.4","scale=-2:560,pad=1920:1080:-1:-1:gray","7")+"[a];"+put("0:0.4","scale=-2:1080,pad=1920:1080:60:-1:gray","6")+"[b];"+
-    put("0:0.4",beside,"5")+"[c];"+put(`0.4:${turned.toFixed(2)}`,beside,".6")+"[d];"+put("0:99",beside,"1.7")+"[e];[a][b][c][d][e]concat=n=5:v=1[v]",
+    put("0:0.4",beside,"5")+"[c];"+put(`0.4:${turned.toFixed(2)}`,beside,".35")+"[d];"+put("0:99",beside,"1.7")+"[e];[a][b][c][d][e]concat=n=5:v=1[v]",
     "-map","[v]","-r","30","-c:v","mjpeg","-q:v","5",join(work,"camera.mjpeg")]);
 }
 // One frame from the middle of the front view, for the page's guess from a single photograph.

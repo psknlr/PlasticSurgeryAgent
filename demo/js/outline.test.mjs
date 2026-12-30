@@ -40,8 +40,8 @@ test("while the head turns the outline forgives what turning does to the picture
   const g=createGuide();run(g,0,900,()=>seen());
   let t=1000;const say=o=>{let l;for(let k=0;k<8;k++) l=g.look(seen(60,o),W,H,t+=80);return correction(l)?.[0];};
   assert.equal(say({size:.8,dx:.1}),undefined);
-  assert.equal(say({size:.55}),"closer");
-  assert.equal(say({size:.75}),"closer","and does not change its mind at once");
+  assert.equal(say({size:.5}),"closer");
+  assert.equal(say({size:.7}),"closer","and does not change its mind at once");
   assert.equal(say({size:.95}),undefined);
   assert.equal(say({dx:.33}),"centre");
 });

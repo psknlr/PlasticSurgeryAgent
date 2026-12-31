@@ -10,6 +10,9 @@ modules run unchanged; only decoding differs outside a browser.
 | `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--live` ends as filming does, `--guide` with the outline as well; `--plain` leaves the compiled loops out |
 | `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
+| `studio.py`, `skin.py` | The same film as close to a real one as this bench gets: 4K, skin with furrows, pores, wrinkles and freckles down to 0.1 mm, tens of thousands of fine hairs, a lit room, an unsteady hand (needs numba) |
+| `score_fine.py` | How much of the skin's fine relief and colour is right, by the size of the detail (0.2 to 6 mm) |
+| `score_strands.py` | The angle between the model's strands and the true ones |
 | `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
 | `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
 
@@ -35,7 +38,7 @@ white, and `--brows light|thin` gives fairer or thinner eyebrows.
 
 ## The outline for filming oneself, 30 December 2026
 
-`web/facefit/guide.js`, off unless ticked. It shows where the face should be, begins once it has been there for 0.7 s, and
+`web/facefit/guide.js`, off unless ticked at first and on to begin with since 31 December. It shows where the face should be, begins once it has been there for 0.7 s, and
 while filming says to come closer, move back, move to the middle or turn more slowly (above 60 degrees a second). Filming
 goes on without a break meanwhile; views taken too fast or too far off are kept only until better ones come, and their
 direction is asked for again.

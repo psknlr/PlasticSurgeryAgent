@@ -14,7 +14,7 @@ const LINEAR=Float32Array.from({length:256},(_,i)=>{const v=i/255;return v<=.040
 const DARK=.012;                                      // added before taking logarithms: the noise of a dark pixel is no detail
 const WIDEST=.24;                                     // cm: detail is what is finer than this
 const LEAST=.12;                                      // the share of the light's changes that the turning explains, below which none is trusted
-const GRAIN=.07, BELIEF=.10;                          // how unsteady a picture's detail is, and how steep skin's finest slopes are taken to be
+const GRAIN=.07;                                      // how far a good picture's detail is from the next one's
 
 // The rims of the lids, by landmark.
 const EYES=[[33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246],[263,249,390,373,374,380,381,382,362,398,384,385,386,387,388,466]];
@@ -109,9 +109,9 @@ function level(M,q,known,size,rounds) {
 }
 
 /** mesh: {positions (flat, level 3), triangles (the cage's)}, uvs of the cage; views: refined cameras whose frame has `close` (or else `crop`), a
- * picture of the face as large as it was filmed. Resolves to {size, slopes (2 numbers a texel, along the texture's axes), marks (the
- * logarithm of how much lighter a place is than the skin round it), known, turns}, or null when there is too little to go by. */
-export function readRelief({positions:p,cage,uvs},views,size=1024,most=48,{TURNS=60}={}) {
+ * picture of the face as large as it was filmed. Resolves to {size, slopes (2 numbers a texel, along the texture's axes), known, turns (the
+ * share of the light's changes that the turning explains)}, or null when there is too little to go by. */
+export function readRelief({positions:p,cage,uvs},views,size=1024,most=48,rounds=60) {
   const levels=hierarchy(cage),{triangles:t}=levels[3],normal=vertexNormals(p,t),uv=textureAt(levels,uvs,3),n=p.length/3,ring=neighbours(levels[3]);
   if(views.length<8) return null;
   const step=Math.max(1,views.length/most),cams=Array.from({length:Math.min(most,views.length)},(_,k)=>views[Math.floor(k*step)]);
@@ -189,29 +189,27 @@ export function readRelief({positions:p,cage,uvs},views,size=1024,most=48,{TURNS
       }
     }
   };
-  const slopes=new Float32Array(2*S),marks=new Float32Array(S),known=new Uint8Array(S),hold=(GRAIN/BELIEF)**2,sum=Array.from({length:9},()=>new Float32Array(S)),[W,U,V,UU,UV,VV,R,RU,RV]=sum;
+  const slopes=new Float32Array(2*S),known=new Uint8Array(S),sum=Array.from({length:10},()=>new Float32Array(S)),[W,U,V,UU,UV,VV,R,RU,RV,RR]=sum;
   for(let k=0;k<cams.length;k++) each(k,(z,r,cs,a,b)=>{
     const l=cs*cs/(1+(r/.35)**2);
-    W[z]+=l;U[z]+=l*a;V[z]+=l*b;UU[z]+=l*a*a;UV[z]+=l*a*b;VV[z]+=l*b*b;R[z]+=l*r;RU[z]+=l*r*a;RV[z]+=l*r*b;
+    W[z]+=l;U[z]+=l*a;V[z]+=l*b;UU[z]+=l*a*a;UV[z]+=l*a*b;VV[z]+=l*b*b;R[z]+=l*r;RU[z]+=l*r*a;RV[z]+=l*r*b;RR[z]+=l*r*r;
   });
-  for(let i=0;i<S;i++) {
-    if(!(W[i]>1.2)) continue;
-    const m=1/W[i],uu=UU[i]-U[i]*U[i]*m+hold,uv=UV[i]-U[i]*V[i]*m,vv=VV[i]-V[i]*V[i]*m+hold,ru=RU[i]-R[i]*U[i]*m,rv=RV[i]-R[i]*V[i]*m,det=uu*vv-uv*uv;
-    const a=(ru*vv-rv*uv)/det,b=(rv*uu-ru*uv)/det;
-    slopes[2*i]=a;slopes[2*i+1]=b;marks[i]=(R[i]-a*U[i]-b*V[i])*m;known[i]=1;
+  // A dim room's pictures differ by their grain: how far each place's looks disagree says how little of it to take for slope.
+  const apart=new Float32Array(S);let all=0,many=0;for(let i=0;i<S;i++) if(W[i]>1.2) {apart[i]=Math.max(0,RR[i]/W[i]-(R[i]/W[i])**2);all+=apart[i];many++;}
+  const mid=many ? all/many : 0;for(let i=0;i<S;i++) if(!(W[i]>1.2)) apart[i]=mid;
+  const rough=boxes(apart,size,size,Math.round(size/64)),calm=i=>.3*Math.max(1,6*rough[i]/GRAIN**2);
+  // Slopes of one skin belong together: going round any texel they lead back to the same height. A head that turns from side to side
+  // tells much of the slopes across and little of those up and down; the height that fits both, each as far as it is known, tells the rest.
+  const M=new Float32Array(3*S),q=new Float32Array(2*S);
+  for(let i=0;i<S;i++) if(W[i]>1.2) {
+    const m=1/W[i],hold=calm(i);known[i]=1;
+    M[3*i]=UU[i]-U[i]*U[i]*m+hold;M[3*i+1]=UV[i]-U[i]*V[i]*m;M[3*i+2]=VV[i]-V[i]*V[i]*m+hold;
+    q[2*i]=RU[i]-R[i]*U[i]*m;q[2*i+1]=RV[i]-R[i]*V[i]*m;
   }
-  {
-    // Slopes of one skin belong together: going round any texel they lead back to the same height. A head that turns from side to side
-    // tells much of the slopes across and little of those up and down; the height that fits both, each as far as it is known, tells the rest.
-    const M=new Float32Array(3*S),q=new Float32Array(2*S),m0=.3;
-    for(let i=0;i<S;i++) if(known[i]) {
-      const m=1/W[i],uu=UU[i]-U[i]*U[i]*m,uv=UV[i]-U[i]*V[i]*m,vv=VV[i]-V[i]*V[i]*m;
-      M[3*i]=uu+m0;M[3*i+1]=uv;M[3*i+2]=vv+m0;
-      // slopes were made with `hold` in them: what they stand for is brought back to this one
-      q[2*i]=(uu+hold)*slopes[2*i]+uv*slopes[2*i+1];q[2*i+1]=uv*slopes[2*i]+(vv+hold)*slopes[2*i+1];
-    }
-    const h=level(M,q,known,size,TURNS);
-    for(let y=1;y<size-1;y++) for(let x=1;x<size-1;x++) {const i=y*size+x;if(known[i] && known[i-1] && known[i+1] && known[i-size] && known[i+size]) {slopes[2*i]=(h[i+1]-h[i-1])/2;slopes[2*i+1]=(h[i+size]-h[i-size])/2;}}
+  const height=level(M,q,known,size,rounds);
+  for(let y=1;y<size-1;y++) for(let x=1;x<size-1;x++) {
+    const i=y*size+x;
+    if(known[i] && known[i-1] && known[i+1] && known[i-size] && known[i+size]) {slopes[2*i]=(height[i+1]-height[i-1])/2;slopes[2*i+1]=(height[i+size]-height[i-size])/2;}
   }
   // An eye is wet, clear and looks about: what changes there is no slope.
   for(const eye of EYES) {
@@ -221,7 +219,7 @@ export function readRelief({positions:p,cage,uvs},views,size=1024,most=48,{TURNS
       if(inside) slopes[2*(v*size+u)]=slopes[2*(v*size+u)+1]=0;
     }
   }
-  return {size,slopes,marks,known,turns,views:cams.length};
+  return {size,slopes,known,turns,views:cams.length};
 }
 /** What the skin looks like: its colours, and its relief as a normal map, or null. skin: {positions, uvs, triangles, cams} as fuse() has it, and, where
  * the relief is wanted, `fine` {positions, cage, uvs, size}. */

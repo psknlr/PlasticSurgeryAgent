@@ -4,7 +4,7 @@
 //   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,photo | --ways guide [--phone]] [--hair] [--old]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
 // screenshots, and prints times; with --hair the video has some and the model must too, --sides
-// asks for both ears and the neck measured, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
+// asks for both ears and the neck measured, --shows that the single hairs and the skin's relief reach the screen, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
 import {createServer} from "node:http";
 import {spawn,execFileSync} from "node:child_process";
 import {existsSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from "node:fs";
@@ -15,7 +15,7 @@ import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
 
 const {values:o}=parseArgs({options:{site:{type:"string"},dir:{type:"string"},chrome:{type:"string",default:"google-chrome"},
   limit:{type:"string",default:"90"},hair:{type:"boolean",default:false},styles:{type:"boolean",default:false},
-  sides:{type:"boolean",default:false},ways:{type:"string",default:"file,live,fast,finest,photo"},old:{type:"boolean",default:false},phone:{type:"boolean",default:false},print:{type:"boolean",default:false}}});
+  sides:{type:"boolean",default:false},ways:{type:"string",default:"file,live,fast,finest,photo"},old:{type:"boolean",default:false},phone:{type:"boolean",default:false},print:{type:"boolean",default:false},shows:{type:"boolean",default:false}}});
 const site=resolve(o.site), dir=resolve(o.dir), work=mkdtempSync(join(tmpdir(),"facefit-")), limit=1000*Number(o.limit);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const TYPES={".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",
@@ -72,6 +72,7 @@ try {
     const m=JSON.parse(data);
     if(m.id) {const {yes,no}=waiting.get(m.id);waiting.delete(m.id);m.error?no(Error(m.error.message)):yes(m.result);}
     if(m.method==="Runtime.exceptionThrown") complaints.push("exception: "+(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text));
+    if(m.method==="Runtime.consoleAPICalled" && m.params.type==="error") complaints.push("console: "+m.params.args.map(a=>a.value ?? a.description).join(" ").slice(0,400));   // a shader that does not compile
     if(m.method==="Log.entryAdded" && m.params.entry.level==="error") complaints.push(m.params.entry.text+" "+(m.params.entry.url||""));
     if(m.method==="Network.requestWillBeSent") {const u=m.params.request.url;if(!/^(blob:|data:)/.test(u) && !u.startsWith(home)) outside.push(u);}
   };
@@ -99,6 +100,24 @@ try {
       for(const side of ["front","left45","left"]) {await press(`[data-view="${side}"]`);await sleep(350);await shot(`head_${way}_${name}_${side}.png`);}
     }
     await press('[data-hair="own"],[data-hair="none"]');await press('[data-mode="color"]');await press('[data-view="front"]');
+  };
+  // Whether the hairs and the skin's relief reach the screen: the model once more without them, and how much of the picture changes.
+  const without=(bytes,what)=>{
+    const long=bytes.readUInt32LE(12),doc=JSON.parse(bytes.subarray(20,20+long)),out=Buffer.from(bytes);
+    if(what==="strands") doc.meshes.find(m=>m.name==="strands").name="-";else delete doc.materials[0].normalTexture;
+    const text=Buffer.from(JSON.stringify(doc));out.fill(32,20,20+long);text.copy(out,20);return out;
+  };
+  const shows=async bytes=>{
+    const picture=async(glb,mode)=>{
+      await ask(`(async()=>{const {showModel}=await import(new URL("static/facefit/viewer.js?v=four1",location.href).href),el=document.getElementById("model");
+        await showModel(el,new Blob([Uint8Array.from(atob("${glb.toString("base64")}"),c=>c.charCodeAt(0))]),{});
+        el.shadowRoot.querySelector('[data-mode="${mode}"]').click();el.shadowRoot.querySelector("canvas").scrollIntoView({block:"start"});})()`);
+      await sleep(900);
+      const clip=await ask(`(()=>{const b=document.getElementById("model").shadowRoot.querySelector("canvas").getBoundingClientRect();return {x:b.x+scrollX,y:b.y+scrollY,width:b.width,height:b.height,scale:1};})()`);
+      return execFileSync("ffmpeg",["-loglevel","error","-f","png_pipe","-i","-","-f","rawvideo","-pix_fmt","rgb24","-"],{input:Buffer.from((await send("Page.captureScreenshot",{format:"png",clip})).data,"base64"),maxBuffer:2**28});
+    };
+    const changed=async(mode,what)=>{const a=await picture(bytes,mode),b=await picture(without(bytes,what),mode);let n=0;for(let i=0;i<a.length;i+=3) n+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>9;return Math.round(1000*n/(a.length/3))/10;};
+    return {hairs:await changed("color","strands"),relief:await changed("clay","relief")};
   };
   const tryStyles=async()=>{
     const inside=code=>ask(`(()=>{const r=document.getElementById("model").shadowRoot, press=q=>r.querySelector(q).click();${code}})()`);
@@ -199,6 +218,7 @@ try {
       }
       if((o.hair || o.sides) && way==="file") await headShots(way);
       if(o.styles && way==="file") failed+=await tryStyles();
+      if(o.shows && mesh.strands && mesh.relief) {const seen=await shows(bytes);console.log(JSON.stringify({percentOfThePictureChangedBy:seen}));if(!(seen.hairs>4 && seen.relief>1.5)) {failed++;console.error("hairs or relief do not show");}}
       const guess=way==="photo", refined=guess ? /Guessed from one/.test(mesh.extras.geometry) : /skin detail/.test(mesh.extras.geometry), plain=!o.old && !(mesh.extras.learned && mesh.extras.compiled);
       console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,strands:mesh.strands ? mesh.strands.positions.length/3 : 0,relief:!!mesh.relief,MB:Math.round(bytes.length/1e5)/10,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));

@@ -5,11 +5,14 @@
 //
 // Units and cameras are the fitted face's (photometric.js): about a centimetre, x to the subject's left, y up, z out.
 // `seen` on a vertex says a view saw it; the rest, usually the back of the head, closes the shape and is a guess.
-import {paint} from "./hair_paint.js?v=guide1";
+import {paint} from "./hair_paint.js?v=four1";
+import {growStrands,strandTask} from "./strands.js?v=four1";
 const CELL=.45, LOW=[-20,-24,-27], HIGH=[20,26,15];
 export const SKULL={centre:[0,5,-5.6],radius:[8.3,10.5,10.8]};          // a head behind a face of the template's size
 const HOLE=36;                                        // open corners round a gap that is closed, about a walnut's width
 const GAP=3;                                          // cells: gaps up to twice this are closed behind the ears
+const BARE=.6;                                      // cm along the hair's edge that strands alone show
+const UNDER=.84;                                      // how light the hair under the strands is, next to them
 const THIN=.35;                                       // hair closer to the scalp than this, cm, is not worth a surface
 
 /** The part of a picture that holds a head and its hair, from the face's landmarks: a window and its scale. */
@@ -94,6 +97,7 @@ function body(face) {
   add(4,16,(v,u)=>[7.4*Math.cos(u),-1-22*v,-7.5-1.2*v+7.4*Math.sin(u)]);
   return {p:Float32Array.from(p),t:Uint32Array.from(t)};
 }
+const ease=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
 const insideSkull=(x,y,z,grow=0)=>{
   const {centre:c,radius:r}=SKULL;
   return ((x-c[0])/(r[0]+grow))**2+((y-c[1])/(r[1]+grow))**2+((z-c[2])/(r[2]+grow))**2<1;
@@ -103,11 +107,17 @@ const insideSkull=(x,y,z,grow=0)=>{
 // that cuts a cell off is strong evidence of air. Hair seen there from a side, where the outline would show if the
 // hair ended earlier, is evidence of hair; hair seen in front of it is not, since the cell may lie behind. Between
 // them the field is smooth, and where nothing speaks it leans to a head with hair as thick as was measured.
-function carve(views,face) {
+function carve(views,face) {const TOP=.3;
   const n=LOW.map((l,k)=>Math.round((HIGH[k]-l)/CELL)+1), [nx,ny,nz]=n, size=nx*ny*nz;
   const target=new Float32Array(size), weight=new Float32Array(size), {centre,radius}=SKULL, at=[0,0,0];
   const under=body(face), lenses=views.map(lens);
+  const eyes=lenses.map(c=>[0,1,2].map(a=>c.d*c.view[a]-c.tx*c.right[a]-c.ty*c.up[a]));
   const block=views.map((v,k)=>depthMap(lenses[k],under.p,under.t,v.picture.width,v.picture.height,3));
+  // Below the ears a neck, a jaw, shoulders and what they wear hide hair, wider than the body made up here. What has their colours is no
+  // sign of air behind it.
+  const front=views.map(({picture:{width:w,height:h},mask},k)=>{const f=new Int8Array(w*h);for(let i=0;i<f.length;i++) f[i]=mask[i]>80 ? -1 : depthAt(block[k],i%w,i/w|0)<Infinity ? 1 : 0;return f;});
+  const table=odds(views,k=>{const f=front[k];return i=>f[i];});
+  const flesh=views.map(({picture},k)=>reading(table,picture,i=>front[k][i]>=0));
   for(let k=0,i=0;k<nz;k++) for(let j=0;j<ny;j++) for(let h=0;h<nx;h++,i++) {
     const x=LOW[0]+h*CELL,y=LOW[1]+j*CELL,z=LOW[2]+k*CELL;
     const ox=x-centre[0],oy=y-centre[1],oz=z-centre[2],far=Math.hypot(ox,oy,oz)||1;
@@ -120,8 +130,10 @@ function carve(views,face) {
       const fx=u-iu,fy=w-iw,q=iw*width+iu;
       const m=((1-fy)*((1-fx)*mask[q]+fx*mask[q+1])+fy*((1-fx)*mask[q+width]+fx*mask[q+width+1]))/255;
       if(m<.5 && at[2]>depthAt(block[v],u,w)-.15) continue;             // behind skin: hidden
-      const side=Math.abs(c.view[0]*ox+c.view[1]*oy+c.view[2]*oz)/far;
-      against+=1-m;
+      const [ex,ey,ez]=eyes[v],over=ease(TOP,TOP+.4,oy/far);
+      const side=(1-over)*Math.abs(c.view[0]*ox+c.view[1]*oy+c.view[2]*oz)/far+over*Math.abs((ex-x)*ox+(ey-y)*oy+(ez-z)*oz)/far/Math.hypot(ex-x,ey-y,ez-z);
+      const behind=y<2 ? ease(2,-2,y)*ease(0,2.5,at[2]-(c.d-c.view[1]*y+c.view[2]*7.5)+3) : 0;
+      against+=(1-m)*(1-(behind>0 ? behind*ease(.1,1,flesh[v][q]) : 0));
       if(side<.36) forIt+=m*(1-side/.36);
       if(against>6) break;
     }
@@ -398,15 +410,103 @@ export function agreeing(views) {
   return kept.length>=10 ? kept : views;
 }
 
+// A picture's colours as places in a small table: how light, how red, how blue.
+const BINS=24;
+const bin=(d,o)=>{
+  const l=d[o]+2*d[o+1]+d[o+2]+12,q=v=>v<0 ? 0 : v>BINS-1 ? BINS-1 : v|0;
+  return (q(Math.log2(l/12)/6.5*BINS)*BINS+q((d[o]/l-.1)/.4*BINS))*BINS+q((d[o+2]/l-.05)/.4*BINS);
+};
+// How much likelier each colour is among what `which` calls 1 than among what it calls 0, as a logarithm; by how often each is met there, not by
+// how much of either there is.
+function odds(views,which,most=2.6) {
+  const on=new Float32Array(BINS**3),off=new Float32Array(BINS**3);
+  views.forEach(({picture:{data}},k)=>{const f=which(k);for(let i=0,n=data.length/4;i<n;i++) {const w=f(i);if(w===1) on[bin(data,4*i)]++;else if(w===0) off[bin(data,4*i)]++;}});
+  const blur=f=>{for(const by of [1,BINS,BINS*BINS]) {const g=f.slice();for(let i=by;i<f.length-by;i++) f[i]=.5*g[i]+.25*(g[i-by]+g[i+by]);}};
+  blur(on);blur(off);const all=f=>f.reduce((a,b)=>a+b,0)||1,a=all(on),b=all(off);
+  return Float32Array.from(on,(v,i)=>Math.max(-most,Math.min(most,Math.log((v/a+2e-5)/(off[i]/b+2e-5)))));
+}
+// That table read over a picture, softened by a few pixels: worked out in squares of two by two. `at(i)` false leaves a pixel out (0).
+function reading(table,{data,width:w,height:h},at=null) {
+  const W=w+1>>1,H=h+1>>1;let from=new Float32Array(W*H),to=new Float32Array(W*H);
+  for(let y=0,i=0;y<h;y++) for(let x=0;x<w;x++,i++) if(!at || at(i)) from[(y>>1)*W+(x>>1)]+=.25*table[bin(data,4*i)];
+  for(let r=0;r<2;r++) for(const by of [1,W]) {to.set(from);for(let i=by;i<W*H-by;i++) to[i]=(from[i-by]+from[i]+from[i+by])/3;[from,to]=[to,from];}
+  const out=new Float32Array(w*h);for(let y=0,i=0;y<h;y++) for(let x=0;x<w;x++,i++) out[i]=from[(y>>1)*W+(x>>1)];
+  return out;
+}
+const CERTAIN=Float32Array.from({length:256},(_,m)=>Math.max(-2.2,Math.min(2.2,Math.log((m+12)/(267-m)))));
+const settle=(mask,say,near)=>{const m=CERTAIN[mask],c=near>.2 || say<0 ? say : say*ease(.03,.2,near);return 1/(1+Math.exp(-2*(m+1.25*(c+.6*Math.min(0,m)*(c>0 ? 0 : 1)))));};
+/** Masks settled with the colours of all the views together. A segmenter that sees one small picture misses hair behind a jaw and
+ * takes a shaded neck for hair; over dozens of views it is right far more often than wrong, so what it calls hair says which colours hair
+ * has here, and what it does not says which colours the room, the clothes and the skin have. New masks, the given ones untouched. */
+export function agreedMasks(views,rounds=2,grow=4) {
+  let masks=views.map(v=>v.mask);
+  for(let r=0;r<rounds;r++) {
+    const table=odds(views,k=>{const m=masks[k];return i=>m[i]>200 ? 1 : m[i]<50 ? 0 : -1;});
+    masks=views.map(({picture:{width:w,height:h}},k)=>{
+      const mask=masks[k],n=w*h,say=reading(table,views[k].picture);
+      // Colour alone makes no hair of a brown door: it counts where hair is within reach, and from there on. In blocks of four pixels.
+      const W=w+3>>2,H=h+3>>2,R=Math.max(1,Math.round(h*.015)),share=new Float32Array(W*H),row=new Float32Array(W*H),near=new Float32Array(W*H),out=new Uint8Array(n);
+      const block=new Uint32Array(n);for(let i=0;i<n;i++) block[i]=((i/w|0)>>2)*W+(i%w>>2);
+      for(let g=0;g<grow;g++) {
+        share.fill(0);row.fill(0);
+        if(!g) for(let i=0;i<n;i++) share[block[i]]+=mask[i]/4080;
+        else for(let i=0;i<n;i++) share[block[i]]+=settle(mask[i],say[i],near[block[i]])/16;
+        for(let y=0;y<H;y++) for(let x=0,s=0;x<W+R;x++) {if(x<W) s+=share[y*W+x];if(x>2*R) s-=share[y*W+x-2*R-1];if(x>=R) row[y*W+x-R]=s;}
+        for(let x=0;x<W;x++) for(let y=0,s=0;y<H+R;y++) {if(y<H) s+=row[y*W+x];if(y>2*R) s-=row[(y-2*R-1)*W+x];if(y>=R) near[(y-R)*W+x]=s/(2*R+1)**2;}
+      }
+      for(let i=0;i<n;i++) out[i]=255*settle(mask[i],say[i],near[block[i]]);
+      return out;
+    });
+  }
+  return views.map((v,k)=>({...v,mask:masks[k]}));
+}
+
+// How far, in cm, every corner is from the mesh's open sides, along its edges, up to `most`.
+function fromRim({p,t},{start,index},most) {
+  const n=p.length/3,far=new Float32Array(n).fill(most),edges=new Set();let front=[];
+  for(let q=0;q<t.length;q+=3) for(let a=0;a<3;a++) edges.add(t[q+a]*n+t[q+(a+1)%3]);
+  for(const key of edges) {const a=Math.floor(key/n),b=key%n;if(!edges.has(b*n+a)) for(const i of [a,b]) if(far[i]) {far[i]=0;front.push(i);}}
+  while(front.length) {
+    const next=[];
+    for(const i of front) for(let a=start[i];a<start[i+1];a++) {
+      const j=index[a],d=far[i]+Math.hypot(p[3*i]-p[3*j],p[3*i+1]-p[3*j+1],p[3*i+2]-p[3*j+2]);
+      if(d<far[j]-1e-4) {far[j]=d;next.push(j);}
+    }
+    front=next;
+  }
+  return far;
+}
+// A painted mesh without its outermost strip, `level` below 0: strands end there instead.
+function pared({positions,normals,uvs,triangles,seen},level) {
+  const P=[],N=[],U=[],S=[],T=[],seat=new Map();
+  const put=(a,b=a)=>{
+    const key=a<b ? a*level.length+b : b*level.length+a;let k=seat.get(key);
+    if(k===undefined) {
+      seat.set(key,k=S.length);const w=a===b ? 0 : clamp01(level[a]/(level[a]-level[b]));S.push(seen[a]&seen[b]);
+      for(let c=0;c<3;c++) {P.push(positions[3*a+c]+w*(positions[3*b+c]-positions[3*a+c]));N.push(normals[3*a+c]+w*(normals[3*b+c]-normals[3*a+c]));}
+      for(let c=0;c<2;c++) U.push(uvs[2*a+c]+w*(uvs[2*b+c]-uvs[2*a+c]));
+    }
+    return k;
+  };
+  for(let q=0;q<triangles.length;q+=3) {
+    const v=[...triangles.subarray(q,q+3)],ring=[];
+    for(let k=0;k<3;k++) {const a=v[k],b=v[(k+1)%3];if(level[a]>0) ring.push(put(a));if(level[a]>0!==level[b]>0) ring.push(level[a]>0 ? put(a,b) : put(b,a));}
+    for(let k=2;k<ring.length;k++) T.push(ring[0],ring[k-1],ring[k]);
+  }
+  return {positions:Float32Array.from(P),normals:Float32Array.from(N),uvs:Float32Array.from(U),triangles:Uint32Array.from(T),seen:Uint8Array.from(S)};
+}
+const clamp01=v=>Math.max(0,Math.min(1,v));
+
 /** Views: [{yaw, pitch, cam, picture:{data,width,height,x0,y0,scale}, mask}] with `cam` as fit_geometry.js describes it for the
  * final face, `mask` one byte of hair per picture pixel. face: {positions (flat), triangles (flat)}.
+ * `strands` hairs are drawn over it (strands.js), or by elsewhere(task,buffers), whose answer is passed on as it is.
  * Resolves to {positions,normals,uvs,triangles,seen,atlas:{pixels,width,height},stats}, or null for a head with too
  * little hair to show. */
-export function growHair(face,views) {
+export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   const clock=()=>performance.now(), start=clock();
   const amount=views.reduce((s,{mask})=>s+mask.reduce((a,b)=>a+(b>127),0)/mask.length,0)/views.length;
   if(!(amount>.045)) return null;                       // a bald head gets .01 to .03: brows and errors along its edge
-  views=agreeing(views);
+  views=agreeing(agreedMasks(views));
   const volume=carve(views,face);
   let mesh=surfaceNets(volume.field,volume.n);
   for(let i=0;i<mesh.p.length;i++) mesh.p[i]=LOW[i%3]+mesh.p[i]*CELL;
@@ -477,12 +577,16 @@ export function growHair(face,views) {
   shell=largest(shell);shell.from=shell.from.map(i=>outer[i]);
   if(shell.t.length<900) return null;
   shell=trim(shell);
-  const {triangles,from,uvs,atlas}=paint(shell,views,lenses,cosines);
-  const flat=facing(shell.p,shell.t), m=from.length, positions=new Float32Array(3*m), normals=new Float32Array(3*m), seen=new Uint8Array(m);
+  const {triangles,from,uvs,atlas,tone}=paint(shell,views,lenses,cosines), flat=facing(shell.p,shell.t), painted=clock();
+  const ringed=many ? rings(shell.p.length/3,shell.t) : null, work=many ? strandTask(shell,flat,ringed,views,cosines,tone,many) : null, strands=work ? (elsewhere ?? growStrands)(work.task,work.buffers) : null;
+  const m=from.length, positions=new Float32Array(3*m), normals=new Float32Array(3*m), seen=new Uint8Array(m);
   from.forEach((i,j)=>{
     for(let k=0;k<3;k++) {positions[3*j+k]=shell.p[3*i+k];normals[3*j+k]=flat[3*i+k];}
     seen[j]=looks[shell.from[i]]>.15 ? 1 : 0;
   });
-  return {positions,normals,uvs,triangles,seen,atlas,
-    stats:{views:views.length,thick:volume.thick,seen:seen.reduce((a,b)=>a+b,0)/m,milliseconds:{carve:carved-start,total:clock()-start}}};
+  let coat={positions,normals,uvs,triangles:Uint32Array.from(triangles),seen};
+  const share=seen.reduce((a,b)=>a+b,0)/m;
+  if(strands) {const far=fromRim(shell,ringed,BARE+.3);for(let i=0;i<atlas.pixels.length;i++) if(i%4<3) atlas.pixels[i]*=UNDER;coat=pared(coat,Float32Array.from(from,i=>far[i]-BARE));}
+  return {...coat,atlas,strands,
+    stats:{views:views.length,thick:volume.thick,seen:share,milliseconds:{carve:carved-start,strands:clock()-painted,total:clock()-start}}};
 }

@@ -200,10 +200,10 @@ try {
       if((o.hair || o.sides) && way==="file") await headShots(way);
       if(o.styles && way==="file") failed+=await tryStyles();
       const guess=way==="photo", refined=guess ? /Guessed from one/.test(mesh.extras.geometry) : /skin detail/.test(mesh.extras.geometry), plain=!o.old && !(mesh.extras.learned && mesh.extras.compiled);
-      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,
+      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,strands:mesh.strands ? mesh.strands.positions.length/3 : 0,relief:!!mesh.relief,MB:Math.round(bytes.length/1e5)/10,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
-      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !guess && !(seenHair>.3), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !guess && !(seenHair>.3), coarse=!o.old && !guess && (o.hair && !mesh.strands || way!=="fast" && !mesh.relief), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
       if(way==="guide") {
         // It has to have said what was wrong, kept nothing meanwhile, and begun by itself.
         console.log(JSON.stringify({told}));
@@ -212,7 +212,7 @@ try {
         if(missing.length || early.length) {failed++;console.error("guide problems:",{missing,early});}
       }
       const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
-      if(!refined || plain || few || bald || headless || unmeasured || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,plain,views,seenHair,headless,measured:m,failedPreview,errors});}
+      if(!refined || plain || few || bald || coarse || headless || unmeasured || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,plain,coarse,views,seenHair,headless,measured:m,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
     finally {clearInterval(watch);}
   }

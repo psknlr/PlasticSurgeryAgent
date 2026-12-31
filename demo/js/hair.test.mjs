@@ -2,7 +2,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {growHair,headWindow,spread,surfaceNets,facing} from "../../web/facefit/hair.js";
+import {agreedMasks,growHair,headWindow,spread,surfaceNets,facing} from "../../web/facefit/hair.js";
 import {hierarchy,refineTo,flat} from "../../web/facefit/surface.js";
 import {encodeFace} from "../../web/facefit/fit.js";
 import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
@@ -78,6 +78,48 @@ test("one wrong mask is outvoted; a head without hair gives none",()=>{
   assert.equal(growHair(face,ring.slice(0,14).map(a=>look(...a,true))),null);
 });
 
+test("what most masks call hair settles the pictures where one missed half of it or took skin for it",()=>{
+  const cut=views.map((v,i)=>{
+    if(i!==5 && i!==12) return v;
+    const mask=v.mask.slice(),{data}=v.picture;
+    for(let k=0;k<mask.length;k++) if(i===5) {if(k%W>W/2) mask[k]=0;} else if(data[4*k]===200 && k>W*H/2) mask[k]=200;
+    return {...v,mask};
+  });
+  const wrong=(a,b)=>a.reduce((s,v,k)=>s+(v>127!==b[k]>127),0), made=agreedMasks(cut);
+  for(const i of [5,12]) assert.ok(wrong(cut[i].mask,views[i].mask)>600 && wrong(made[i].mask,views[i].mask)<.25*wrong(cut[i].mask,views[i].mask),`${wrong(made[i].mask,views[i].mask)} of ${wrong(cut[i].mask,views[i].mask)}`);
+  assert.ok(wrong(made[0].mask,views[0].mask)<.02*W*H);
+  assert.equal(cut[5].mask[0],0);
+});
+
+test("strands follow the lines of the pictures, start in the hair's colour and end soft; the shell under them ends before its edge",()=>{
+  // Hair combed straight down: lines at equal angles round the head, as every view sees them.
+  const combed=views.map(v=>{
+    const data=v.picture.data.slice(),{right,up,view}=v.cam;
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++) if(v.mask[y*W+x]) {
+      const u=(x+.5-W/2)/F,w=(H/2-y-.5)/F,ray=[0,1,2].map(k=>u*right[k]+w*up[k]-view[k]);let p=null;
+      for(let s=far-22;s<far+26 && !p;s+=.3) {const q=view.map((e,k)=>far*e+s*ray[k]);if(inBall(...q)) p=q;}
+      if(p) {const l=Math.sin(46*Math.atan2(p[0]-C[0],p[2]-C[2])) ,o=4*(y*W+x);data[o]+=24*l;data[o+1]+=17*l;data[o+2]+=11*l;}
+    }
+    return {...v,picture:{...v.picture,data}};
+  });
+  const hair=growHair(face,combed,{strands:1500}),{points,colors,starts,seen}=hair.strands,plain=growHair(face,combed);
+  assert.equal(points.length/3,starts.at(-1));assert.equal(colors.length/4,starts.at(-1));
+  assert.ok(starts.length>1400);
+  const turned=[];let bright=0;
+  for(let s=0;s+1<starts.length;s++) {
+    const a=starts[s],b=starts[s+1]-1,m=a+b>>1,at=k=>points.subarray(3*k,3*k+3);
+    assert.ok(colors[4*b+3]<.4*65535,"the tip is soft");
+    const p=at(m),d=at(m+1).map((v,k)=>v-at(m-1)[k]),l=Math.hypot(...d);
+    if(seen[s]>.6 && p[1]<12 && p[1]>-2) turned.push(Math.acos(Math.min(1,Math.abs(d[1])/l))*180/Math.PI);
+    bright+=colors[4*m]/65535;
+  }
+  turned.sort((a,b)=>a-b);
+  assert.ok(turned.length>300 && turned[turned.length>>1]<22,`${turned[turned.length>>1]} degrees off over ${turned.length}`);
+  assert.ok(Math.abs(bright/(starts.length-1)-.1)<.06,"brown");
+  const area=({positions:p,triangles:t})=>{let s=0;for(let q=0;q<t.length;q+=3) {const [a,b,c]=[0,1,2].map(k=>p.subarray(3*t[q+k],3*t[q+k]+3)),u=b.map((v,k)=>v-a[k]),w=c.map((v,k)=>v-a[k]);s+=Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]);}return s;};
+  assert.ok(area(hair)<.99*area(plain) && area(hair)>.8*area(plain));
+});
+
 test("the head window holds the hair and stays in the picture; views are spread evenly",()=>{
   const marks=Array.from({length:478},(_,i)=>({x:i%2?.4:.6,y:i%3?.4:.6})), w=headWindow(marks,1080,1920);
   assert.ok(w.x0<=200 && w.x1>=880 && w.y0<500 && w.y1>1400 && (w.y1-w.y0)*w.scale<=420.01);
@@ -97,6 +139,14 @@ test("the file carries hair as a second mesh in the face's units, and reads back
   const unit=(g.hair.positions[3]-g.hair.positions[0]);                  // one centimetre of the template
   assert.ok(Math.abs((g.hair.positions[1]-g.positions[31])-unit*(9-top[1]))<1e-5);
   assert.equal((await read(null)).hair,undefined);
+  const strands={points:Float32Array.from([0,9,0,0,10,0,1,9,0,1,10,0,1,11,0]),colors:Uint16Array.from({length:20},(_,i)=>i%4===3 ? 65535 : 6000),starts:Uint32Array.of(0,2,5),seen:Float32Array.of(1,0)};
+  const head={positions:hair.positions,normals:hair.normals,uvs:hair.uvs,colors:new Float32Array(9),seen:new Float32Array(3),triangles:hair.triangles,grain:{span:1,image:jpg},measured:{left:0,right:0,neck:0}};
+  const all=parseTwinGlb(await encodeFace(mesh,texture,{},{...hair,strands},head,{image:jpg}).arrayBuffer());
+  assert.deepEqual(Array.from(all.strands.indices),[0,1,2,3,3,4]);
+  assert.deepEqual(Array.from(all.strands.observed),[1,1,0,0,0]);
+  assert.equal(all.strands.colors[3],1);
+  assert.ok(Math.abs(all.strands.positions[1]-all.hair.positions[1])<1e-6);
+  assert.equal(all.relief.type,"image/jpeg");assert.equal(all.head.grain,1);assert.ok(!g.relief && !g.strands);
 });
 
 test("a head is joined to the face: under its edge, closed all round, with ears, and it moves with the face",async()=>{

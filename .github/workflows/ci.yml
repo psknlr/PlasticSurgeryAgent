@@ -102,6 +102,12 @@ jobs:
           node tools/face_video/browser_check.mjs --site dist --dir guided --hair --ways guide --phone --limit 150
       - name: From video to model in Chrome
         run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles
+      - name: The same video at four times the pixels, as a 4K phone gives it
+        run: |
+          mkdir four && ffmpeg -y -loglevel error -i run/video.mp4 -vf scale=2160:3840:flags=lanczos -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p four/video.mp4
+          node tools/face_video/browser_check.mjs --site dist --dir four --hair --ways file --limit 200
+          python tools/face_video/score.py run/truth.npz four/browser_file.json --worst 1.0
+          python tools/face_video/score_hair.py run/truth.npz four/browser_file.json four/browser_file_hair.json --worst 8
       - name: A bald head with other ears and another neck, measured in Chrome
         run: |
           python tools/face_video/render.py sides --head original --parts large --motion turn --seed 23 --seconds 9 --fps 15
@@ -130,6 +136,7 @@ jobs:
           path: |
             run/browser_*.png
             run/style_*.png
+            four/*.png
             sides/*.png
             guided/*.png
 

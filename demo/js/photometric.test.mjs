@@ -248,7 +248,7 @@ test("a damaged or foreign file of statistics is refused",()=>{
 
 test("the colours can be made elsewhere at the same time, from the same surface",async()=>{
   const headed=frames.map(f=>({...f,head:{picture:{...f.crop},mask:new Uint8Array(W*H)}}));let asked=0;
-  const {texture}=await reconstruct({model,weights:null,frames:headed,usePrior:false,size:64},()=>{},async(skin,size)=>{asked++;return fuse(skin,size);});
+  const {texture}=await reconstruct({model,weights:null,frames:headed,usePrior:false,size:64},()=>{},async(skin,size)=>{asked++;return {texture:fuse(skin,size),relief:null};});
   const plain=await reconstruct({model,weights:null,frames:headed,usePrior:false,size:64});
   assert.equal(asked,1);
   assert.deepEqual(texture.pixels,plain.texture.pixels);

@@ -7,14 +7,13 @@ import {fall} from "./hair_paint.js?v=four1";
 
 const clamp=(v,a,b)=>v<a?a:v>b?b:v, ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
 const MIX=1.4;
-const STEP=.36, LONG=5.2;                             // cm between a strand's joints; how long one runs at most
+const STEP=.45, LONG=5.2;                             // cm between a strand's joints; how long one runs at most
 const noise=seed=>()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
 
 /** Which way the lines of a picture run: for squares of `cell` pixels the products of its slopes, xx, xy, yy, and how light it is there. */
 export function grain({data,luma,width,height},cell=4) {
   const w=Math.ceil(width/cell),h=Math.ceil(height/cell),l=new Float32Array(width*height),out=new Float32Array(5*w*h),count=new Uint16Array(w*h);
-  if(luma) {const as=Float32Array.from({length:256},(_,v)=>Math.log(v+6));for(let i=0;i<l.length;i++) l[i]=as[luma[i]];}
-  else for(let i=0,o=0;i<l.length;i++,o+=4) l[i]=Math.log(.3*data[o]+.59*data[o+1]+.11*data[o+2]+6);
+  for(let i=0;i<l.length;i++) l[i]=lightAt({data,luma},i);
   for(let y=1;y<height-1;y++) for(let x=1;x<width-1;x++) {
     const i=y*width+x;
     const gx=(l[i-width+1]+2*l[i+1]+l[i+width+1]-l[i-width-1]-2*l[i-1]-l[i+width-1])/8,gy=(l[i+width-1]+2*l[i+width]+l[i+width+1]-l[i-width-1]-2*l[i-width]-l[i-width+1])/8;
@@ -29,8 +28,10 @@ export function grain({data,luma,width,height},cell=4) {
     for(let y=0;y<h;y++) for(let x=0;x<w;x++) for(let c=0;c<5;c++) {const o=5*(y*w+x)+c;to[o]=.5*from[o]+.25*(from[y ? o-5*w : o]+from[y<h-1 ? o+5*w : o]);}
     [from,to]=[to,from];
   }
-  return {data:from,w,h,cell,light:l};
+  return {data:from,w,h,cell};
 }
+const LOG=Float32Array.from({length:256},(_,v)=>Math.log(v+6));
+const lightAt=({data,luma},i)=>luma ? LOG[luma[i]] : Math.log(.3*data[4*i]+.59*data[4*i+1]+.11*data[4*i+2]+6);
 
 // The axis a symmetric 3 x 3 (xx,xy,xz,yy,yz,zz) is smallest along, and how much smaller than along the next one: 0 to 1.
 export function least(a,b,c,d,e,f,out) {
@@ -44,10 +45,10 @@ export function least(a,b,c,d,e,f,out) {
   return clamp((mid-low)/(top+1e-12),0,1);
 }
 
-/** shell {p,t,from}, N its normals, ring its neighbours; views with lenses and cosines as hair.js has them. Returns the direction at each corner (unit,
- * from root to tip), how surely it was seen, and how unruly the hair is there. */
-export function direction(shell,N,ring,views,lensOf,cosines) {
-  const n=shell.p.length/3,{p,from}=shell,A=new Float64Array(6*n),sure=new Float32Array(n),wild=new Float32Array(n),at=[0,0,0],{start,index}=ring;
+// What the views say of the direction at each corner of the shell {p,t,from}: A, the planes' normals squared and summed (its smallest axis is the
+// direction), `wild`, how unruly the hair looks there, over `looks`, how well it was seen; and each view with its lens and its light and dark.
+function direction(shell,views,lensOf,cosines) {
+  const n=shell.p.length/3,{p,from}=shell,A=new Float64Array(6*n),wild=new Float32Array(n),looks=new Float32Array(n),at=[0,0,0];
   const sights=views.map((v,k)=>{
     const f=v.light||v.fine||v.picture,c=lensOf(v,f),g=grain(f,Math.max(2,Math.round(f.height/420))),m=v.picture.scale/f.scale,mask=v.mask,W=v.picture.width,H=v.picture.height,cos=cosines[k];
     const eye=[0,1,2].map(a=>c.d*c.view[a]-c.tx*c.right[a]-c.ty*c.up[a]);
@@ -64,26 +65,26 @@ export function direction(shell,N,ring,views,lensOf,cosines) {
       let nx=gx*c.right[0]+gy*c.up[0],ny=gx*c.right[1]+gy*c.up[1],nz=gx*c.right[2]+gy*c.up[2];
       const r=(nx*rx+ny*ry+nz*rz)/d/d;nx-=r*rx;ny-=r*ry;nz-=r*rz;const l=1/Math.sqrt(nx*nx+ny*ny+nz*nz);nx*=l;ny*=l;nz*=l;
       const w=s*sharp*sharp;
-      const u=6*i;A[u]+=w*nx*nx;A[u+1]+=w*nx*ny;A[u+2]+=w*nx*nz;A[u+3]+=w*ny*ny;A[u+4]+=w*ny*nz;A[u+5]+=w*nz*nz;sure[i]+=w;wild[i]+=s*(1-sharp);looks[i]+=s;
+      const u=6*i;A[u]+=w*nx*nx;A[u+1]+=w*nx*ny;A[u+2]+=w*nx*nz;A[u+3]+=w*ny*ny;A[u+4]+=w*ny*nz;A[u+5]+=w*nz*nz;wild[i]+=s*(1-sharp);looks[i]+=s;
     }
-    return {c,f,g,m};
+    const mean=new Float32Array(2*g.w*g.h);for(let i=0;i<g.w*g.h;i++) {mean[2*i]=g.data[5*i+3];mean[2*i+1]=g.data[5*i+4];}
+    return {c,f,g:{w:g.w,cell:g.cell,mean}};
   });
-  return {A,sure,wild,sights};
+  return {A,wild,looks,sights};
 }
-let looks;
 
-/** Strands over a shell. paintwork: {tone (4 a corner)} from hair_paint.js. Resolves to {points (3 a joint), colors (4 a joint, bytes, linear), starts
- * (first joint of each strand, and one past the last), way, seen}. */
 /** All that growStrands() needs, as plain data without the pictures' colours where their light alone is there: it can go to a worker, `buffers` with it. */
 export function strandTask(shell,normal,ring,views,cosines,tone,many) {
   const small=views.map(({cam:{f,right,up,view,tx,ty,d,frame:{width,height}},picture,mask,light,fine})=>
     ({cam:{f,right,up,view,tx,ty,d,frame:{width,height}},picture:{...picture,data:null},mask,...light ? {light} : {fine:fine||picture}}));
   return {task:{shell:{p:shell.p,t:shell.t,from:shell.from},normal,ring,views:small,cosines,tone,many},buffers:small.map(v=>v.light?.luma.buffer)};
 }
+/** Strands over a shell, from what strandTask() gathers: {points (3 a joint), colors (4 a joint, 16 bits, linear), starts (first joint of each strand, and one
+ * past the last), seen (how much of each a view saw, 0 to 1)}. */
 export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,seed=7}) {
   const HOLD=.04, lensOf=(v,picture)=>lens({cam:v.cam,picture});
-  const n=shell.p.length/3,{p,t,from}=shell,{start,index}=ring;looks=new Float32Array(n);
-  const {A,sure,wild,sights}=direction(shell,N,ring,views,lensOf,cosines);
+  const n=shell.p.length/3,{p,t,from}=shell,{start,index}=ring;
+  const {A,wild,looks,sights}=direction(shell,views,lensOf,cosines);
   // Neighbours settle it together. Views from one height cannot tell hair that stands off the head from hair that lies along it where both
   // run level: there it is taken to lie, as most hair does, by a little weight that clear evidence outvotes.
   let B=A.slice();
@@ -111,7 +112,7 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
     const out=way[3*i]*N[3*i]+way[3*i+1]*N[3*i+1]+way[3*i+2]*N[3*i+2];
     if(s<0 && !(out>.5) || out<-.4) for(let k=0;k<3;k++) way[3*i+k]*=-1;
   }
-  const raw=way.slice();let field=way.slice(),known=clear.slice();
+  let field=way.slice(),known=clear.slice();
   for(let r=0;r<50;r++) {                              // from what was seen out over what was not, by how it stands to the head and not to the room
     const next=field.slice(),more=known.slice();
     for(let i=0;i<n;i++) {
@@ -192,9 +193,9 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
         let much=Math.exp(.2*own);
         if(best>=0) {
           const {c:lens,f:pic,g}=sights[best];place(lens,x,y,z,spot);const X=Math.round(spot[0]),Y=Math.round(spot[1]);
-          if(X>1&&Y>1&&X<pic.width-2&&Y<pic.height-2) {const o=5*((Y/g.cell|0)*g.w+(X/g.cell|0))+3,m=g.data[o],apart=Math.sqrt(Math.max(0,g.data[o+1]-m*m));
+          if(X>1&&Y>1&&X<pic.width-2&&Y<pic.height-2) {const o=2*((Y/g.cell|0)*g.w+(X/g.cell|0)),m=g.mean[o],apart=Math.sqrt(Math.max(0,g.mean[o+1]-m*m));
             // Strands differ from their neighbours as much as they do in the picture; which is which at one spot matters less.
-            much=Math.exp(clamp(.5*(g.light[Y*pic.width+X]-m)+MIX*apart*own,-1,1));shown++;}
+            much=Math.exp(clamp(.5*(lightAt(pic,Y*pic.width+X)-m)+MIX*apart*own,-1,1));shown++;}
         }
         {const j=3*i,off=(x-p[j])*N[j]+(y-p[j+1])*N[j+1]+(z-p[j+2])*N[j+2];much*=1-.62*ease(0,-.9,off);}                    // what lies under other hair is darker
         for(let k=0;k<3;k++) c[k]=65535*LINEAR(c[k]*much);
@@ -204,6 +205,5 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
     }
     starts.push(points.length/3);seen.push(shown/m);
   }
-  return {points:Float32Array.from(points),colors:Uint16Array.from(colors,v=>clamp(v+.5,0,65535)),starts:Uint32Array.from(starts),seen:Float32Array.from(seen),
-    way:raw,field,clear,at:p,normal:N};
+  return {points:Float32Array.from(points),colors:Uint16Array.from(colors,v=>clamp(v+.5,0,65535)),starts:Uint32Array.from(starts),seen:Float32Array.from(seen)};
 }

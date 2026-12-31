@@ -16,6 +16,8 @@ const WIDEST=.24;                                     // cm: detail is what is f
 const LEAST=.12;                                      // the share of the light's changes that the turning explains, below which none is trusted
 const GRAIN=.07, BELIEF=.10;                          // how unsteady a picture's detail is, and how steep skin's finest slopes are taken to be
 
+// The rims of the lids, by landmark.
+const EYES=[[33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246],[263,249,390,373,374,380,381,382,362,398,384,385,386,387,388,466]];
 function boxes(a,w,h,r,rounds=2) {
   if(r<1) return a;
   let from=a,to=new Float32Array(a.length);
@@ -140,7 +142,8 @@ export function readRelief({positions:p,cage,uvs},views,size=1024,most=48,{TURNS
     for(let i=0;i<l.length;i++) out[i]=Math.log((l[i]+DARK)/(soft[i]+DARK));
     const at=places[k];
     for(let i=0;i<n;i++) if(seen[k][i]>.3) {const x=Math.round(at[2*i]),y=Math.round(at[2*i+1]);if(x>2&&y>2&&x<w-3&&y<h-3) tone[i]=soft[y*w+x];}
-    detail.push({out,w,h});tones.push(tone);
+    // In small steps: dozens of large pictures are kept until the light is known.
+    detail.push({out:Int16Array.from(out,v=>v<-8 ? -32000 : v>8 ? 32000 : 4000*v),w,h});tones.push(tone);
   });
   const {c,turns}=roomLight(cams,normal,tones);
   // Which way the texture's axes run on the skin, at each corner.
@@ -182,7 +185,7 @@ export function readRelief({positions:p,cage,uvs},views,size=1024,most=48,{TURNS
         const s=1-u-v,X=s*at[2*i]+u*at[2*j]+v*at[2*m],Y=s*at[2*i+1]+u*at[2*j+1]+v*at[2*m+1],ix=X|0,iy=Y|0;
         if(ix<1||iy<1||ix>=w-2||iy>=h-2) continue;
         const f=X-ix,r=Y-iy,o=iy*w+ix;
-        visit(y*size+x,(1-r)*((1-f)*out[o]+f*out[o+1])+r*((1-f)*out[o+w]+f*out[o+w+1]),s*cos[i]+u*cos[j]+v*cos[m],s*g[2*i]+u*g[2*j]+v*g[2*m],s*g[2*i+1]+u*g[2*j+1]+v*g[2*m+1]);
+        visit(y*size+x,((1-r)*((1-f)*out[o]+f*out[o+1])+r*((1-f)*out[o+w]+f*out[o+w+1]))/4000,s*cos[i]+u*cos[j]+v*cos[m],s*g[2*i]+u*g[2*j]+v*g[2*m],s*g[2*i+1]+u*g[2*j+1]+v*g[2*m+1]);
       }
     }
   };
@@ -209,6 +212,14 @@ export function readRelief({positions:p,cage,uvs},views,size=1024,most=48,{TURNS
     }
     const h=level(M,q,known,size,TURNS);
     for(let y=1;y<size-1;y++) for(let x=1;x<size-1;x++) {const i=y*size+x;if(known[i] && known[i-1] && known[i+1] && known[i-size] && known[i+size]) {slopes[2*i]=(h[i+1]-h[i-1])/2;slopes[2*i+1]=(h[i+size]-h[i-size])/2;}}
+  }
+  // An eye is wet, clear and looks about: what changes there is no slope.
+  for(const eye of EYES) {
+    const x=eye.map(i=>uvs[i][0]*size-.5),y=eye.map(i=>uvs[i][1]*size-.5),n=eye.length;
+    for(let v=Math.ceil(Math.min(...y));v<=Math.max(...y);v++) for(let u=Math.ceil(Math.min(...x));u<=Math.max(...x);u++) {
+      let inside=false;for(let a=0,b=n-1;a<n;b=a++) if(y[a]>v!==y[b]>v && u<(x[b]-x[a])*(v-y[a])/(y[b]-y[a])+x[a]) inside=!inside;
+      if(inside) slopes[2*(v*size+u)]=slopes[2*(v*size+u)+1]=0;
+    }
   }
   return {size,slopes,marks,known,turns,views:cams.length};
 }

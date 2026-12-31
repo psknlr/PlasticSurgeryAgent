@@ -10,6 +10,8 @@ import {loadKernel} from "../../web/facefit/kernel.js";
 import {readPrior,likeliest,fromOne,laid} from "../../web/facefit/prior.js";
 import {fuse} from "../../web/facefit/fit_texture.js";
 import {reconstruct} from "../../web/facefit/reconstruct.js";
+import {readRelief} from "../../web/facefit/relief.js";
+import {pack} from "../../web/facefit/compact.js";
 
 const model=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
 const levels=hierarchy(model.triangles);
@@ -252,4 +254,42 @@ test("the colours can be made elsewhere at the same time, from the same surface"
   const plain=await reconstruct({model,weights:null,frames:headed,usePrior:false,size:64});
   assert.equal(asked,1);
   assert.deepEqual(texture.pixels,plain.texture.pixels);
+});
+
+test("fine slopes come from light that changes as the head turns, marks do not become slopes, and light that turns along gives none",()=>{
+  // Skin with dents across and freckles, lit from a side by a lamp that stands in the room, or one that goes with the head.
+  const {triangles}=levels[3],p=refineTo(levels,flat(model.positions),0,3),normal=vertexNormals(p,triangles),n=p.length/3,uv=textureAt(levels,model.uvs,3);
+  const w=700,h=900,f=1100,far=32,lamp=[-.72,.35,.6],l=Math.hypot(...lamp);
+  const dent=(x,y)=>.35*Math.cos(9*x+1.5*Math.sin(2*y)), freckle=(x,y)=>noise(5*x+20,5*y+20,3)>.72 ? .72 : 1;
+  const take=(yaw,along)=>{
+    const a=yaw*Math.PI/180,view=[Math.sin(a),0,Math.cos(a)],right=[Math.cos(a),0,-Math.sin(a)],up=[0,1,0],data=new Uint8ClampedArray(4*w*h).fill(255),depth=new Float32Array(w*h).fill(1e9),P=new Float64Array(3*n);
+    const light=along ? lamp.map(v=>v/l) : [0,1,2].map(k=>(right[k]*lamp[0]+up[k]*lamp[1]+view[k]*lamp[2])/l);
+    for(let i=0;i<n;i++) {const q=p.subarray(3*i,3*i+3),dot=u=>u[0]*q[0]+u[1]*q[1]+u[2]*q[2],d=far-dot(view);P[3*i]=w/2+f*dot(right)/d;P[3*i+1]=h/2-f*dot(up)/d;P[3*i+2]=d;}
+    for(let q=0;q<triangles.length;q+=3) {
+      const [i,j,k]=[triangles[q],triangles[q+1],triangles[q+2]],ax=P[3*i],ay=P[3*i+1],bx=P[3*j]-ax,by=P[3*j+1]-ay,cx=P[3*k]-ax,cy=P[3*k+1]-ay,det=bx*cy-cx*by;if(det>=0) continue;
+      for(let y=Math.max(0,Math.ceil(ay+Math.min(0,by,cy)-.5));y<Math.min(h,ay+Math.max(0,by,cy)-.5);y++) for(let x=Math.max(0,Math.ceil(ax+Math.min(0,bx,cx)-.5));x<Math.min(w,ax+Math.max(0,bx,cx)-.5);x++) {
+        const u=((x+.5-ax)*cy-(y+.5-ay)*cx)/det,v=((y+.5-ay)*bx-(x+.5-ax)*by)/det,s=1-u-v;if(u<0||v<0||s<0) continue;
+        const z=s*P[3*i+2]+u*P[3*j+2]+v*P[3*k+2],o=y*w+x;if(z>=depth[o]) continue;depth[o]=z;
+        const at=c=>s*p[3*i+c]+u*p[3*j+c]+v*p[3*k+c],m=[0,1,2].map(c=>s*normal[3*i+c]+u*normal[3*j+c]+v*normal[3*k+c]),X=at(0),Y=at(1);
+        m[0]-=dent(X,Y)*m[2];const e=Math.hypot(...m),lit=.25+.75*Math.max(0,(m[0]*light[0]+m[1]*light[1]+m[2]*light[2])/e),g=Math.min(1,.45*lit*freckle(X,Y))**(1/2.2)*255;
+        data[4*o]=data[4*o+1]=data[4*o+2]=g+.8*gauss();
+      }
+    }
+    const frame={width:w,height:h,crop:{data,width:w,height:h,x0:0,y0:0,scale:1}};
+    return {f,right,up,view,tx:0,ty:0,d:far,frame:yaw%8 ? frame : {...frame,close:pack(frame.crop)}};
+  };
+  const turn=Array.from({length:15},(_,i)=>-42+6*i),size=512;
+  const read=along=>readRelief({positions:p,cage:model.triangles,uvs:model.uvs},turn.map(a=>take(a,along)),size);
+  const good=read(false);assert.ok(good.turns>.5,String(good.turns));
+  let xy=0,xx=0,yy=0,fx=0,ff=0,count=0;
+  for(let i=0;i<n;i++) {
+    const X=p[3*i],Y=p[3*i+1];if(normal[3*i+2]<.8 || Math.abs(X)>5 || Math.abs(Y)>7) continue;
+    const o=Math.round(uv[2*i+1]*size-.5)*size+Math.round(uv[2*i]*size-.5);if(!good.known[o]) continue;
+    const s=good.slopes[2*o],t=dent(X,Y),m=freckle(X,Y)-.95;xy+=s*t;xx+=s*s;yy+=t*t;fx+=s*m;ff+=m*m;count++;
+  }
+  assert.ok(count>1500 && Math.abs(xy)/Math.sqrt(xx*yy)>.6,`${xy/Math.sqrt(xx*yy)} over ${count}`);
+  assert.ok(Math.abs(fx)/Math.sqrt(xx*ff)<.15,`marks: ${fx/Math.sqrt(xx*ff)}`);
+  assert.ok(read(true).turns<.12);
+  const lid=Math.round((model.uvs[159][1]+model.uvs[145][1])/2*size-.5)*size+Math.round((model.uvs[33][0]+model.uvs[133][0])/2*size-.5);
+  assert.equal(good.slopes[2*lid],0);
 });

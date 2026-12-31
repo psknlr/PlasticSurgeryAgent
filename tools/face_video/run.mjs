@@ -112,7 +112,7 @@ if(hasHeads) {                                          // segment.py has been h
 const file=n=>readFileSync(new URL("../../web/facefit/"+n,import.meta.url)), bytes=file("face_prior.bin");
 // As the page's worker calls it; --plain is what a browser without SIMD does, and without the learned faces.
 const more=o.plain ? {} : {kernel:await loadKernel(file("kernel.wasm")),prior:readPrior(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length))};
-const {dense,texture,relief,hair,head,stats}=await reconstruct({model,weights,frames,usePrior:false,relief:1024,strands:24000,...more});
+const {dense,texture,relief,hair,head,stats}=await reconstruct({model,weights,frames,usePrior:false,relief:1024,strands:20000,...more});
 const name=o.one?"one":o.plain?"plain":o.stills?"stills"+o.stills:o.fast?"fast":o.finest?"finest":o.guide?"guided":o.live?"live":"video";
 writeFileSync(`${dir}/${name}.json`,JSON.stringify({positions:dense.positions,triangles:dense.triangles,uvs:dense.uvs}));
 execFileSync("ffmpeg",["-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgba","-s","1024x1024","-i","-",`${dir}/${name}.png`],{input:Buffer.from(texture.pixels)});

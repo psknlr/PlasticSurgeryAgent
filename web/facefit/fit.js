@@ -8,7 +8,7 @@ import {findHair} from "./hair_mask.js?v=four1";
 import {flat,vertexNormals} from "./surface.js?v=four1";
 import {buffersOf} from "./compact.js?v=four1";
 
-const STRANDS=24000;                                  // hairs drawn over the shell of the hair
+const STRANDS=20000;                                  // hairs drawn over the shell of the hair
 const padded = n=>Math.ceil(n/4)*4;
 /** `hair` (hair.js, with its atlas as a JPEG) becomes a second mesh in the same units, so that either can be hidden;
  * `head` (head.js, with its grain as a JPEG) a further one: ears and neck, measured where the views show them, and a generic rest.

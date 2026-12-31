@@ -35,6 +35,7 @@ export function parseTwinGlb(buf) {
     observed: read(at._OBSERVED),
     confidence: read(at._CONFIDENCE), provenance: read(at._PROVENANCE), region: read(at._REGION),
     albedo: image(pbr.baseColorTexture), orm: image(pbr.metallicRoughnessTexture),
+    relief: image(mat.normalTexture),
     ior: mat.extensions?.KHR_materials_ior?.ior ?? 1.5, extras: json.extras || {},
   };
   const n = mesh.positions.length / 3;
@@ -74,6 +75,17 @@ export function parseTwinGlb(buf) {
         head.observed && (head.observed.length !== count || !head.observed.every((v) => v >= 0 && v <= 1)))
       throw new Error("Invalid head geometry");
     mesh.head = head;
+  }
+  // Its hair again, as single strands: lines whose colours carry how solid they are.
+  const lines = json.meshes.find((m) => m.name === "strands");
+  if (lines) {
+    const p = lines.primitives[0], a = p.attributes;
+    const strands = { positions: read(a.POSITION, 3), colors: Float32Array.from(read(a.COLOR_0, 4), (v) => v / 65535), indices: read(p.indices), observed: read(a._OBSERVED) };
+    const count = strands.positions.length / 3;
+    if (p.mode !== 1 || !count || json.accessors[a.COLOR_0].componentType !== 5123 || strands.colors.length !== 4 * count || strands.observed?.length !== count ||
+        !strands.indices?.length || strands.indices.length % 2 || strands.indices.some((v) => v >= count) || !strands.positions.every(Number.isFinite))
+      throw new Error("Invalid strand geometry");
+    mesh.strands = strands;
   }
   return mesh;
 }

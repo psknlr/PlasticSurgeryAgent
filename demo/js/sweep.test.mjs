@@ -6,7 +6,8 @@ import {createSweep,coverage,schedule,between,FAST,DENSE,FINEST} from "../../web
 import {separation} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {createSweepPanel,advice} from "../../web/facefit/sweep_panel.js";
-import {take,readVideo} from "../../web/facefit/video.js";
+import {take,readVideo,watchCamera} from "../../web/facefit/video.js";
+import {light,pack,unpack} from "../../web/facefit/compact.js";
 
 const view=(yaw,pitch=0,sharpness=10,time=0,extra={})=>({ok:true,yaw,pitch,roll:0,sharpness,time,...extra});
 const turn=(fps=10)=>{                               // front, one side, the other, front, chin up, chin down
@@ -124,13 +125,13 @@ test("the face window stays inside the photograph and keeps large faces to a bou
 // ------------------------------------------------------------------------------------------------ the panel
 const html=readFileSync(new URL("../../web/facefit/index.html",import.meta.url),"utf8");
 const flush=async(n=6)=>{for(let i=0;i<n;i++) await new Promise(resolve=>setImmediate(resolve));};
-function panel(t,{views=turn(),fail,facing}={}) {
+function panel(t,{views=turn(),fail,facing,size=[1080,1920]}={}) {
   const el=Object.fromEntries([...html.matchAll(/\bid="(sweep[^"]*|reach[^"]*)"/g)].map(m=>{
     const node={style:{},attrs:{},classList:{toggle(name,on){this[name]=!!on;}},setAttribute(k,v){this.attrs[k]=v;},play:async()=>{},click(){this.clicked=true;}};
     return [m[1],node];
   }));
-  const log={shown:[],cues:[],busy:[],stops:0,built:[],requests:[]};
-  const track={readyState:"live",label:"",getSettings:()=>({facingMode:facing||"user"}),stop(){log.stops++;}};
+  const log={counts:[],shown:[],cues:[],busy:[],stops:0,built:[],requests:[]};
+  const track={readyState:"live",label:"",getSettings:()=>({facingMode:facing||"user",width:size[0],height:size[1]}),stop(){log.stops++;}};
   const media={getTracks:()=>[track],getVideoTracks:()=>[track]};
   const env={navigator:{mediaDevices:{getUserMedia:async r=>{log.requests.push(r);if(fail==="camera") throw Object.assign(Error(),{name:"NotAllowedError"});return media;}}},isSecureContext:true};
   for(const [k,v] of Object.entries(env)) {
@@ -145,7 +146,7 @@ function panel(t,{views=turn(),fail,facing}={}) {
     video:{
       async watchCamera(video,estimator,{onLook,live,finished,plan,aim}) {
         log.plan=plan;log.aimed=!!aim;const sweep=createSweep(plan);
-        for(const v of views) {if(!live()) return null;if(finished()) break;const verdict=aim ? aim(v,1080,1920,v.time) : {};if(verdict) sweep.offer({...v,...verdict});onLook({...v,reasons:v.reasons},sweep.state());v.after?.();}
+        for(const v of views) {if(!live()) return null;if(finished()) break;const verdict=aim ? aim(v,1080,1920,v.time) : {};if(verdict) sweep.offer({...v,...verdict});onLook({...v,reasons:v.reasons},sweep.state());log.counts.push(el.sweepCount.textContent);v.after?.();}
         if(fail==="wait") {await gate;if(!live()) return null;}
         return sweep;
       },
@@ -207,6 +208,18 @@ test("a direction passed too fast is asked for again, gives way to a calm look, 
   state=sweep.state();
   assert.equal(state.next,null);assert.ok(sweep.frames().filter(v=>v.poor).length<held/3);
 });
+test("the outline is on to begin with; the camera is asked for 4K, and the page says when it has it",async t=>{
+  assert.match(html,/id="sweepGuide" checked/);
+  const {el,log}=panel(t,{size:[2160,3840]});
+  el.sweepRecord.onclick();await flush();
+  assert.deepEqual([log.requests[0].video.width.ideal,log.requests[0].video.height.ideal],[3840,2160]);
+  assert.ok(log.counts.some(s=>/ · 4K$/.test(s)));
+  const quick=panel(t,{size:[1920,1080]});
+  quick.el.sweepFast.onclick();quick.el.sweepRecord.onclick();await flush();
+  assert.equal(quick.log.requests[0].video.width.ideal,1920);
+  assert.ok(!quick.log.counts.some(s=>/4K/.test(s)));
+});
+
 test("without the outline filming begins at once, as before",async t=>{
   const {el,log}=panel(t);
   el.sweepRecord.onclick();await flush();
@@ -321,6 +334,44 @@ test("a frame and its landmarks come from one look; a face cut off at capture is
   const sweep=createSweep();
   take(sweep,{look:()=>({...view(0),landmarks:marks})},{},640,480,0);
   assert.equal(sweep.frames().length,0);
+});
+
+test("large pictures of the skin and of the hair's lines are kept from every few degrees, only where the camera gives more than the small ones",()=>{
+  const was=globalThis.document,asked=[];
+  globalThis.document={createElement:()=>({width:0,height:0,getContext:()=>({drawImage(){},getImageData:(x,y,w,h)=>{asked.push(h);return {data:new Uint8ClampedArray(4*w*h).fill(90)};}})})};
+  try {
+    const face=tall=>Array.from({length:478},(_,i)=>({x:.5+(i%2 ? .5 : -.5)*tall*.8*9/16*16/9,y:.5+(i%3 ? .5 : -.5)*tall}));
+    for(const [w,h,more] of [[2160,3840,true],[360,640,false]]) {
+      const sweep=createSweep(DENSE);let t=0;
+      for(let yaw=-60;yaw<=60;yaw+=2) take(sweep,{look:()=>({...view(yaw),landmarks:face(.33)})},{},w,h,t+=90,DENSE);
+      const kept=sweep.frames(),close=kept.filter(f=>f.close),lines=kept.filter(f=>f.light);
+      assert.ok(kept.length>=50 && kept.every(f=>f.crop.height<=640));
+      if(!more) {assert.equal(close.length+lines.length,0);continue;}
+      assert.ok(close.length>=20 && close.length<=31 && lines.length>=14 && lines.length<=31,`${close.length} ${lines.length}`);
+      assert.ok(close[0].close.height>1200 && close[0].close.height<=1280 && lines[0].light.height>1500 && lines[0].light.height<=1600);
+      assert.equal(close[0].close.data,undefined);
+      assert.equal(close[0].close.luma[5],90);
+    }
+  } finally {globalThis.document=was;}
+});
+
+test("a picture kept compactly comes back as it was, but for what a video never held",()=>{
+  const w=37,h=22,data=Uint8ClampedArray.from({length:4*w*h},(_,i)=>i%4===3 ? 255 : 60+40*(i%4)+30*Math.sin((i>>2)%w/9)+20*Math.cos(((i>>2)/w|0)/7)),small=pack({data,width:w,height:h,x0:3,y0:4,scale:.5}),back=unpack(small);
+  assert.deepEqual([back.width,back.height,back.x0,back.scale],[w,h,3,.5]);
+  assert.ok(data.every((v,i)=>Math.abs(v-back.data[i])<=4));
+  assert.ok(small.luma.length+small.chroma.length<.4*data.length);
+  assert.equal(unpack(back),back);
+  assert.deepEqual(light({data,width:w,height:h}).luma,small.luma);
+});
+
+test("a camera whose pictures take too long is asked once for smaller ones, and filming begins afresh",async()=>{
+  const was=[globalThis.createImageBitmap,performance.now];let now=0,asked=0,seen=0,size=2160;const states=[];
+  globalThis.createImageBitmap=async()=>({width:size,height:size,close(){}});performance.now=()=>now;
+  try {
+    const video={readyState:2,videoWidth:1},estimator={look:()=>{now+=size===2160 ? 400 : 40;seen++;return {...view(0),landmarks:Array.from({length:478},()=>({x:.5,y:.5}))};}};
+    await watchCamera(video,estimator,{live:()=>seen<20,finished:()=>false,onLook:(s,state)=>states.push(state.count),slow:async()=>{asked++;size=1080;}});
+    assert.equal(asked,1);
+  } finally {[globalThis.createImageBitmap,performance.now]=was;}
 });
 
 test("oversized files are refused before anything is opened",async()=>{

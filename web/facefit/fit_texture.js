@@ -1,6 +1,7 @@
-import { dot, normals, project } from "./fit_geometry.js?v=guide1";
-import { eyeFaults } from "./eyes.js?v=guide1";
-import { spread } from "./hair.js?v=guide1";
+import {unpack} from "./compact.js?v=four1";
+import { dot, normals, project } from "./fit_geometry.js?v=four1";
+import { eyeFaults } from "./eyes.js?v=four1";
+import { spread } from "./hair.js?v=four1";
 
 // Barycentric rasterizer in pixel-centre coordinates.
 function raster(size,a,b,c,visit) {
@@ -55,7 +56,7 @@ function projectCage(cam,mesh,N,{zone,primary=false,even=false}) {
 function contribute(cam,mesh,N,uv,size,add,how,wanted=null) {
   const {pv,depths}=projectCage(cam,mesh,N,how), near=how.even ? .3 : .25;
   // The crop of the photograph around the face: its corner and its pixels per photograph pixel.
-  const {data,width,height,x0,y0,scale}=cam.frame.crop, W=cam.frame.width*scale,H=cam.frame.height*scale, head=cam.frame.head;
+  const {data,width,height,x0,y0,scale}=unpack(cam.frame.close ?? cam.frame.crop), W=cam.frame.width*scale,H=cam.frame.height*scale, head=cam.frame.head;
   for (const [i,j,k] of mesh.triangles) {
     const a=pv[i],b=pv[j],c=pv[k];
     // A front-facing triangle in image space (positive y down) has negative area.

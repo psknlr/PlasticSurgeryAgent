@@ -1,7 +1,7 @@
 // Local-only review of a normalized face. No ruler, diagnostic overlays or device storage.
 import * as T from "../vendor/three/three.min.js";
-import { parseTwinGlb } from "../js/twin_evidence.js?v=guide1";
-import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=guide1";
+import { parseTwinGlb } from "../js/twin_evidence.js?v=four1";
+import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=four1";
 
 const active = new WeakMap();
 const views = {
@@ -18,7 +18,7 @@ const views = {
 };
 const modes = {
   color: ["融合原色", "直接查看融合贴图。拍摄时的光影和色差可能保留在纹理中。"],
-  clay: ["素模", "关闭贴图，通过模拟光照检查推断的表面起伏。"],
+  clay: ["素模", "关闭贴图，通过模拟光照检查推断的表面起伏。皮肤细纹由转头时的明暗变化推得，仅供观看。"],
   coverage: ["纹理来源", "颜色覆盖仅表示顶点附近是否有照片取样，不能证明几何精度。蓝色为视频测得形状的耳朵和颈部，灰色为估计的通用头颈。"],
 };
 
@@ -127,6 +127,31 @@ const template = `
     <div class="limits"><div id="facts"></div>面部表面由照片和模板拟合，未经尺寸标定，不能用于测量或手术规划。</div>
   </aside>
 </div>`;
+
+// Hairs as lines a pixel wide, over the shell: in their own colours, plain, or by whether a view saw them.
+function strandsOf({ positions, colors, indices, observed }, owned) {
+  const shape = new T.BufferGeometry(), n = positions.length / 3, plain = colors.slice(), sure = colors.slice();
+  const yes = new T.Color(0x087f76), no = new T.Color(0xe4a24f), clay = new T.Color(0xa08c7a);
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += colors[4 * i] + colors[4 * i + 1] + colors[4 * i + 2];
+  mean /= n;
+  for (let i = 0; i < n; i++) {
+    const light = Math.max(.45, Math.min(1.5, .35 + .65 * (colors[4 * i] + colors[4 * i + 1] + colors[4 * i + 2]) / mean));
+    [clay.r, clay.g, clay.b].forEach((v, k) => { plain[4 * i + k] = v * light; });
+    (observed[i] ? yes : no).toArray(sure, 4 * i);
+  }
+  const looks = Object.fromEntries(Object.entries({ color: colors, clay: plain, coverage: sure }).map(([k, v]) => [k, new T.BufferAttribute(v, 4)]));
+  shape.setAttribute("position", new T.BufferAttribute(positions, 3));
+  shape.setAttribute("color", looks.color);
+  shape.setIndex(new T.BufferAttribute(indices, 1));
+  const ink = new T.LineBasicMaterial({ vertexColors: true, transparent: true, alphaTest: .06 });
+  // A line cannot be offset as a surface can: it is drawn a hair's breadth nearer, or the shell it lies on would cut it to pieces.
+  ink.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\ngl_Position.z-=.0012*gl_Position.w;"); };
+  owned.push(shape, ink);
+  const lines = new T.LineSegments(shape, ink);
+  lines.renderOrder = 1;
+  return { lines, show: (id) => shape.setAttribute("color", looks[id]) };
+}
 
 function controlsFor(root, group, choices, callback) {
   const buttons = new Map();
@@ -293,7 +318,7 @@ function attachMorph($, geometry, experiment, draw) {
 export async function showModel(element, glb, stats = {}) {
   active.get(element)?.();
   const root = element.shadowRoot || element.attachShadow({ mode: "open" });
-  let disposed = false, frame = 0, bitmap, hairBitmap, grainBitmap, renderer, controls, observer, wig;
+  let disposed = false, frame = 0, bitmap, hairBitmap, grainBitmap, reliefBitmap, renderer, controls, observer, wig;
   const owned = [];
   function dispose() {
     if (disposed) return;
@@ -308,6 +333,7 @@ export async function showModel(element, glb, stats = {}) {
     bitmap?.close();
     hairBitmap?.close();
     grainBitmap?.close();
+    reliefBitmap?.close();
     root.replaceChildren();
     active.delete(element);
   }
@@ -323,13 +349,14 @@ export async function showModel(element, glb, stats = {}) {
     bitmap = await createImageBitmap(g.albedo, { premultiplyAlpha: "none" });
     if (g.hair && !disposed) hairBitmap = await createImageBitmap(g.hair.albedo, { premultiplyAlpha: "none" });
     if (g.head && !disposed) grainBitmap = await createImageBitmap(g.head.albedo, { premultiplyAlpha: "none" });
-    if (disposed) { bitmap.close(); hairBitmap?.close(); grainBitmap?.close(); return dispose; }
+    if (g.relief && !disposed) reliefBitmap = await createImageBitmap(g.relief, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+    if (disposed) { bitmap.close(); hairBitmap?.close(); grainBitmap?.close(); reliefBitmap?.close(); return dispose; }
     root.innerHTML = template;
     const $ = (selector) => root.querySelector(selector);
     const canvas = $("canvas");
     renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     // The styles come with the page's own code; a preview works without them.
-    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=guide1", import.meta.url)).catch(() => null);
+    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=four1", import.meta.url)).catch(() => null);
     if (disposed) return dispose;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     const geometry = new T.BufferGeometry(), texture = new T.Texture(bitmap);
@@ -379,6 +406,8 @@ export async function showModel(element, glb, stats = {}) {
       hair = { mesh: new T.Mesh(shape, looks.color), looks };
       shape.computeBoundingSphere();
       whole.union(shape.boundingSphere);
+      if (g.strands) hair.strands = strandsOf(g.strands, owned);
+      if (hair.strands) hair.mesh.add(hair.strands.lines);
     }
     // What moves with the face's edge when the face is reshaped: the head, and the one a style is tried on.
     const followers = new Map();
@@ -417,6 +446,12 @@ export async function showModel(element, glb, stats = {}) {
       coverage: new T.MeshBasicMaterial({ vertexColors: true }),
     };
     owned.push(...Object.values(materials));
+    if (reliefBitmap) {                                  // slopes finer than the mesh, for the plain model under its light
+      const relief = new T.Texture(reliefBitmap);
+      owned.push(relief);
+      Object.assign(relief, { flipY: false, anisotropy: texture.anisotropy, needsUpdate: true });
+      Object.assign(materials.clay, { normalMap: relief, normalScale: new T.Vector2(1, -1) });
+    }
     const scene = new T.Scene(), face = new T.Mesh(geometry, materials.color);
     const key = new T.DirectionalLight(0xfffaf5, 2.25);
     const rim = new T.DirectionalLight(0xe3f2ff, 1.4);
@@ -483,7 +518,7 @@ export async function showModel(element, glb, stats = {}) {
       look = id; edge();
       face.material = materials[id];
       if (head) { head.show(id); head.mesh.material = head.looks[id]; }
-      if (hair) hair.mesh.material = hair.looks[id];
+      if (hair) { hair.mesh.material = hair.looks[id]; hair.strands?.show(id); }
       wig?.mode(id);
       $("#legend").hidden = id !== "coverage";
       $("#light").hidden = id !== "clay";

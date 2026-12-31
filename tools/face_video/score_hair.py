@@ -4,7 +4,8 @@
 
 The face alone sets the similarity (score.py), so a hair error cannot hide in it. Distances are to the outer surface
 of all strands and the head, in millimetres, split into what a view saw and what was filled in. `covered` is the
-share of the true hair surface, by the same split of directions, with reconstructed hair within 10 mm.
+share of the true hair surface, by the same split of directions, with reconstructed hair within 10 mm; `missed` the mean
+distance from the true hair surface to the nearest reconstructed hair, which hair that is not there makes long.
 """
 import argparse
 import json
@@ -53,12 +54,14 @@ def main() -> None:
     mm = lambda v: round(float(v), 2)
     mean = lambda m, v: mm((v[m] * area[m]).sum() / max(area[m].sum(), 1e-9))
     back = E[ishair & (E[:, 1] > z["tip"][1] - 140)]            # hair below the picture cannot be asked for
+    gone = cKDTree(np.concatenate([x, middle])).query(back, workers=-1)[0]
     near = cKDTree(x).query(back, workers=-1)[0] < 10
     front = back[:, 2] > z["tip"][2] - 150
     print(json.dumps({
         "faceMean": result["mean"], "mean": mean(measured, d), "p90": mm(np.quantile(np.repeat(d[measured], np.maximum(1, area[measured].round().astype(int))), .9)),
         "outward": mean(measured, np.where(inside, -d, d)), "guessedMean": mean(~measured, d),
-        "seenShare": mm(area[measured].sum() / area.sum()), "coveredFront": mm(near[front].mean()), "coveredBack": mm(near[~front].mean())}))
+        "seenShare": mm(area[measured].sum() / area.sum()), "coveredFront": mm(near[front].mean()), "coveredBack": mm(near[~front].mean()),
+        "missedFront": mm(gone[front].mean()), "missedBack": mm(gone[~front].mean())}))
     raise SystemExit(a.worst is not None and mean(measured, d) > a.worst)
 
 

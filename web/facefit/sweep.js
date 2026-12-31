@@ -1,17 +1,18 @@
 // Which frames of a moving view to keep. A video shows a face from everywhere between two profiles, most of it many
 // times over and some of it smeared; the reconstruction wants each direction once, sharp. Frames are offered as they
 // come, from a file or a live camera, and only the few being kept exist in memory.
-import {separation} from "./policy.js?v=guide1";
-import {watchEyes} from "./eyes.js?v=guide1";
+import {separation} from "./policy.js?v=four1";
+import {watchEyes} from "./eyes.js?v=four1";
 
 // `apart`: degrees between two kept views; `most`: how many are kept; `every`, `looks`, `extra`: how finely a file is
 // searched for them (seconds between looks, the first pass's limit, the second's); `tall`: the largest face crop; `head`:
 // the largest picture of the whole head. Those are kept from every few degrees only, large ones being large.
 // Dense keeps every direction several times over, so that noise averages out. It asks more of a phone's memory and time.
 export const FAST={apart:6.5,most:26,every:.16,looks:64,extra:36,tall:960,head:640};
-export const DENSE={apart:1.2,most:81,every:.065,looks:220,extra:80,tall:640,head:640,guard:true};
+// `close` and `light`: the largest picture of the face for its skin and of the head for the direction of its hair, where the camera gives that much.
+export const DENSE={apart:1.2,most:81,every:.065,looks:220,extra:80,tall:640,head:640,close:1280,light:1600,guard:true};
 // Twice as many again, for a computer: on the rendered videos of tools/face_video they come out as close as 81 do.
-export const FINEST={apart:.5,most:162,every:.065,looks:340,extra:160,tall:640,head:840,guard:true};
+export const FINEST={apart:.5,most:162,every:.065,looks:340,extra:160,tall:640,head:840,close:1280,light:1600,guard:true};
 // `guard`: the last view of a direction is never given up for a crowded one elsewhere. A turn slow enough to fill every
 // place before it is over would otherwise lose the far side again (from the research kit's stress test: 40 turns of 12
 // to 56 seconds, of which 4 ended with a gap). Nine degrees of yaw make a direction, looking up and down one each.

@@ -1,11 +1,14 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=guide1";
-import {cutFace,cutHead} from "./crop.js?v=guide1";
-import {separation} from "./policy.js?v=guide1";
+import {createSweep,schedule,between,FAST} from "./sweep.js?v=four1";
+import {cutFace,cutHead} from "./crop.js?v=four1";
+import {separation} from "./policy.js?v=four1";
+import {light,pack} from "./compact.js?v=four1";
 
+const LARGE=4.5;                                      // and between two that both keep the large ones
 const HEADS=3.5;                                      // degrees between two views that both keep a picture of the head
 export const LONGEST=300, LARGEST=2*1024**3;
+const LOOKS=8, SLOW=150;                              // looks that are timed, and the ms one may take
 const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reject)=>{
   const end=fn=>value=>{clearTimeout(timer);good.forEach(n=>target.removeEventListener(n,yes));bad.forEach(n=>target.removeEventListener(n,no));fn(value);};
   const yes=end(resolve), no=end(()=>reject(Error("无法读取这段视频。请改用 MP4（H.264）或直接录制。")));
@@ -15,7 +18,7 @@ const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reje
 
 /** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. `judge(seen)`
  * may refuse it (null), or say that it is `poor`: kept while there is no better. */
-export function take(sweep,estimator,source,width,height,time,{tall,head}={},judge=null) {
+export function take(sweep,estimator,source,width,height,time,{tall,head,close,light:hairs}={},judge=null) {
   const seen=estimator.look(source,width,height), verdict=judge ? judge(seen,width,height,time) : {};
   if(!verdict) return seen;
   const slot=sweep.offer({...seen,...verdict,time,width,height});
@@ -25,6 +28,10 @@ export function take(sweep,estimator,source,width,height,time,{tall,head}={},jud
     else {
       Object.assign(slot,{width,height,role:"capture"});
       if(!sweep.frames().some(k=>k.picture && k!==slot && separation(k,slot)<HEADS)) slot.picture=cutHead(source,seen.landmarks,width,height,head);
+      // The skin's finest detail and the hair's lines, as large as they were filmed, where that is more than the pictures above hold.
+      const alone=key=>!sweep.frames().some(k=>k[key] && k!==slot && separation(k,slot)<LARGE);
+      if(close && slot.crop.scale<.85 && alone("close")) slot.close=pack(cutFace(source,seen.landmarks,width,height,close));
+      if(hairs && slot.picture?.scale<.85 && alone("light")) slot.light=light(cutHead(source,seen.landmarks,width,height,hairs));
     }
   }
   return seen;
@@ -93,9 +100,10 @@ export async function readPhoto(file,estimator,{tall,head}=FAST) {
 }
 
 /** Watch a live camera until every direction is in, `finished()` says enough, or the camera stops. `aim(seen,width,height,time)`,
- * where given, judges every look as take() has it. */
-export async function watchCamera(video,estimator,{onLook,finished,live,aim=null,plan=FAST}) {
-  const sweep=createSweep(plan);
+ * where given, judges every look as take() has it. `slow()` is called once if the first looks take so long that a turning head would be missed: it may ask
+ * the camera for smaller pictures, and what was kept until then is dropped. */
+export async function watchCamera(video,estimator,{onLook,finished,live,aim=null,plan=FAST,slow=null}) {
+  let sweep=createSweep(plan), looks=0, spent=0;
   while(live() && !finished()) {
     if(video.readyState>=2 && video.videoWidth) {
       const frame=await createImageBitmap(video), time=performance.now();  // hold still what is looked at
@@ -103,6 +111,9 @@ export async function watchCamera(video,estimator,{onLook,finished,live,aim=null
         if(!live()) break;
         const seen=take(sweep,estimator,frame,frame.width,frame.height,time,plan,aim), state=sweep.state();
         onLook(seen,state);
+        spent+=performance.now()-time;
+        if(slow && ++looks===LOOKS+2) {if(spent/LOOKS>SLOW) {await slow();sweep=createSweep(plan);}slow=null;}
+        if(looks===2) spent=0;                          // the first two also load the model
         if(state.complete) return sweep;
       } finally {frame.close();}
     }

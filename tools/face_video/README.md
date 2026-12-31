@@ -10,6 +10,9 @@ modules run unchanged; only decoding differs outside a browser.
 | `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--live` ends as filming does, `--guide` with the outline as well; `--plain` leaves the compiled loops out |
 | `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
+| `studio.py`, `skin.py` | The same film as close to a real one as this bench gets: 4K, skin with furrows, pores, wrinkles and freckles down to 0.1 mm, tens of thousands of fine hairs, a lit room, an unsteady hand (needs numba) |
+| `score_fine.py` | How much of the skin's fine relief and colour is right, by the size of the detail (0.2 to 6 mm) |
+| `score_strands.py` | The angle between the model's strands and the true ones |
 | `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
 | `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
 
@@ -33,9 +36,70 @@ aside, and `--below DEGREES` keeps the camera under the face, so that no picture
 `--light side` puts a window beside the head and a lamp behind it, `--shine 3` makes the skin oily enough to clip to
 white, and `--brows light|thin` gives fairer or thinner eyebrows.
 
+## Four times the pixels: single hairs and fine skin, 31 December 2026
+
+The page asks the camera for 4K, four times the pixels of the full HD it asked for before, and takes what it gets. The matching
+of the face stays on crops 640 pixels tall. From every 4.5 degrees one larger picture of the face (up to 1280 tall) and one of
+the head's light and dark (up to 1600 tall) are kept as well, in the way a video holds them (`compact.js`), for two new steps:
+
+- **Single hairs** (`strands.js`). Each view shows a line where a lock runs; two views' lines give its direction in space. 20,000 thin
+  strands are drawn along it over the painted shell, whose cut edge now ends 6 mm before the hair does. Where pictures show
+  no direction, the hair is curly and the strands wind.
+- **Fine relief of the skin** (`relief.js`). While the head turns under a lamp that stays, the walls of a wrinkle change from light to dark
+  and a freckle does not. The slopes this gives become a normal map, seen in the plain view under its light. A phone carried round a still
+  head changes nothing in the light, and then there is no relief. An appearance, not a measured shape.
+
+Two mistakes in the hair's shape went with it, whatever the camera: masks that missed or invented hair are settled by the colours all the views
+agree on (`agreedMasks` in `hair.js`), and a crown no view saw was a cone, because it was taken as seen from the side by cameras that
+looked up at it.
+
+**The films.** `studio.py` renders 4K films with skin detail down to 0.1 mm and fine hairs; `render.py`'s heads have none below 0.65 mm, so
+they could never show what more pixels do. Settings were chosen on `q1` to `q4` (and the older hair videos were a check). `u1` to `u5`
+were rendered afterwards and only measured, with one exception: `u3` showed that relief from a grainy film is worse than none, and it now holds back there
+by a rule chosen on `q3`. "Before" is 2579b1b on the same film in full HD, as the live page would have filmed it.
+
+Mean of the five, distances in millimetres:
+
+| | Before, full HD | Now, same full HD film | Now, 4K |
+| --- | --- | --- | --- |
+| Face | 0.35 | 0.35 | **0.31** |
+| Nose | 0.48 | 0.48 | **0.41** |
+| Hair the film shows | 5.2 | 4.0 | **3.8** |
+| Hair it does not show (a guess) | 6.6 | 5.6 | 5.3 |
+| True hair with the model within 10 mm of it, front / back | 59 / 44 % | 59 / 56 % | 65 / 56 % |
+| Skin relief 1.2 to 3 mm wide, likeness to the true one (1 is the same) | 0.19 | 0.27 | 0.29 |
+| Skin relief 0.5 to 1.2 mm wide | 0.00 | 0.09 | 0.10 |
+
+Hair the film shows, head by head, and how far the strands' direction is from the true one (57 degrees is chance):
+
+| | Before | Now, full HD | Now, 4K | Direction, HD / 4K |
+| --- | --- | --- | --- | --- |
+| `u1` long, soft light, busy room | 6.6 | 2.9 | 2.9 | 11 / 11 |
+| `u2` cropped, hard lamp | 3.5 | 3.2 | 3.2 | 66 / 66 |
+| `u3` blond fringe, dim and grainy, side light | 5.1 | 6.5 | 5.2 | 68 / 29 |
+| `u4` curly, lit room | 3.3 | 3.1 | 3.1 | 59 / 60 |
+| `u5` shoulder length, hard lamp, phone carried round | 7.5 | 4.3 | 4.6 | 22 / 23 |
+
+So most of the hair's gain is the method's and comes with a full HD camera too. 4K itself brings the face 5 to 25 % closer on every one of the five and
+rescues the grainy film, whose blond fringe in full HD comes out worse than before.
+
+What does **not** help: larger crops for the matching (1280 tall in place of 640) and more views (162 or 324) leave the face where it was, 0.17 to 0.19 mm on `q1`,
+because the views' own agreement limits it. Fine relief stays faint: a likeness of 0.1 to 0.3 shows where the deeper lines run, not their true depth. Curly hair (`u4`) and
+cropped hair that stands off the head (`u2`) keep directions no better than chance (57 degrees); the first has none to find, and for the second, views from one height cannot tell standing hair
+from lying hair where both run level. The unseen back of the head stays a guess.
+
+**Time and memory.** In GitHub's Chrome the calculation takes about a fifth longer (24 against 20 s for 81 views on machines of the same speed), at
+about the same peak memory (1.8 against 1.7 GB for the page's process; 2.0 GB with a 4K file). Reading a 4K file there takes 55 s against
+16 s, as it is decoded without a graphics chip. The model file is 11 MB against 3.5 MB.
+
+**Beside a professional scanner.** According to PubMed, a review of face scanners gives mean errors of 0.09 to 0.86 mm for stationary systems and 0.46 to 1.40 mm for
+smartphones ([doi:10.3390/children9091390](https://doi.org/10.3390/children9091390)), and two clinical systems differed by 0.43 mm on 26 adults
+([doi:10.1016/j.ijom.2017.08.008](https://doi.org/10.1016/j.ijom.2017.08.008)). Those are people; the figures here are rendered heads after a best fit that includes
+scale, so the two cannot be compared. What would settle it: the same people scanned in a clinic and filmed with a phone, twice each, surfaces compared.
+
 ## The outline for filming oneself, 30 December 2026
 
-`web/facefit/guide.js`, off unless ticked. It shows where the face should be, begins once it has been there for 0.7 s, and
+`web/facefit/guide.js`, off unless ticked at first and on to begin with since 31 December. It shows where the face should be, begins once it has been there for 0.7 s, and
 while filming says to come closer, move back, move to the middle or turn more slowly (above 60 degrees a second). Filming
 goes on without a break meanwhile; views taken too fast or too far off are kept only until better ones come, and their
 direction is asked for again.

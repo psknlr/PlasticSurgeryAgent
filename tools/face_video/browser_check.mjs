@@ -231,7 +231,7 @@ try {
         const early=told.slice(0,says.indexOf("很好，请保持不动")).filter(g=>g[2]);
         if(missing.length || early.length) {failed++;console.error("guide problems:",{missing,early});}
       }
-      const errors=complaints.slice(from).filter(c=>!/favicon/.test(c));
+      const errors=complaints.slice(from).filter(c=>!/favicon|^console: INFO/.test(c));
       if(!refined || plain || few || bald || coarse || headless || unmeasured || failedPreview || errors.length) {failed++;console.error(way,"problems:",{refined,plain,coarse,views,seenHair,headless,measured:m,failedPreview,errors});}
     } catch(e) {failed++;console.error(way,"FAILED:",e.message,complaints.slice(from));await shot(`browser_${way}.png`).catch(()=>{});}
     finally {clearInterval(watch);}

@@ -1,10 +1,12 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
-import {cameraDenied,openCamera,release} from "./camera.js?v=guide1";
-import {phrases} from "./voice.js?v=guide1";
-import {aimFor,correction,createGuide} from "./guide.js?v=guide1";
-import {DENSE,FAST,FINEST,LEAST} from "./sweep.js?v=guide1";
+import {cameraDenied,openCamera,release} from "./camera.js?v=four1";
+import {phrases} from "./voice.js?v=four1";
+import {aimFor,correction,createGuide} from "./guide.js?v=four1";
+import {DENSE,FAST,FINEST,LEAST} from "./sweep.js?v=four1";
 
-const HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
+// Four times the pixels of full HD where the camera has them: skin and single hairs are finer than HD shows. A camera without them gives what it
+// has, and one whose pictures take this device too long is asked for the smaller ones.
+const UHD={width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:30}}, HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
 const FINISH="就用这些角度建模", why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
 // Coverage is kept in the camera's frame. A person filming themselves turns the other way.
 const PLANS={sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
@@ -27,13 +29,13 @@ export function advice(state,facing) {
 const ARROW={right:180,left:0,low:-90,high:90};
 
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=guide1"),import("./video.js?v=guide1"),import("./fit.js?v=guide1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=four1"),import("./video.js?v=four1"),import("./fit.js?v=four1")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 
 /** The panel's controller. `page` supplies what it shares with the photograph modes: consent, voice, the preview. */
 export function createSweepPanel($,page,tools=loadTools) {
-  let phase="idle", token=0, facing="user", plan=usual(), media=null, enough=false, ready=null, ok=false;
+  let phase="idle", token=0, facing="user", plan=usual(), media=null, enough=false, ready=null, ok=false, large=false;
   let guide=null, look=null;                          // the outline's judge while filming with it, and what it last said
   const text=(id,v)=>{$(id).textContent=v||"";};
   const video=$("sweepVideo");
@@ -47,7 +49,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     side("reachRight",state?.right||0,58);side("reachLeft",state?.left||0,58);
     side("reachLow",-(state?.low||0),11);side("reachHigh",state?.high||0,11);
     // The bars name the subject's own movement, as every instruction does.
-    text("sweepCount",state?.count ? "已选 "+state.count+(plan===FAST ? " 个角度" : " / "+plan.most+" 张") : "");
+    text("sweepCount",state?.count ? "已选 "+state.count+(plan===FAST ? " 个角度" : " / "+plan.most+" 张")+(large ? " · 4K" : "") : "");
   }
   // The outline over the picture, in the picture's own pixels, so that it stays right however the page shows it.
   function outline(width,height,state) {
@@ -109,7 +111,7 @@ export function createSweepPanel($,page,tools=loadTools) {
   async function run(work) {
     if(phase!=="idle") return;
     const mine=++token;
-    ok=enough=false;guide=look=null;notice();
+    ok=enough=large=false;guide=look=null;notice();
     show("loading");
     text("sweepSignal","正在准备识别组件…");text("sweepHint","首次使用需下载约 16 MB，之后会快很多。");
     try {await work(mine);}
@@ -122,11 +124,12 @@ export function createSweepPanel($,page,tools=loadTools) {
     if(!devices?.getUserMedia || !isSecureContext) throw Error("当前浏览器不支持相机。请使用 HTTPS 并允许相机权限，或导入视频。");
     const loading=load();loading.catch(()=>{});
     let camera;
-    try {camera=await openCamera(devices,facing,{active:()=>current(mine),size:HD});}
+    try {camera=await openCamera(devices,facing,{active:()=>current(mine),size:plan.close ? UHD : HD});}
     catch(e) {throw Error(cameraDenied(e) ? "相机访问被拒绝，请允许相机权限或导入视频。" : "无法打开相机。请检查设备，或导入视频。");}
     if(!camera) return;
     if(!current(mine)) {release(camera.media);return;}
     media=camera.media;
+    const {width=0,height=0}=camera.track.getSettings?.() || {};large=!!plan.close && width*height>7e6;
     camera.track.onended=()=>{if(current(mine)) {stop();notice("相机已断开，请重新录制。");}};
     if(camera.camera.facing) facing=camera.camera.facing;
     video.srcObject=media;video.classList.toggle("mirrored",facing==="user");
@@ -139,7 +142,8 @@ export function createSweepPanel($,page,tools=loadTools) {
       look=guide.look(seen,width,height,time);look.size=[width,height];
       return look.keep ? {poor:look.poor} : null;
     });
-    const sweep=await reader.watchCamera(video,estimator,{plan,live:()=>current(mine),finished:()=>enough,aim,onLook(seen,state) {
+    const sweep=await reader.watchCamera(video,estimator,{plan,live:()=>current(mine),finished:()=>enough,aim,
+      slow:plan.close ? ()=>{large=false;return camera.track.applyConstraints?.(HD).catch(()=>{});} : null,onLook(seen,state) {
       if(guide) outline(...look.size,state);
       if(guide && !look.begun) {                      // not yet: say how to get into the outline
         const [key,title,tip]=correction(look);

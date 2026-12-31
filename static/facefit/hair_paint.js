@@ -1,6 +1,6 @@
 // The hair's colours: one picture over the whole shell, from every view that sees a place, going over softly into strands
 // drawn in the same colours where no view looked. Runs on typed arrays, on the device.
-import {lens,place,spread,facing,SKULL} from "./hair.js?v=guide1";
+import {lens,place,spread,facing,SKULL} from "./hair.js?v=four1";
 
 const clamp=(v,a,b)=>v<a?a:v>b?b:v, ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
 const TEXEL=.065, WIDTH=2048, TALLEST=2048, PAD=3;      // cm; the picture's size in texels
@@ -264,5 +264,5 @@ export function paint(shell,views,lenses,cosines) {
     if(j===undefined) {ids.set(key,j=out.length);out.push(i);uvs.push(uv[6*q+2*a],uv[6*q+2*a+1]);}
     triangles[3*q+a]=j;
   }}
-  return {triangles,from:out,uvs:Float32Array.from(uvs),atlas:{pixels,width:WIDTH,height},unseen:Float32Array.from(out,i=>1-sure[i])};
+  return {triangles,from:out,uvs:Float32Array.from(uvs),atlas:{pixels,width:WIDTH,height},unseen:Float32Array.from(out,i=>1-sure[i]),tone};
 }

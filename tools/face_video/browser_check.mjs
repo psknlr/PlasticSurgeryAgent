@@ -147,8 +147,8 @@ try {
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
       if(way==="file") await shot("browser_page.png");
       await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest"}[way]||"sweepDense"}").click()`);
+      if(way==="live") await ask(`document.getElementById("sweepGuide").click()`);   // the outline is on unless unticked
       if(way==="guide") {
-        await ask(`document.getElementById("sweepGuide").click()`);
         await shot("guide_ready.png");
       }
       const start=Date.now();

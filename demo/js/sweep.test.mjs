@@ -125,13 +125,13 @@ test("the face window stays inside the photograph and keeps large faces to a bou
 // ------------------------------------------------------------------------------------------------ the panel
 const html=readFileSync(new URL("../../web/facefit/index.html",import.meta.url),"utf8");
 const flush=async(n=6)=>{for(let i=0;i<n;i++) await new Promise(resolve=>setImmediate(resolve));};
-function panel(t,{views=turn(),fail,facing}={}) {
+function panel(t,{views=turn(),fail,facing,size=[1080,1920]}={}) {
   const el=Object.fromEntries([...html.matchAll(/\bid="(sweep[^"]*|reach[^"]*)"/g)].map(m=>{
     const node={style:{},attrs:{},classList:{toggle(name,on){this[name]=!!on;}},setAttribute(k,v){this.attrs[k]=v;},play:async()=>{},click(){this.clicked=true;}};
     return [m[1],node];
   }));
-  const log={shown:[],cues:[],busy:[],stops:0,built:[],requests:[]};
-  const track={readyState:"live",label:"",getSettings:()=>({facingMode:facing||"user"}),stop(){log.stops++;}};
+  const log={counts:[],shown:[],cues:[],busy:[],stops:0,built:[],requests:[]};
+  const track={readyState:"live",label:"",getSettings:()=>({facingMode:facing||"user",width:size[0],height:size[1]}),stop(){log.stops++;}};
   const media={getTracks:()=>[track],getVideoTracks:()=>[track]};
   const env={navigator:{mediaDevices:{getUserMedia:async r=>{log.requests.push(r);if(fail==="camera") throw Object.assign(Error(),{name:"NotAllowedError"});return media;}}},isSecureContext:true};
   for(const [k,v] of Object.entries(env)) {
@@ -146,7 +146,7 @@ function panel(t,{views=turn(),fail,facing}={}) {
     video:{
       async watchCamera(video,estimator,{onLook,live,finished,plan,aim}) {
         log.plan=plan;log.aimed=!!aim;const sweep=createSweep(plan);
-        for(const v of views) {if(!live()) return null;if(finished()) break;const verdict=aim ? aim(v,1080,1920,v.time) : {};if(verdict) sweep.offer({...v,...verdict});onLook({...v,reasons:v.reasons},sweep.state());v.after?.();}
+        for(const v of views) {if(!live()) return null;if(finished()) break;const verdict=aim ? aim(v,1080,1920,v.time) : {};if(verdict) sweep.offer({...v,...verdict});onLook({...v,reasons:v.reasons},sweep.state());log.counts.push(el.sweepCount.textContent);v.after?.();}
         if(fail==="wait") {await gate;if(!live()) return null;}
         return sweep;
       },
@@ -208,6 +208,18 @@ test("a direction passed too fast is asked for again, gives way to a calm look, 
   state=sweep.state();
   assert.equal(state.next,null);assert.ok(sweep.frames().filter(v=>v.poor).length<held/3);
 });
+test("the outline is on to begin with; the camera is asked for 4K, and the page says when it has it",async t=>{
+  assert.match(html,/id="sweepGuide" checked/);
+  const {el,log}=panel(t,{size:[2160,3840]});
+  el.sweepRecord.onclick();await flush();
+  assert.deepEqual([log.requests[0].video.width.ideal,log.requests[0].video.height.ideal],[3840,2160]);
+  assert.ok(log.counts.some(s=>/ · 4K$/.test(s)));
+  const quick=panel(t,{size:[1920,1080]});
+  quick.el.sweepFast.onclick();quick.el.sweepRecord.onclick();await flush();
+  assert.equal(quick.log.requests[0].video.width.ideal,1920);
+  assert.ok(!quick.log.counts.some(s=>/4K/.test(s)));
+});
+
 test("without the outline filming begins at once, as before",async t=>{
   const {el,log}=panel(t);
   el.sweepRecord.onclick();await flush();

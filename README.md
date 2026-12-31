@@ -13,7 +13,8 @@ release. Reconstruction files have separate access controls and do not constitut
 
 The [public capture page](https://plasti.impf.ai/) runs face detection and preview generation in the browser.
 From one video of a head turning, recorded there or imported, it picks the frames and builds the model by itself.
-The same video gives the hair, from its outlines; the part no view saw is marked as a guess.
+The same video gives the hair, from its outlines and drawn as single strands along the direction the pictures show; the part no view saw
+is marked as a guess. The page films in 4K where the camera can, for the strands and for the skin's fine lines.
 A head with ears and a neck is joined to the face's edge, in its own skin tone. The ears and the neck are measured from
 the same video where it shows them; what hair or the angle hides, and the skull, is generic and marked as an estimate.
 Twenty-four Japanese and Korean hairstyles can be tried on over the fitted face, as a preview only.

@@ -4,7 +4,7 @@
 //   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,photo | --ways guide [--phone]] [--hair] [--old]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
 // screenshots, and prints times; with --hair the video has some and the model must too, --sides
-// asks for both ears and the neck measured, --shows that the single hairs and the skin's relief reach the screen, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
+// asks for both ears and the neck measured, --shows that the single hairs and a relief on the skin reach the screen, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
 import {createServer} from "node:http";
 import {spawn,execFileSync} from "node:child_process";
 import {existsSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from "node:fs";
@@ -102,22 +102,32 @@ try {
     await press('[data-hair="own"],[data-hair="none"]');await press('[data-mode="color"]');await press('[data-view="front"]');
   };
   // Whether the hairs and the skin's relief reach the screen: the model once more without them, and how much of the picture changes.
+  // render.py's heads have no fine skin detail, so their own relief is close to flat: ripples are drawn in its place.
   const without=(bytes,what)=>{
     const long=bytes.readUInt32LE(12),doc=JSON.parse(bytes.subarray(20,20+long)),out=Buffer.from(bytes);
-    if(what==="strands") doc.meshes.find(m=>m.name==="strands").name="-";else delete doc.materials[0].normalTexture;
+    if(what==="strands") doc.meshes.find(m=>m.name==="strands").name="-";
+    else if(what==="relief") delete doc.materials[0].normalTexture;
+    else {
+      const view=doc.bufferViews[doc.images[doc.textures[doc.materials[0].normalTexture.index].source].bufferView];
+      const ripples=execFileSync("ffmpeg",["-loglevel","error","-f","lavfi","-i","nullsrc=s=256x256,format=gbrp,geq=r='128+40*sin(X/3)':g='128':b='245'","-frames:v","1","-q:v","6","-f","mjpeg","-"]);
+      if(ripples.length>view.byteLength) throw new Error("no room for the ripples");
+      ripples.copy(out,28+long+(view.byteOffset||0));view.byteLength=ripples.length;
+    }
     const text=Buffer.from(JSON.stringify(doc));out.fill(32,20,20+long);text.copy(out,20);return out;
   };
   const shows=async bytes=>{
     const picture=async(glb,mode)=>{
       await ask(`(async()=>{const {showModel}=await import(new URL("static/facefit/viewer.js?v=four1",location.href).href),el=document.getElementById("model");
         await showModel(el,new Blob([Uint8Array.from(atob("${glb.toString("base64")}"),c=>c.charCodeAt(0))]),{});
-        el.shadowRoot.querySelector('[data-mode="${mode}"]').click();el.shadowRoot.querySelector("canvas").scrollIntoView({block:"start"});})()`);
-      await sleep(900);
+        el.shadowRoot.querySelector('[data-mode="${mode}"]').click();el.shadowRoot.querySelector("canvas").scrollIntoView({block:"start"});
+        for(let i=0;i<3;i++) await new Promise(requestAnimationFrame);})()`);
+      await sleep(2500);
       const clip=await ask(`(()=>{const b=document.getElementById("model").shadowRoot.querySelector("canvas").getBoundingClientRect();return {x:b.x+scrollX,y:b.y+scrollY,width:b.width,height:b.height,scale:1};})()`);
+      if(o.print) console.log("SHOT",mode,(await send("Page.captureScreenshot",{format:"jpeg",quality:72,clip:{...clip,scale:.75}})).data);
       return execFileSync("ffmpeg",["-loglevel","error","-f","png_pipe","-i","-","-f","rawvideo","-pix_fmt","rgb24","-"],{input:Buffer.from((await send("Page.captureScreenshot",{format:"png",clip})).data,"base64"),maxBuffer:2**28});
     };
-    const changed=async(mode,what)=>{const a=await picture(bytes,mode),b=await picture(without(bytes,what),mode);let n=0;for(let i=0;i<a.length;i+=3) n+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>9;return Math.round(1000*n/(a.length/3))/10;};
-    return {hairs:await changed("color","strands"),relief:await changed("clay","relief")};
+    const changed=async(mode,what,from=bytes)=>{const a=await picture(from,mode),b=await picture(without(bytes,what),mode);let n=0;for(let i=0;i<a.length;i+=3) n+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>9;return Math.round(1000*n/(a.length/3))/10;};
+    return {hairs:await changed("color","strands"),relief:await changed("clay","relief",without(bytes,"ripples")),ownRelief:await changed("clay","relief")};
   };
   const tryStyles=async()=>{
     const inside=code=>ask(`(()=>{const r=document.getElementById("model").shadowRoot, press=q=>r.querySelector(q).click();${code}})()`);

@@ -80,7 +80,7 @@ no closer than before: nearer on one of the three heads that show them, further 
 **326 on every device.** The page starts with 326 on phones and computers. Pictures are kept small from the camera on (`compact.js`), what is matched of
 their colours is read when asked for, a picture goes as soon as nothing more is read from it, what finds the faces is closed before the building,
 and a phone does one step after the other. In Chrome on a CI machine set up like a phone, the whole page peaked at 2.0 GB for a 4K file (2.2 before; 81 photographs
-took 1.9 to 2.0 before) and 1.7 GB for a full HD camera, built in 53 and 44 seconds. Where there is no room for all photographs every second one is used, then every
+took 1.9 to 2.0 before) and at 1.7 to 2.1 GB for a full HD camera, built in 53 and 45 seconds. Where there is no room for all photographs every second one is used, then every
 fourth, and the result says so. A browser that closes the page for want of memory loses the recording, because none is stored; only the number of photographs in
 work is noted in the browser while the page is at it, and the next visit starts one step lower and says so. No real phone has been tried.
 

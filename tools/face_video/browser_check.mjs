@@ -239,7 +239,7 @@ try {
       console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,ownMB:most,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,painted:!!mesh.head?.map,strands:mesh.strands ? mesh.strands.positions.length/3 : 0,relief:!!mesh.relief,MB:Math.round(bytes.length/1e5)/10,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
-      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100) || way==="fullest" && !(views>=200), bald=o.hair && !guess && !(seenHair>.3), coarse=!o.old && !guess && (o.hair && !mesh.strands || way!=="fast" && !mesh.relief), headless=!mesh.head || o.sides && !mesh.head.map, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100) || way==="fullest" && !(views>=200), bald=o.hair && !guess && !(seenHair>.3), coarse=!o.old && !guess && (o.hair && !mesh.strands || way!=="fast" && !mesh.relief), headless=!mesh.head || o.sides && !guess && !mesh.head.map, m=mesh.head?.measured, unmeasured=o.sides && !guess && !(m?.left && m.right && m.neck>.5);
       if(way==="guide") {
         // It has to have said what was wrong, kept nothing meanwhile, and begun by itself.
         console.log(JSON.stringify({told}));

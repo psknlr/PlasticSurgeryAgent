@@ -446,7 +446,7 @@ export function flare(views,{now,e,mid,side},high,u) {
   }
   // Higher up the hair lies over the ear's rim: the lobe and what is next to it say most.
   const rest=said.filter(l=>l.length>=5).map(l=>l.sort((a,b)=>a-b)), most=q=>{const l=rest.map(l=>l[Math.floor(q*l.length)]).sort((a,b)=>b-a);return (l[0]+l[1])/2;};
-  const out=rest.length<2 ? 0 : most(.7)>0 ? most(.7) : most(.5);
+  const out=rest.length<2 ? 0 : most(.7)>0 ? most(.7) : lows.length<12 ? 0 : most(.5);        // drawn in only where the lobe itself is clear of hair
   lows.sort((a,b)=>a-b);
   return [Math.max(-1.2,Math.min(1.8,out)),lows.length<12 ? 0 : Math.max(-.5,Math.min(2,lows[lows.length*.6|0]))];
 }
@@ -591,10 +591,10 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
     if(by>0) {for(let k=0;k<s.B.length;k++) s.B[k]+=by*(o[k]-s.B[k]);bent(s.e,s.mid,s.B,u,s.now);}
   }
   // An ear that hair half hides still shows from the front how far it stands out.
-  if(haired && views.length && !(ears[0] && ears[1])) {
-    const more=shapes.map(s=>ears[s.side] ? [0,0] : flare(views,s,a=>skin(plain[3*(s.from+a)],plain[3*(s.from+a)+1],plain[3*(s.from+a)+2]),u));
+  if(haired && views.length && !ears[0] && !ears[1]) {        // where the other was measured, it is like that one
+    const more=shapes.map(s=>flare(views,s,a=>skin(plain[3*(s.from+a)],plain[3*(s.from+a)+1],plain[3*(s.from+a)+2]),u));
     for(const s of shapes) {
-      if(ears[s.side]) continue;const own=more[s.side][0],other=more[1-s.side][0],by=other>0 ? Math.max(own,.85*other) : own, down=more[s.side][1]||more[1-s.side][1];
+      const own=more[s.side][0],other=more[1-s.side][0],by=other>0 ? Math.max(own,.85*other) : own, down=more[s.side][1]||more[1-s.side][1];
       for(let a=0;a<half;a++) s.now[3*a+1]-=down*u*ease(3,-2,(s.e[3*a+1]-s.mid[1])/u);      // where its top is nobody saw
       if(Math.abs(by)<.1) continue;       // a person's ears are much alike
       const off=Float32Array.from({length:half},(_,a)=>{const d=stand(s.now[3*a],s.now[3*a+1],s.now[3*a+2]);return d<9 ? Math.max(0,d) : 0;}), top=Float32Array.from(off).sort()[Math.floor(.95*half)]||1, way=s.side ? -1 : 1;

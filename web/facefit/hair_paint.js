@@ -4,7 +4,7 @@ import {unpack} from "./compact.js?v=front1";
 import {lens,place,spread,facing,SKULL} from "./hair.js?v=front1";
 
 const clamp=(v,a,b)=>v<a?a:v>b?b:v, ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
-const TEXEL=globalThis.TX??.036, COARSE=.065, WIDTH=2048, TALL=1400, TALLEST=2048, PAD=3;      // cm; the picture's size in texels
+const TEXEL=.036, COARSE=.065, WIDTH=2048, TALL=1400, TALLEST=2048, PAD=3;      // cm; the picture's size in texels
 const BLEND=6;                                        // corners (about 3 cm) over which what was filmed goes over into what is drawn
 const lum=(a,o)=>.3*a[o]+.59*a[o+1]+.11*a[o+2];
 

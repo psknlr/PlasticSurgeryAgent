@@ -735,7 +735,8 @@ export function throat({positions:p,triangles,first,free,held},face,views,u) {
 export function measureSides(views,haired,kernel=null) {
   return (bust,face,u)=>{
     if(views.length<8) return null;
-    const maps=lookBeside(views,{positions:bust.positions,triangles:bust.skinTriangles},face,u,haired);
+    // From straight beside it an ear hides the head behind it, and the shadow it throws there passes for its rim: where things are is asked of the others.
+    const maps=lookBeside(views.filter(v=>Math.abs(v.yaw)<64),{positions:bust.positions,triangles:bust.skinTriangles},face,u,haired);
     if(!maps.length) return null;
     const cloud=merge(maps,u);
     if(cloud.count<400) return null;

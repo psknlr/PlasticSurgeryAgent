@@ -927,7 +927,7 @@ function onward(cams,images,beyond,p,levels,fine) {
 
 // ---- ears, jaw and neck -----------------------------------------------------------------------------------------------------
 // The level matched, the largest step in centimetres, how stiff, in each round.
-const EAR=.25;  // an ear is thin and folded: what single corners of it say counts for less, and it stays an ear
+const EAR=1e-4;  // an ear is thin and folded: moved corner by corner it tears, so it goes along as it is
 const BESIDE=[[2,.45,3],[1,.25,3],[1,.15,2.5]];
 /** The surface beside the face, once it is roughly in place, moved to where the views agree best, as the face was: flat `positions` (which are
  * left as they are), `triangles`, `first`: the first corner that is an ear's, `free` (0 to 1: how far each corner may go by what is found), u: a centimetre. views: [{cam,picture,mask,fine}] as hair.js has them.

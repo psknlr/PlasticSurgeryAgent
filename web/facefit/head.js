@@ -317,9 +317,10 @@ export function skinGrain(pixels,size,uvs,points) {
   best.tile.forEach((r,o)=>{for(let k=0;k<3;k++) out[4*o+k]=LEVEL*(1+clamp(r,-.1,.1));out[4*o+3]=255;});
   // How many centimetres the piece is wide: from the landmarks around it.
   let cm=0,px=0;
+  const far=Float64Array.from({length:468},(_,j)=>j===best.i ? Infinity : Math.hypot(uvs[2*j]-uvs[2*best.i],uvs[2*j+1]-uvs[2*best.i+1])*size), near=Math.max(.088*size,1.01*Math.min(...far));
   for(let j=0;j<468;j++) {
-    const a=Math.hypot(uvs[2*j]-uvs[2*best.i],uvs[2*j+1]-uvs[2*best.i+1])*size;
-    if(j!==best.i && a<90) {px+=a;cm+=Math.hypot(...[0,1,2].map(k=>points[3*j+k]-points[3*best.i+k]));}
+    const a=far[j];
+    if(a<near) {px+=a;cm+=Math.hypot(...[0,1,2].map(k=>points[3*j+k]-points[3*best.i+k]));}
   }
   return {pixels:out,size:TILE,span:TILE*cm/(px||1)};
 }

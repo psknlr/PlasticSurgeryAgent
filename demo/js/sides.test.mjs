@@ -174,3 +174,11 @@ test("an ear half under hair: from the front its lobe says how far it stands out
   assert.ok(Math.abs(out-.8)<.35,`${out} cm out`);assert.ok(Math.abs(down-.6)<.3,`${down} cm down`);
   assert.deepEqual(flare(views.map(v=>({...v,mask:new Uint8Array(W*H).fill(255)})),{now,e:now,mid,side:0},()=>1,1),[0,0]);   // all hair: nothing to say
 });
+
+test("the skin's grain has a width at every size of the face's picture, or the finished head could not be opened",async()=>{
+  const {skinGrain}=await import("../../web/facefit/head.js?v=front1"), {readFileSync}=await import("node:fs");
+  const face=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
+  const uvs=face.uvs.slice(0,468).flat(), points=face.positions.slice(0,468).flat();
+  const widths=[1024,1536,2048].map(size=>size*skinGrain(new Uint8ClampedArray(4*size*size).fill(128),size,uvs,points).span);
+  for(const w of widths) assert.ok(w>2000 && Math.abs(w/widths[0]-1)<.05,String(widths));
+});

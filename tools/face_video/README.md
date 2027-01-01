@@ -15,7 +15,7 @@ modules run unchanged; only decoding differs outside a browser.
 | `score_profile.py` | From the side: how far the line of the profile is from the true one, part by part, the shape of nose, mouth, cheek, jaw, ears and neck, and the skin and its marks beside the face |
 | `score_strands.py` | The angle between the model's strands and the true ones |
 | `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
-| `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI jobs `capture-page` and, with 326 photographs, `capture-most`) |
+| `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
 
 The head is the public scan this repository already ships ("Infinite, 3D Head Scan" by Lee Perry-Smith, CC BY 3.0),
 and three hand-made variants of it: a longer nose with a hump, a wide nose and cheeks with a flat tip, and an
@@ -52,30 +52,37 @@ a side; with clutter, shake, and a camera that moves):
 
 | mean of 5 heads | before | 162 | 326 |
 |---|---|---|---|
-| Line of the profile: forehead, mm | 0.25 | 0.26 | 0.26 |
+| Line of the profile: forehead, mm | 0.25 | 0.26 | 0.27 |
 | bridge of the nose, mm | 0.15 | 0.16 | 0.14 |
-| tip of the nose, mm | 0.21 | 0.15 | 0.15 |
-| lips, mm | 0.21 | 0.16 | 0.17 |
+| tip of the nose, mm | 0.21 | 0.15 | 0.14 |
+| lips, mm | 0.21 | 0.16 | 0.16 |
 | chin, mm | 0.16 | 0.16 | 0.17 |
-| under the jaw, mm | 1.43 | 0.30 | 0.29 |
-| Shape: nose, mm | 0.60 | 0.61 | 0.61 |
+| under the jaw, mm | 1.43 | 0.40 | 0.41 |
+| Shape: nose, mm | 0.60 | 0.61 | 0.62 |
 | mouth, mm | 0.17 | 0.17 | 0.17 |
-| cheek, mm | 0.26 | 0.26 | 0.26 |
-| jaw, mm | 0.42 | 0.30 | 0.28 |
-| neck, mm | 1.46 | 1.25 | 1.24 |
-| ears (not hidden by hair), mm | 1.82 | 1.52 | 1.46 |
-| Skin detail: face, 0 to 1 | 0.75 | 0.82 | 0.81 |
-| beside the face, 0 to 1 | 0.05 | 0.50 | 0.50 |
-| ears (not hidden by hair), 0 to 1 | 0.03 | 0.32 | 0.33 |
+| cheek, mm | 0.26 | 0.26 | 0.25 |
+| jaw, mm | 0.42 | 0.32 | 0.32 |
+| neck, mm | 1.46 | 1.31 | 1.30 |
+| ears (not hidden by hair), mm | 1.82 | 1.60 | 1.76 |
+| Skin detail: face, 0 to 1 | 0.75 | 0.81 | 0.81 |
+| beside the face, 0 to 1 | 0.05 | 0.50 | 0.49 |
+| ears (not hidden by hair), 0 to 1 | 0.03 | 0.34 | 0.33 |
 
 Faults seen on `v1` to `v4` were mended afterwards, so for those heads the figures are no longer blind: hair was seen on the shaded cheek of the bald
 `v2`; beside the long hair of `v3` the detector put landmarks up to 22 degrees wrong, which carried the profile views with them (the skin now says
-where every view from 53 degrees on stands); the dark line under the jaw is now drawn to its outline in the side views; and an ear took the
-shadow behind it for its rim. `v5` is blind: it was first measured after all of that but the last, and its ears are under hair.
+where every view from 53 degrees on stands); the dark line under the jaw is now drawn to its outline in the side views; an ear took the
+shadow behind it for its rim, or stood out far more than the other; what was matched beside the face left bumps at the jaw and a step at the skull, and is now
+taken in broad forms; and the outline of an ear half under hair carried it onto the cheek. `v5` was first measured after the first of these, and its ears are under hair.
 
-326 photographs are no better than 162 on these heads. What counts is that the profile is seen at all. In Chrome on a CI machine, a 4K film
-took 54 seconds to build from 326 and 2.2 GB at the peak, against 42 seconds and 2.1 GB from 162 (before this, 162 took about 30), so a phone is not offered 326.
-Ears are still the weakest part: their rims can lie a few millimetres from where the film shows them. No real person has been measured.
+326 photographs are no better than 162 on these heads. What counts is that the profile is seen at all. The ears carry the film's skin now, but their shape is
+no closer than before: nearer on one of the three heads that show them, further off on two. No real person has been measured.
+
+**326 on every device.** The page starts with 326 on phones and computers. Pictures are kept small from the camera on (`compact.js`), what is matched of
+their colours is read when asked for, a picture goes as soon as nothing more is read from it, what finds the faces is closed before the building,
+and a phone does one step after the other. In Chrome on a CI machine set up like a phone, the whole page peaked at 2.0 GB for a 4K file (2.2 before; 81 photographs
+took 1.9 to 2.0 before) and 1.7 GB for a full HD camera, built in 53 and 44 seconds. Where there is no room for all photographs every second one is used, then every
+fourth, and the result says so. A browser that closes the page for want of memory loses the recording, because none is stored; only the number of photographs in
+work is noted in the browser while the page is at it, and the next visit starts one step lower and says so. No real phone has been tried.
 
 ## Four times the pixels: single hairs and fine skin, 31 December 2026
 
@@ -333,7 +340,7 @@ also end with a light fairing (`fair` in `photometric.js`), chosen on `d1`, `d2`
 So 162 views are no closer than 81 here, nor sharper: the median angle to the true surface was 8.8 degrees with both
 before fairing, and the texture's fine contrast was the same. They cost about 2.3 times the calculation (24 against 10.6 s,
 two runs side by side) and twice the memory. A real video is noisier than these; whether it gains is not known. The
-page starts with 162 on a computer and with 81 on a phone.
+page then started with 162 on a computer and with 81 on a phone; since 1 January 2027 it starts with 326 on both.
 
 The fairing moves the surface by 0.1 mm on average. On `d1` and `d4` it took the median angle from 7.8 to 7.4 and from
 10.5 to 10.1 degrees without changing the distance, and over the seven videos above from 8.75 to 8.25; ten times as much brought the distance up by 0.01 to 0.02 mm, a

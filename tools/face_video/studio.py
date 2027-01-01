@@ -445,6 +445,7 @@ def main():
     p.add_argument("--below", type=float, default=0)
     p.add_argument("--away", type=float, default=0)
     p.add_argument("--aside", type=float, default=0)
+    p.add_argument("--turn", type=float, default=72)
     p.add_argument("--seconds", type=float, default=13)
     p.add_argument("--fps", type=int, default=15)
     p.add_argument("--live", action="store_true", help="hardly compressed, as a page sees a camera's own pictures; without it, as phones store a film")
@@ -457,7 +458,7 @@ def main():
     V, F, tip = S["V"], S["F"], S["tip"]
     aim = tip + np.array([0, -12, -55])
     count, rng = round(a.seconds * a.fps), np.random.default_rng(a.seed)
-    poses, yaw, pitch = base.path(a.motion, count, rng, aim, a.away, a.below, a.aside)
+    poses, yaw, pitch = base.path(a.motion, count, rng, aim, a.away, a.below, a.aside, a.turn)
     if a.shake:                                             # a hand trembles a few times a second, by a tenth of a degree and half a millimetre
         quick = lambda v: a.shake * v * np.convolve(rng.normal(0, 1, count + 6), np.ones(3) / 3 ** .5, "same")[3:-3]
         x, y, dx, dy = quick(.0016), quick(.0016), quick(.35), quick(.35)

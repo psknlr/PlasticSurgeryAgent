@@ -147,6 +147,12 @@ test("the file carries hair as a second mesh in the face's units, and reads back
   assert.equal(all.strands.colors[3],1);
   assert.ok(Math.abs(all.strands.positions[1]-all.hair.positions[1])<1e-6);
   assert.equal(all.relief.type,"image/jpeg");assert.equal(all.head.grain,1);assert.ok(!g.relief && !g.strands);
+  assert.equal(all.head.map,null);
+  // A head painted from the views: its own picture, and beside it the tones and the grain of one without the hair's marks.
+  const four=a=>Float32Array.from([...a,...a.subarray(0,a.length/3)]), skin=new Uint8Array([255,216,1,255,217]);
+  const painted=parseTwinGlb(await encodeFace(mesh,texture,{},hair,{...head,colors:new Float32Array(9).fill(.5),positions:four(head.positions),normals:four(head.normals),seen:four(head.seen),places:new Float32Array(8).fill(.25),corners:3,map:{image:skin}}).arrayBuffer()).head;
+  assert.equal(painted.corners,3);assert.equal(painted.positions.length,12);assert.deepEqual(Array.from(painted.colors),[...Array(9).fill(.5),0,0,0]);
+  assert.deepEqual([painted.map.size,painted.albedo.size],[skin.length,jpg.length]);assert.equal(painted.uvs[0],.25);
 });
 
 test("a head is joined to the face: under its edge, closed all round, with ears, and it moves with the face",async()=>{

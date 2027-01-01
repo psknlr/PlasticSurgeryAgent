@@ -153,6 +153,20 @@ test("a soft, grainy view that shows only its coarser detail is kept, not thrown
   assert.equal(refined?.cams.length,frames.length);
 });
 
+test("views turned past the last landmarks are placed by the skin, one after the other, and a picture of nothing is not",async()=>{
+  // As sweep.js hands them over: without landmarks or an angle, only when they were taken. The head turns on from 56 to 84 degrees and back.
+  const timed=frames.map((f,i)=>({...f,time:i===4 ? 8000 : i===3 ? 7000 : 100*i})), turns=[63,70,77,84,80,73,66];
+  const beyond=turns.map((yaw,k)=>{const {landmarks,yaw:_,pitch,...v}=photograph(-yaw,0);return {...v,true:-yaw,time:8100+100*k};}), blank={...beyond[3],crop:photograph(0,0,false).crop,true:null,time:8850};
+  timed[3].time=7900;
+  const cage=fitViews(model,timed), control=flat(interpolating(cage).positions), crops=cage.cams.map(c=>c.frame.crop);
+  const refined=await refineFace(cage,control,crops,undefined,{beyond:[...beyond,blank]}), placed=refined.cams.filter(c=>!c.frame.landmarks);
+  assert.equal(placed.length,turns.length);assert.ok(placed.every(c=>c.frame.true!==null));
+  const front=refined.cams.find(c=>c.frame===timed[0]);
+  for(const c of placed) assert.ok(Math.abs(c.angle-front.angle-c.frame.true)<2.5,`${c.frame.true}: ${c.angle-front.angle}`);
+  const without=await refineFace(cage,control,crops);
+  assert.ok(gap(refined.positions)<1.1*gap(without.positions));
+});
+
 test("one call reconstructs a face from its views and says what it rests on",async()=>{
   const messages=[];
   const {dense,texture,stats}=await reconstruct({model,weights:null,frames,usePrior:false,size:128},m=>messages.push(m));

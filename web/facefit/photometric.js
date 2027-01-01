@@ -5,9 +5,10 @@
 //
 // Camera: x = (right.p+tx)/depth, y = (up.p+ty)/depth, depth = d-view.p, y up; pixels are f*x and f*y from the centre.
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
-import {startKernel} from "./kernel.js?v=four1";
-import {laid,likeliest} from "./prior.js?v=four1";
-import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=four1";
+import {startKernel} from "./kernel.js?v=side1";
+import {unpack} from "./compact.js?v=side1";
+import {laid,likeliest} from "./prior.js?v=side1";
+import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=side1";
 
 const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
 let K=null;                                             // the kernel of the face being refined, if there is one
@@ -731,6 +732,7 @@ function evenness(cams,images,p,seen,ring,far) {
 
 // Coarse to fine: the pyramid level matched in each round, the mesh level moved and how stiff it is. Tuned on four of the
 // eight rendered videos of tools/face_video; the other four only report.
+const ONWARD=3;                                         // the round before which the views without landmarks join
 const ROUNDS=[[2,1,3],[1,1,1.5],[0,1,1.5],[0,2,3],[0,2,3]], NOISE=.02, CROWD=100, FAIR=60;
 const PARTNERS=cams=>cams.length>CROWD ? 40 : 24;
 const MANY=12, FRIENDS=8, CLOSE=Math.cos(12*Math.PI/180), APART=Math.cos(4*Math.PI/180);
@@ -808,15 +810,151 @@ function reshape(cams,images,level,p,rest,levels,fine,stiffness,least,prior) {
   return {p:next,weight:sure,like};
 }
 
+// ---- views in which no landmarks were found ------------------------------------------------------------------------------
+// A detector of faces loses them some 70 degrees from the front, where the profile is still to come. Such a view is placed by the
+// skin itself: small patches of the surface found so far are looked for in it, as they look in the views already placed, going out
+// from the last of those a few degrees at a time.
+const BOLD=[1,.5,0,1.6];                                // how much of the last turn to go on with, tried in this order
+/** Where a view stands from patches seen in `placed` ones: {cam, count, like} or null. */
+function resect(guess,img,placed,p,normal,triangles,many) {
+  let cam=guess,like=0,count=0;
+  levels: for(const [level,reach,least,rounds] of [[2,7,.55,3],[1,6,.6,2],[0,5,.6,2]]) for(let round=0;round<rounds;round++) {
+    cam.centre=centre(cam);
+    const seen=visibility(cam,p,normal,triangles), spacing=1.25*cam.T[2]/cam.f/img[level].scale, e=frames(normal,spacing);
+    const rows=[];let all=0;
+    const dir=(c,x,y,z)=>{const a=c[0]-x,b=c[1]-y,d=c[2]-z,n=Math.sqrt(a*a+b*b+d*d);return [a/n,b/n,d/n];};
+    for(let i=0;i<many;i++) {
+      if(!(seen[i]>.25)) continue;
+      const x=p[3*i],y=p[3*i+1],z=p[3*i+2],v=dir(cam.centre,x,y,z);let ref=null,best=.25;
+      for(const k of placed) {
+        if(!(k.seen[i]>.3)) continue;
+        const u=dir(k.cam.centre,x,y,z),c=u[0]*v[0]+u[1]*v[1]+u[2]*v[2];if(c<.8) continue;
+        const s=k.seen[i]*(c-.7);if(ref===null || s>best) {best=s;ref=k;}
+      }
+      if(!ref) continue;
+      locate(ref.cam,ref.img[level],x,y,z,e,6*i);
+      if(!template(ref.img[level],null,null,level,[],x,y,z,e,6*i)) continue;
+      const det=H[0]*H[2]-H[1]*H[1],trace=H[0]+H[2];if(det<2e-3*trace*trace || det<1e-9) continue;
+      all++;locate(cam,img[level],x,y,z,e,6*i);
+      let a=0,b=0,ncc=-1,ok=false;
+      for(let it=0;it<10;it++) {
+        if(probe(img[level],a,b)<3) {ok=false;break;}
+        const ga=found[0],gb=found[1];ncc=1-found[2]/2;
+        let sa=(H[2]*ga-H[1]*gb)/det,sb=(H[0]*gb-H[1]*ga)/det;const size=Math.hypot(sa,sb);if(size>1.5) {sa*=1.5/size;sb*=1.5/size;}
+        a+=sa;b+=sb;ok=Math.abs(a)<reach && Math.abs(b)<reach;if(!ok || size<.02) break;
+      }
+      if(!ok || ncc<least) continue;
+      const s=img[level].scale;
+      rows.push([i,(at[0]+a*at[2]+b*at[3]+.5)/s+img[level].x0-cam.cx,cam.cy-(at[1]+a*at[4]+b*at[5]+.5)/s-img[level].y0,ncc]);
+    }
+    // A grainy or soft picture shows nothing fine: then the coarser sizes have said all there is.
+    if(rows.length<60 || rows.length<.3*all) {if(level===2) return null;break levels;}
+    // Six numbers from hundreds of places; what does not go with the rest counts for less and less.
+    const sizes=[];
+    for(let it=0;it<12;it++) {
+      const A=new Float64Array(36),g=new Float64Array(6),{R,T,f}=cam,errs=[];
+      const rest=rows.map(([i,U,V])=>{
+        const x=p[3*i],y=p[3*i+1],z=p[3*i+2],dep=T[2]-R[6]*x-R[7]*y-R[8]*z,u=(R[0]*x+R[1]*y+R[2]*z+T[0])/dep,v=(R[3]*x+R[4]*y+R[5]*z+T[1])/dep,eu=U-f*u,ev=V-f*v;
+        errs.push(Math.hypot(eu,ev));return [dep,u,v,eu,ev];});
+      const mid=errs.slice().sort((a,b)=>a-b)[errs.length>>1]+.3/img[level].scale;sizes.push(mid);
+      rest.forEach(([dep,u,v,eu,ev],k)=>{
+        const w=rows[k][3]/(1+(errs[k]/(2*mid))**2)**2, q=f/dep,X0=u*dep-T[0],Y0=v*dep-T[1],Z0=T[2]-dep;
+        const ju=[q*u*Y0,q*(Z0-u*X0),-q*Y0,q,0,q*u],jv=[q*(-Z0+v*Y0),-q*v*X0,q*X0,0,q,q*v];
+        for(let r=0;r<6;r++) {g[r]+=w*(ju[r]*eu+jv[r]*ev);for(let t=0;t<6;t++) A[6*r+t]+=w*(ju[r]*ju[t]+jv[r]*jv[t]);}
+      });
+      for(let r=0;r<6;r++) A[7*r]*=1+1e-6;
+      const kernel=K;K=null;const step=cholesky(A,g,6);K=kernel;if(!step) return null;
+      cam=turned(cam,step.subarray(0,3),step.subarray(3,6),1);
+      if(Math.hypot(...step)<1e-5) break;
+    }
+    if(level===2) {count=rows.length;like=count/Math.max(1,all);}
+    cam.off=sizes.at(-1);
+  }
+  return {cam,count,like};
+}
+const between=(a,b)=>{                                 // the turn that takes one rotation to the other, as an axis times an angle
+  const M=Array(9);for(let r=0;r<3;r++) for(let c=0;c<3;c++) M[3*r+c]=b[3*r]*a[3*c]+b[3*r+1]*a[3*c+1]+b[3*r+2]*a[3*c+2];
+  const angle=Math.acos(Math.max(-1,Math.min(1,(M[0]+M[4]+M[8]-1)/2))),s=2*Math.sin(angle)||1;
+  return [(M[7]-M[5])/s*angle,(M[2]-M[6])/s*angle,(M[3]-M[1])/s*angle];
+};
+/** Places the `beyond` frames {crop, time, ...} among the cameras, in place of none; resolves to {cams,images} with those that could be. */
+function onward(cams,images,beyond,p,levels,fine) {
+  const normal=vertexNormals(p,levels[fine].triangles),triangles=levels[1].triangles,many=levels[1].n;
+  for(const c of cams) c.centre=centre(c);
+  const placed=cams.map((cam,k)=>({cam,img:images[k],time:cam.of.frame.time})).filter(k=>Number.isFinite(k.time));
+  const sides=placed.filter(k=>Math.abs(k.cam.R[6])>.6).map(k=>({...k,seen:visibility(k.cam,p,normal,triangles)})), left=beyond.slice(), got=[];
+  while(left.length && sides.length) {
+    // The one that is closest in time to a view that has its place.
+    let who=0,from=null,gap=Infinity;
+    left.forEach((f,i)=>{for(const k of sides) {const d=Math.abs(k.time-f.time);if(d<gap) {gap=d;who=i;from=k;}}});
+    const [frame]=left.splice(who,1);if(gap>1500) break;
+    const img=frame.pyramid ?? pyramid(unpack(frame.crop)), way=Math.sign(frame.time-from.time)||1;
+    // The turn so far, from the view before that one.
+    const back=[...placed,...sides].filter(k=>way*(from.time-k.time)>30 && way*(from.time-k.time)<700).sort((a,b)=>way*(b.time-a.time))[0];
+    const rate=back ? between(back.cam.R,from.cam.R).map(v=>v*gap/Math.abs(from.time-back.time)) : [0,0,0], moved=back ? from.cam.T.map((v,k)=>(v-back.cam.T[k])*gap/Math.abs(from.time-back.time)) : [0,0,0];
+    let best=null;
+    for(const bold of BOLD) {
+      const base={...from.cam,of:undefined};
+      const start=turned(base,rate.map(v=>v*bold),[bold*moved[0],bold*moved[1],-bold*moved[2]],1);
+      const r=resect(start,img,sides,p,normal,triangles,many);
+      if(r && (!best || r.count*r.like>best.count*best.like)) best=r;
+      if(best && best.like>.6 && best.count>120) break;
+    }
+    if(!best || best.count<60 || best.like<.3) continue;
+    const cam={...best.cam,of:{frame,xy:[],f:best.cam.f,view:[0,0,1]}};cam.centre=centre(cam);
+    got.push({cam,img});sides.push({cam,img,time:frame.time,seen:visibility(cam,p,normal,triangles)});
+  }
+  return {cams:cams.concat(got.map(g=>g.cam)),images:images.concat(got.map(g=>g.img))};
+}
+
+// ---- ears, jaw and neck -----------------------------------------------------------------------------------------------------
+// The level matched, the largest step in centimetres, how stiff, in each round.
+const EAR=.25;  // an ear is thin and folded: what single corners of it say counts for less, and it stays an ear
+const BESIDE=[[2,.45,3],[1,.25,3],[1,.15,2.5]];
+/** The surface beside the face, once it is roughly in place, moved to where the views agree best, as the face was: flat `positions` (which are
+ * left as they are), `triangles`, `first`: the first corner that is an ear's, `free` (0 to 1: how far each corner may go by what is found), u: a centimetre. views: [{cam,picture,mask,fine}] as hair.js has them.
+ * Resolves to {positions, sure (0 to 1, by corner)}. */
+export function refineBeside({positions,triangles,free,first},views,u,kernel=null) {
+  K=startKernel(kernel);
+  try {
+    const n=positions.length/3, ring=neighbours({triangles,n}), rest=Float64Array.from(positions), images=views.map(v=>pyramid(unpack(v.fine||v.picture)));
+    const cams=views.map(v=>camera({...v.cam,frame:v.cam.frame})), sure=new Float32Array(n);let p=rest.slice();
+    for(const [level,most,stiff] of BESIDE) {
+      const normal=vertexNormals(p,triangles), seen=look(cams,p,normal,triangles).map((cos,k)=>{
+        // What hair covers in a view is not skin there.
+        const {mask,picture:{width:w,height:h,scale,x0,y0}}=views[k],{R,T,f,cx,cy}=cams[k],out=cos.slice();
+        for(let i=0,q=0;i<n;i++,q+=3) {
+          if(!free[i]) {out[i]=0;continue;}
+          if(!out[i]) continue;
+          const d=T[2]-R[6]*p[q]-R[7]*p[q+1]-R[8]*p[q+2],x=Math.round((cx+f*(R[0]*p[q]+R[1]*p[q+1]+R[2]*p[q+2]+T[0])/d-x0)*scale-.5),y=Math.round((cy-f*(R[3]*p[q]+R[4]*p[q+1]+R[5]*p[q+2]+T[1])/d-y0)*scale-.5);
+          if(x<2 || y<2 || x>=w-2 || y>=h-2 || Math.max(mask[y*w+x],mask[y*w+x-2],mask[y*w+x+2],mask[(y-2)*w+x],mask[(y+2)*w+x])>90) out[i]=0;
+        }
+        return out;
+      });
+      const {offset,weight,sure:held}=sweep(cams,images,level,p,normal,seen,16,.72,NOISE);
+      for(let i=0;i<n;i++) {
+        if(Math.abs(offset[i])>most*u) weight[i]=0;
+        weight[i]*=free[i]*(i<first ? 1 : EAR);
+        if(free[i]<1) weight[i]+=30*(1-free[i])**3;       // held where it is
+        sure[i]=Math.max(.5*sure[i],held[i]>.1 && weight[i]>0 ? free[i]*held[i] : 0);
+      }
+      // Towards what it was, so that what no view shows goes along with what is beside it.
+      p=follow(p,rest,normal,offset,weight,ring,stiff,.05*u*2**level,40,3);
+    }
+    for(let i=0;i<n;i++) if(!free[i]) for(let k=0;k<3;k++) p[3*i+k]=positions[3*i+k];
+    return {positions:Float32Array.from(p),sure};
+  } finally {K=null;}
+}
+
 /** Refine a landmark fit against its views' crops (one pyramid per camera of the fit). `control` is the flat control
  * cage that draws the fitted surface. Resolves to {positions (level 3, flat), cams, focal (of the long side),
  * supported (share of the surface with evidence), medianReprojectionPx (of the landmarks)}, or to null when the
  * photographs show too little or the answer is not one a face and a camera can give. */
-export async function refineFace(cage,control,images,progress=()=>{},{prior=null,kernel=null}={}) {
+export async function refineFace(cage,control,images,progress=()=>{},{prior=null,kernel=null,beyond=[]}={}) {
   K=startKernel(kernel);
-  try {return await refine(cage,control,images.map(v=>v.color ? v : pyramid(v)),progress,prior);} finally {K=null;}
+  try {return await refine(cage,control,images.map(v=>v.color ? v : pyramid(unpack(v))),progress,prior,beyond);} finally {K=null;}
 }
-async function refine(cage,control,images,progress,prior) {
+async function refine(cage,control,images,progress,prior,beyond) {
   const levels=hierarchy(cage.triangles), rest=[control];
   for(let k=1;k<=3;k++) rest.push(refineTo(levels,rest[k-1],k-1,k));
   let cams=cage.cams.map(c=>({...camera(c),of:c})), fine=ROUNDS[0][1], p=rest[fine], weight, like=null;
@@ -824,6 +962,7 @@ async function refine(cage,control,images,progress,prior) {
     p=refineTo(levels,p,fine,next);like&&=refineTo(levels,like,fine,next);fine=next;
     progress(round/ROUNDS.length);
     await pause();
+    if(round===ONWARD && beyond.length) try {({cams,images}=onward(cams,images,beyond,p,levels,fine));} catch { /* Without them, as before. */ }
     const settled=settle(cams,images,level,p,levels,fine,round===0);
     if(!settled) {
       if(round<2) return null;

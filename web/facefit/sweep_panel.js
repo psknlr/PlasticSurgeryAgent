@@ -1,15 +1,15 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
-import {cameraDenied,openCamera,release} from "./camera.js?v=four1";
-import {phrases} from "./voice.js?v=four1";
-import {aimFor,correction,createGuide} from "./guide.js?v=four1";
-import {DENSE,FAST,FINEST,LEAST} from "./sweep.js?v=four1";
+import {cameraDenied,openCamera,release} from "./camera.js?v=side1";
+import {phrases} from "./voice.js?v=side1";
+import {aimFor,correction,createGuide} from "./guide.js?v=side1";
+import {DENSE,FAST,FINEST,FULLEST,LEAST} from "./sweep.js?v=side1";
 
 // Four times the pixels of full HD where the camera has them: skin and single hairs are finer than HD shows. A camera without them gives what it
 // has, and one whose pictures take this device too long is asked for the smaller ones.
 const UHD={width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:30}}, HD={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
 const FINISH="就用这些角度建模", why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
 // Coverage is kept in the camera's frame. A person filming themselves turns the other way.
-const PLANS={sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
+const PLANS={sweepFullest:FULLEST,sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
 // Twice the pictures are twice the memory: a computer starts with them, a phone does not. Either can choose.
 const usual=()=>globalThis.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches && !(navigator.deviceMemory<8) ? FINEST : DENSE;
 const TURN={
@@ -29,7 +29,7 @@ export function advice(state,facing) {
 const ARROW={right:180,left:0,low:-90,high:90};
 
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=four1"),import("./video.js?v=four1"),import("./fit.js?v=four1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=side1"),import("./video.js?v=side1"),import("./fit.js?v=side1")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 
@@ -83,7 +83,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepStage").classList.toggle("live",live);
     if(!busy) {
       text("sweepSignal","录一段转头视频，直接得到三维模型");
-      const time=plan===FINEST ? "约 30 秒，越慢越清晰，计算时间约为 81 张的两倍。" : plan===DENSE ? "约 20 秒，越慢越清晰。" : "约 15 秒。";
+      const time=plan===FULLEST ? "约 40 秒，两侧都慢慢转到正侧面；建议用电脑，计算时间约为 81 张的三倍。" : plan===FINEST ? "约 30 秒，越慢越清晰，计算时间约为 81 张的两倍。" : plan===DENSE ? "约 20 秒，越慢越清晰。" : "约 15 秒。";
       text("sweepHint",facing==="user" ? "固定手机，先看镜头，再慢慢向左、向右转头，最后抬头、低头。"+time :
         "请受拍者保持不动，由拍摄者拿着手机绕脸走半圈，再从高处和低处各拍一下。"+time);
       gauge(null);
@@ -102,7 +102,7 @@ export function createSweepPanel($,page,tools=loadTools) {
       "缺少"+(state.right<LEAST?"左转":"右转")+"的画面。两侧都要转到，中间不要跳过。");
     show("building");
     text("sweepSignal","正在生成三维模型…");
-    const result=await buildFace(sweep.frames(),message=>{if(mine===token) text("sweepHint",message);},false);
+    const result=await buildFace([...sweep.frames(),...sweep.beyond.frames()],message=>{if(mine===token) text("sweepHint",message);},false);
     if(mine!==token) return;
     show("idle");
     await page.present(result,"视频 · ");
@@ -156,7 +156,7 @@ export function createSweepPanel($,page,tools=loadTools) {
       gauge(state);
       // Every direction is in, but not yet the number of views: keep moving.
       const more=!state.next && !state.complete;
-      const next=more ? {key:"done",title:"再慢慢转一遍",tip:"角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && !(guide && look.side) && seen.reasons?.[0], wrong=guide && !lost && correction(look);
+      const next=more ? {key:"done",title:"再慢慢转一遍",tip:"角度已齐，正在补足清晰的画面。"} : advice(state,facing), lost=!seen.ok && !seen.away && !(guide && look.side) && seen.reasons?.[0], wrong=guide && !lost && correction(look);
       text("sweepSignal",lost || wrong?.[1] || next.title);
       text("sweepHint",lost ? "" : wrong?.[2] || next.tip);
       if(guide) text("sweepSay",$("sweepSignal").textContent);

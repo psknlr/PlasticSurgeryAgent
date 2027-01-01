@@ -4,7 +4,8 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {asMeasured,fitHead,head,headNote,makeBust,wholeHead} from "../../web/facefit/head.js";
-import {measureSides,agree} from "../../web/facefit/sides.js";
+import {measureSides,colourSides,agree} from "../../web/facefit/sides.js";
+import {layout,paintSkin} from "../../web/facefit/side_skin.js";
 import {depthMap,facing,lens} from "../../web/facefit/hair.js";
 import {denseSurface} from "../../web/facefit/shape.js";
 
@@ -75,6 +76,27 @@ test("ears and neck come from the pictures, and what no picture shows stays an e
   way(9.3,1,-6,at);warp(9.3,1,-6,at0);assert.ok(at[2]-at0[2]>.3,"hair by the ear moves "+(at[2]-at0[2]));
   way(0,15,-6,at);warp(0,15,-6,at0);assert.ok(Math.hypot(at[0]-at0[0],at[1]-at0[1],at[2]-at0[2])<.02);
   assert.equal(asMeasured(bust,warp,{positions:new Float32Array(9),normals:new Float32Array(9)}),warp);
+});
+
+test("the skin beside the face is painted with the marks the pictures show, and its picture folds round the head without a gap",()=>{
+  const L=layout();
+  assert.ok(L.uvs.every(v=>v>=0 && v<=1) && L.from.every(i=>i<p.length/3));
+  for(let i=0;i<p.length/3;i++) assert.equal(L.from[i],i,"the head's own corners come first");
+  const views=[...turn,[-84,0],[84,0]].map(a=>look(...a)), h=wholeHead({model:flat,positions:face.positions,uvs:dense.uvs.slice(0,468).flat(),triangles:face.triangles,texture,hair:null,
+    measure:measureSides(views,false),colour:colourSides(views),paint:paintSkin(views)});
+  const {map,places,corners}=h, n=h.positions.length/3;
+  assert.equal(places.length,2*n);assert.equal(h.seen.length,n);assert.equal(h.colors.length,3*corners);assert.ok(corners<n && h.triangles.every(i=>i<n));
+  assert.ok(map.seen.beside>.35 && map.seen.ears>.5,JSON.stringify(map.seen));
+  // Jaw and upper neck: what the picture says at a corner against the speckles drawn there.
+  const a=[],b=[];
+  for(let i=0;i<corners;i++) {
+    const [x,y,z]=h.positions.subarray(3*i,3*i+3);if(!(Math.abs(x)>4 && y<-3.5 && y>-9 && z>-5)) continue;
+    const o=4*(Math.floor(places[2*i+1]*map.height)*map.width+Math.floor(places[2*i]*map.width));a.push(map.pixels[o+1]);b.push(speck(x,y,z));
+  }
+  const mean=l=>l.reduce((s,v)=>s+v,0)/l.length, A=mean(a),B=mean(b), cov=mean(a.map((v,i)=>(v-A)*(b[i]-B))), r=cov/Math.sqrt(mean(a.map(v=>(v-A)**2))*mean(b.map(v=>(v-B)**2)));
+  assert.ok(a.length>100 && r>.5,`marks ${r} over ${a.length}`);
+  // A style can still be tried on: the doubled corners do not count.
+  const bust=makeBust(flat,warp,tone,{face});assert.notEqual(asMeasured(bust,warp,h),warp);assert.ok(bust.own.every(Number.isFinite));
 });
 
 test("an ear half under hair counts as hidden: it is estimated from the other one",()=>{

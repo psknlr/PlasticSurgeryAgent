@@ -5,8 +5,8 @@
 //
 // Units and cameras are the fitted face's (photometric.js): about a centimetre, x to the subject's left, y up, z out.
 // `seen` on a vertex says a view saw it; the rest, usually the back of the head, closes the shape and is a guess.
-import {paint} from "./hair_paint.js?v=four1";
-import {growStrands,strandTask} from "./strands.js?v=four1";
+import {paint} from "./hair_paint.js?v=side1";
+import {growStrands,strandTask} from "./strands.js?v=side1";
 const CELL=.45, LOW=[-20,-24,-27], HIGH=[20,26,15];
 export const SKULL={centre:[0,5,-5.6],radius:[8.3,10.5,10.8]};          // a head behind a face of the template's size
 const HOLE=36;                                        // open corners round a gap that is closed, about a walnut's width

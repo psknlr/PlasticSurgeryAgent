@@ -75,7 +75,7 @@ jobs:
   # file and by a pretend camera, and the model is measured against the surface it was rendered from. Nobody's face.
   capture-page:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,6 +113,13 @@ jobs:
           python tools/face_video/render.py sides --head original --parts large --motion turn --seed 23 --seconds 9 --fps 15
           node tools/face_video/browser_check.mjs --site dist --dir sides --ways file --sides
           python tools/face_video/score_sides.py sides/truth.npz sides/browser_file.json sides/browser_file_head.json --worst 4
+      - name: 326 photographs of a 4K film that turns to the full profile, in Chrome
+        run: |
+          python tools/face_video/render.py profile --head original --parts large --motion turn --turn 86 --seed 29 --seconds 24 --fps 15 --away 480
+          mkdir full && ffmpeg -y -loglevel error -i profile/video.mp4 -vf scale=2160:3840:flags=lanczos -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p full/video.mp4
+          cp profile/truth.npz full/
+          node tools/face_video/browser_check.mjs --site dist --dir full --ways finest,fullest --sides --limit 420
+          python tools/face_video/score_profile.py full browser_finest browser_fullest --worst .6
       - name: Bangs, one hard lamp, blinks and an unseen crown in Chrome, with clean skin
         run: |
           python tools/face_video/render.py bangs --head hump --motion turn --seed 82 --seconds 9 --fps 12 --hair fringe --light hard --eyes --below 7 --away 520
@@ -138,6 +145,7 @@ jobs:
             run/style_*.png
             four/*.png
             sides/*.png
+            full/*.png
             guided/*.png
 
   container:

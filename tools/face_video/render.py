@@ -101,11 +101,11 @@ def normals(V, F):
     return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
 
 
-def path(motion: str, count: int, rng, aim, away: float = 0, below: float = 0, aside: float = 0):
+def path(motion: str, count: int, rng, aim, away: float = 0, below: float = 0, aside: float = 0, turn: float = 72):
     """Camera pose per frame in the head's own frame, and the light's rotation (a turning head moves under it)."""
     t = np.linspace(0, 1, count)
     knots = [0, .06, .24, .30, .58, .64, .76, .82, .91, 1]
-    yaw = np.interp(t, knots, [0, 0, -72, -72, 72, 72, 0, 0, 0, 0])
+    yaw = np.interp(t, knots, [0, 0, -turn, -turn, turn, turn, 0, 0, 0, 0])
     pitch = np.interp(t, knots, [0, 0, 3, 3, -3, -3, 0, -20, 22 - below, 0]) - below
     soft = np.hanning(2 * max(3, count // 30) + 1)
     smooth = lambda v: np.convolve(np.pad(v, len(soft) // 2, mode="edge"), soft / soft.sum(), mode="valid")
@@ -358,6 +358,7 @@ def main() -> None:
     p.add_argument("--below", type=float, default=0, help="degrees the camera stays below the face, so that the crown is never seen")
     p.add_argument("--away", type=float, default=0, help="millimetres from phone to head; 430 or 480 by the motion")
     p.add_argument("--aside", type=float, default=0, help="millimetres the head sits beside the middle of the picture")
+    p.add_argument("--turn", type=float, default=72, help="degrees the head turns to each side")
     p.add_argument("--seconds", type=float, default=13)
     p.add_argument("--fps", type=int, default=15)
     p.add_argument("--jobs", type=int, default=4)
@@ -366,7 +367,7 @@ def main() -> None:
     V, F, _, tip = load_head(a.head, a.parts)
     aim = tip + np.array([0, -12, -55])
     count, rng = round(a.seconds * a.fps), np.random.default_rng(a.seed)
-    poses, yaw, pitch = path(a.motion, count, rng, aim, a.away, a.below, a.aside)
+    poses, yaw, pitch = path(a.motion, count, rng, aim, a.away, a.below, a.aside, a.turn)
     cam = Camera(W, H, a.focal, W / 2, H / 2)
     where = np.array([cam.project(R, t, (tip + [0, 0, -15])[None])[0][0] for R, t in poses])
     speeds = np.gradient(where, axis=0) * a.fps / 70                    # a 1/70 s exposure

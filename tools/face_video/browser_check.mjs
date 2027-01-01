@@ -1,7 +1,7 @@
 // The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
 // "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
 // under the page's own content policy, and the preview.
-//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,photo | --ways guide [--phone]] [--hair] [--old]
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,fullest,photo | --ways guide [--phone]] [--hair] [--old]
 // DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
 // screenshots, and prints times; with --hair the video has some and the model must too, --sides
 // asks for both ears and the neck measured, --shows that the single hairs and a relief on the skin reach the screen, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
@@ -117,7 +117,7 @@ try {
   };
   const shows=async bytes=>{
     const picture=async(glb,mode)=>{
-      await ask(`(async()=>{const {showModel}=await import(new URL("static/facefit/viewer.js?v=four1",location.href).href),el=document.getElementById("model");
+      await ask(`(async()=>{const {showModel}=await import(new URL("static/facefit/viewer.js?v=side1",location.href).href),el=document.getElementById("model");
         await showModel(el,new Blob([Uint8Array.from(atob("${glb.toString("base64")}"),c=>c.charCodeAt(0))]),{});
         el.shadowRoot.querySelector('[data-mode="${mode}"]').click();el.shadowRoot.querySelector("canvas").scrollIntoView({block:"start"});
         for(let i=0;i<3;i++) await new Promise(requestAnimationFrame);})()`);
@@ -175,7 +175,7 @@ try {
       await send("Page.navigate",{url:home});
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
       if(way==="file") await shot("browser_page.png");
-      await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest"}[way]||"sweepDense"}").click()`);
+      await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest",fullest:"sweepFullest"}[way]||"sweepDense"}").click()`);
       if(way==="live") await ask(`document.getElementById("sweepGuide").click()`);   // the outline is on unless unticked
       if(way==="guide") {
         await shot("guide_ready.png");
@@ -222,18 +222,19 @@ try {
         triangles:Array.from(hair.indices),seen:Array.from(hair.observed)}));
       if(mesh.head) writeFileSync(join(dir,`browser_${way}_head.json`),JSON.stringify({positions:Array.from(mesh.head.positions,x=>20*x),
         triangles:Array.from(mesh.head.indices),seen:Array.from(mesh.head.observed),measured:mesh.head.measured}));
+      if(mesh.head?.map) writeFileSync(join(dir,`browser_${way}_head.jpg`),Buffer.from(await mesh.head.map.arrayBuffer()));
       if(o.hair && hair) {
         await ask(`document.getElementById("model").shadowRoot.querySelector('[data-view="left45"]').click()`);
         await sleep(400);await shot(`browser_${way}_hair.png`);
       }
-      if((o.hair || o.sides) && way==="file") await headShots(way);
+      if((o.hair || o.sides) && (way==="file" || way==="fullest")) await headShots(way);
       if(o.styles && way==="file") failed+=await tryStyles();
       if(o.shows && mesh.strands && mesh.relief) {const seen=await shows(bytes);console.log(JSON.stringify({percentOfThePictureChangedBy:seen}));if(!(seen.hairs>4 && seen.relief>1.5)) {failed++;console.error("hairs or relief do not show");}}
       const guess=way==="photo", refined=guess ? /Guessed from one/.test(mesh.extras.geometry) : /skin detail/.test(mesh.extras.geometry), plain=!o.old && !(mesh.extras.learned && mesh.extras.compiled);
-      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,strands:mesh.strands ? mesh.strands.positions.length/3 : 0,relief:!!mesh.relief,MB:Math.round(bytes.length/1e5)/10,
+      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,painted:!!mesh.head?.map,strands:mesh.strands ? mesh.strands.positions.length/3 : 0,relief:!!mesh.relief,MB:Math.round(bytes.length/1e5)/10,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
-      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100), bald=o.hair && !guess && !(seenHair>.3), coarse=!o.old && !guess && (o.hair && !mesh.strands || way!=="fast" && !mesh.relief), headless=!mesh.head, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
+      const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100) || way==="fullest" && !(views>=200), bald=o.hair && !guess && !(seenHair>.3), coarse=!o.old && !guess && (o.hair && !mesh.strands || way!=="fast" && !mesh.relief), headless=!mesh.head || o.sides && !mesh.head.map, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);
       if(way==="guide") {
         // It has to have said what was wrong, kept nothing meanwhile, and begun by itself.
         console.log(JSON.stringify({told}));

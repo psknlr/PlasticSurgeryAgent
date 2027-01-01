@@ -2,7 +2,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createSweep,coverage,schedule,between,FAST,DENSE,FINEST} from "../../web/facefit/sweep.js";
+import {createSweep,coverage,schedule,between,FAST,DENSE,FINEST,FULLEST} from "../../web/facefit/sweep.js";
 import {separation} from "../../web/facefit/policy.js";
 import {faceWindow} from "../../web/facefit/crop.js";
 import {createSweepPanel,advice} from "../../web/facefit/sweep_panel.js";
@@ -169,7 +169,7 @@ function panel(t,{views=turn(),fail,facing,size=[1080,1920]}={}) {
 }
 
 test("one take goes from the camera to the preview with no further tap, and the camera is off before the build",async t=>{
-  const {el,log}=panel(t);
+  const {el,log}=panel(t,{views:turn().map(v=>({...v,time:2.5*v.time}))});   // slow enough to wait for the profiles and to go on without them
   el.sweepRecord.onclick();await flush();
   assert.equal(log.requests[0].audio,false);
   assert.equal(log.built.length,1);
@@ -295,6 +295,32 @@ test("81 images is the default, the quick mode is one press away, and neither ch
 const turnSlowly=()=>Array.from({length:420},(_,i)=>{
   const s=i/420, yaw=s<.8 ? 64*Math.sin(2*Math.PI*s/.8) : 0, pitch=s<.8 ? 0 : 15*Math.sin(2*Math.PI*(s-.8)/.2);
   return {...view(yaw,pitch),time:1000*i/15};
+});
+test("a head that turns out of the detector's sight is followed to its profile, for as long as it may be on its way",()=>{
+  const sweep=createSweep(FINEST), gone=(time,sharpness=9)=>sweep.aside({time,sharpness});
+  assert.equal(gone(10),null,"nobody has been seen yet");
+  sweep.offer({...view(20),time:100});assert.equal(gone(200),null,"a face lost near the front is lost");
+  for(let k=0;k<=12;k++) sweep.offer({...view(5*k),time:1000+100*k});
+  const kept=[];for(let t=2300;t<9000;t+=100) {const s=gone(t);if(s) kept.push(s);}
+  assert.ok(kept.length>=FINEST.beyond && kept.every(s=>s.time<2200+4500 && s.side===1 && s.after.yaw===60));
+  assert.equal(sweep.beyond.count,FINEST.beyond);assert.equal(sweep.state().count,sweep.frames().length+FINEST.beyond);
+  // Spread over the time it was away, not the first or the last of it; a much sharper one takes the place of its neighbour.
+  const times=sweep.beyond.frames().map(s=>s.time);assert.ok(times[0]<2600 && times.at(-1)>6000 && Math.max(...times.slice(1).map((t,i)=>t-times[i]))<=400);
+  assert.ok(gone(times[3]+20,20));assert.equal(sweep.beyond.count,FINEST.beyond);assert.equal(gone(times[3]+30,20),null);
+  // They count among the photographs asked for, and the quick sweep does without.
+  const full=createSweep(FULLEST);for(const v of Array.from({length:2400},(_,i)=>({...view(66*Math.sin(i/120),12*Math.sin(i/37)),time:40*i}))) {full.offer(v);if(Math.abs(v.yaw)>65) full.aside({time:v.time+15,sharpness:9});}
+  assert.equal(FULLEST.most,326);assert.equal(full.state().count,326);assert.equal(full.beyond.count,2*FULLEST.beyond);
+  const fast=createSweep(FAST);fast.offer({...view(60),time:1});assert.equal(fast.aside({time:50,sharpness:9}),null);
+});
+test("filming asks for the profile before it turns to the other side, and goes on without one that does not come",()=>{
+  const sweep=createSweep(DENSE);let t=0;
+  for(let y=0;y>=-62;y-=2) sweep.offer({...view(y),time:t+=70});
+  assert.equal(sweep.state().next,"right");
+  for(let k=0;k<6;k++) sweep.aside({time:t+=100,sharpness:9});
+  assert.equal(sweep.state().next,"left");
+  for(let y=-60;y<=62;y+=2) sweep.offer({...view(y),time:t+=70});
+  assert.equal(sweep.state().next,"left","not yet turned to the profile");
+  sweep.offer({...view(62),time:t+=5000});assert.equal(sweep.state().next,"low");
 });
 test("162 images on request, and from the start on a computer with enough memory",async t=>{
   const {el,log,choose}=panel(t);

@@ -2,12 +2,13 @@
 // face, so a point beside it can be found where several pictures agree about it. In some pictures taken from evenly
 // spread directions, every pixel is tried at a range of depths about a plain head; at the right one, the neighbouring
 // pictures look the same there. Depths that a second direction confirms are kept as points with a normal and a colour.
-import {lens,place,depthMap} from "./hair.js?v=four1";
-import {head,finder,ease,mix,skin} from "./head.js?v=four1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=four1";
+import {lens,place,depthMap} from "./hair.js?v=side1";
+import {head,finder,ease,mix,skin} from "./head.js?v=side1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=side1";
+import {refineBeside} from "./photometric.js?v=side1";
 
-const OFF=.07;                                         // how far in cast from the face something may be and still be skin
-const LOOK=[-66,-46,-24,0,24,46,66];                  // directions, degrees, whose nearest picture is searched
+export const OFF=.07;                                         // how far in cast from the face something may be and still be skin
+const LOOK=[-84,-66,-46,-24,0,24,46,66,84];                 // directions, degrees, whose nearest picture is searched
 const NEAR=3.6,DEEP=2,TOP=5.8,STEP=.3,LABELS=Math.round((NEAR+DEEP)/STEP)+1, HALF=3;  // cm before and behind the plain head; window
 
 const grey=({data,width,height})=>{
@@ -113,9 +114,9 @@ export function agree({W,H,cost,on},P1=.06,P2=.45) {
   return sum;
 }
 
-const cast=(data,k,out)=>{const s=data[k]+data[k+1]+data[k+2]+1e-6;out[0]=data[k]/s;out[1]=data[k+1]/s;return s;};
+export const cast=(data,k,out)=>{const s=data[k]+data[k+1]+data[k+2]+1e-6;out[0]=data[k]/s;out[1]=data[k+1]/s;return s;};
 // The cast of a picture's skin, from the face.
-function usual({data,width,height},on) {
+export function usual({data,width,height},on) {
   const a=[],b=[],c=[0,0];
   for(let i=0;i<width*height;i+=5) if(on(i) && cast(data,4*i,c)>120) {a.push(c[0]);b.push(c[1]);}
   const middle=l=>l.sort((x,y)=>x-y)[l.length>>1];
@@ -234,7 +235,7 @@ function solve(A,b,n) {
 
 const FIT=30,BENDS=15,BENT=.1,STIFF=.01;                           // rounds of settling an ear, and of bending it; how unwillingly it bends
 const SMOOTH=30, HUGS=5;
-const ZONE=(x,y,z)=>{const c=z+5.6,b=y-1.0;return Math.abs(x)>4 && (c/3.9)**2+(b/4.6)**2<1;};    // where an ear may be, generously
+export const ZONE=(x,y,z)=>{const c=z+5.6,b=y-1.0;return Math.abs(x)>4 && (c/3.9)**2+(b/4.6)**2<1;};    // where an ear may be, generously
 
 /** Where the skin was pushed over itself, as in the corner between chin and neck, it is drawn out again. */
 function unfold(p,base,tri,ring,keep) {
@@ -353,8 +354,9 @@ const crossing=(l,q)=>Math.min(.4,Math.abs(l[q+1]+l[q+2]+l[q+3]-l[q-1]-l[q-2]-l[
 /** Draws an ear's rim to its outline in the views from its side, in place (B and now). Beside the outline of
  * the ear as it is, each picture is searched for the edge it shows; what most views say of a stretch of the rim counts.
  * Resolves to {share: how much of the rim was found, hidden: how much of it hair covers, top: and of its upper end}. */
+const evenly=(views,most)=>{const l=[...views].sort((a,b)=>a.yaw-b.yaw);return l.filter((_,k)=>Math.floor(k*most/l.length)!==Math.floor((k-1)*most/l.length) || l.length<=most);};
 function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
-  const n=now.length/3, WAYS=36, looks=views.filter(v=>Math.abs(v.pitch)<22).sort((a,b)=>Math.abs(a.pitch)-Math.abs(b.pitch)).slice(0,14).map(v=>{
+  const n=now.length/3, WAYS=36, looks=evenly(views.filter(v=>Math.abs(v.pitch)<16),14).map(v=>{
     const f=v.fine||v.picture;return {v,f,c:lens({cam:v.cam,picture:f}),m:v.picture.scale/f.scale};});
   if(looks.length<4) return {share:0,hidden:1,top:1};
   // Which stretch of the rim a corner belongs to: its direction from the middle of the ear, in the generic one.
@@ -514,7 +516,7 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
     }
     ears.push(found);shapes.push({now,found,from,e,mid,B,T,side,at:start?.[1]});
   }
-  const rimOf=(s,now,B,lost)=>hug(views.filter(v=>s.side ? v.yaw<-28 : v.yaw>28),{...s,now,B,u,lost,held:a=>seen[s.from+a],
+  const rimOf=(s,now,B,lost)=>hug(views.filter(v=>(s.side ? -v.yaw : v.yaw)>28),{...s,now,B,u,lost,held:a=>seen[s.from+a],
     high:a=>skin(plain[3*(s.from+a)],plain[3*(s.from+a)+1],plain[3*(s.from+a)+2])});
   // Points alone can take the lower half of an ear for a small one that leans. Where the hair hides much of its outline
   // that is what it is, and neither its lean nor its size may be passed on to the other ear.
@@ -572,7 +574,9 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
     }
     out.set(now.subarray(3*a,3*a+3),3*i);
   }
-  return {positions:Float32Array.from(out),seen,ears};
+  // How far each corner may still be moved by what the views show: none under the face, nor an ear that was not found.
+  const free=Float32Array.from({length:n},(_,i)=>i>=first ? +ears[i<first+half ? 0 : 1] : under[i] || !low[i] || drop[i] ? 0 : edge(i));
+  return {positions:Float32Array.from(out),seen,ears,free};
 }
 
 /** The colours of the ears, the neck and the sides of the head as the views show them, on the finished head: a flat array
@@ -673,14 +677,19 @@ export function runOn(seen,plain,ring,rounds=260,fade=.004,exact=.8) {
 
 /** What wholeHead asks for: bends its joined plain head to what the views show. Returns null when they show nothing.
  * Resolves to {positions, seen, measured: {left, right (the person's own), neck: the share of its front and sides}}. */
-export function measureSides(views,haired) {
+export function measureSides(views,haired,kernel=null) {
   return (bust,face,u)=>{
     if(views.length<8) return null;
     const maps=lookBeside(views,{positions:bust.positions,triangles:bust.skinTriangles},face,u,haired);
     if(!maps.length) return null;
     const cloud=merge(maps,u);
     if(cloud.count<400) return null;
-    const {positions,seen,ears:[left,right]}=bend(bust,cloud,u,haired,views), {p,n}=head();
+    const bent=bend(bust,cloud,u,haired,views), {seen,ears:[left,right]}=bent, {p,n}=head();let {positions}=bent;
+    // Now that everything is about in place, each corner is looked for in the large pictures, as the face's were.
+    try {
+      const finer=refineBeside({positions,triangles:bust.all,free:bent.free,first:bust.first},views,u,kernel);
+      positions=finer.positions;for(let i=0;i<seen.length;i++) seen[i]=Math.max(seen[i],Math.min(1,finer.sure[i]));
+    } catch { /* It stands as it was. */ }
     let all=0,found=0;
     for(let i=0;i<bust.first;i++) if(!bust.under[i] && p[3*i+1]<-5 && p[3*i+1]>-14 && n[3*i+2]>-.3) {all++;found+=seen[i];}
     return {positions,seen,measured:{left,right,neck:Math.round(100*found/all)/100}};

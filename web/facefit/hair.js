@@ -497,6 +497,11 @@ function pared({positions,normals,uvs,triangles,seen},level) {
 }
 const clamp01=v=>Math.max(0,Math.min(1,v));
 
+const BALD=.045;                                       // of a picture: a bald head gets .01 to .03, brows, shadows and errors along its edge
+const amountOf=masks=>masks.reduce((s,mask)=>s+mask.reduce((a,b)=>a+(b>127),0)/mask.length,0)/masks.length;
+/** Whether the masks are of a head without hair. What they mark on it then, a shaded cheek for one, is skin. */
+export const hairless=masks=>!(amountOf(masks)>BALD);
+
 /** Views: [{yaw, pitch, cam, picture:{data,width,height,x0,y0,scale}, mask}] with `cam` as fit_geometry.js describes it for the
  * final face, `mask` one byte of hair per picture pixel. face: {positions (flat), triangles (flat)}.
  * `strands` hairs are drawn over it (strands.js), or by elsewhere(task,buffers), whose answer is passed on as it is.
@@ -504,8 +509,8 @@ const clamp01=v=>Math.max(0,Math.min(1,v));
  * little hair to show. */
 export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   const clock=()=>performance.now(), start=clock();
-  const amount=views.reduce((s,{mask})=>s+mask.reduce((a,b)=>a+(b>127),0)/mask.length,0)/views.length;
-  if(!(amount>.045)) return null;                       // a bald head gets .01 to .03: brows and errors along its edge
+  const amount=amountOf(views.map(v=>v.mask));
+  if(!(amount>BALD)) return null;
   views=agreeing(agreedMasks(views));
   const volume=carve(views,face);
   let mesh=surfaceNets(volume.field,volume.n);

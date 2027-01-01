@@ -2,7 +2,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {agreedMasks,growHair,headWindow,spread,surfaceNets,facing} from "../../web/facefit/hair.js";
+import {agreedMasks,growHair,headWindow,spread,surfaceNets,facing,hairless} from "../../web/facefit/hair.js";
 import {hierarchy,refineTo,flat} from "../../web/facefit/surface.js";
 import {encodeFace} from "../../web/facefit/fit.js";
 import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
@@ -126,6 +126,11 @@ test("the head window holds the hair and stays in the picture; views are spread 
   const many=Array.from({length:81},(_,i)=>({yaw:i-40,pitch:0})), few=spread(many,9).map(v=>v.yaw).sort((a,b)=>a-b);
   assert.equal(few.length,9);
   assert.ok(few[0]===-40 && few.at(-1)===40 && few.slice(1).every((y,i)=>y-few[i]<=14));
+});
+
+test("a shaded cheek in a few masks does not give a bald head hair",()=>{
+  const masks=Array.from({length:32},(_,k)=>Uint8Array.from({length:10000},(_,i)=>k%8===0 && i<1500 || i<80 ? 255 : 0));
+  assert.equal(hairless(masks),true);assert.equal(hairless(views.map(v=>v.mask)),false);assert.equal(growHair(face,views.map(v=>({...v,mask:new Uint8Array(v.mask.length)}))),null);
 });
 
 test("the file carries hair as a second mesh in the face's units, and reads back",async()=>{

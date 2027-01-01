@@ -6,7 +6,7 @@ import {refineFace} from "./photometric.js?v=side1";
 import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=side1";
 import {fromOne} from "./prior.js?v=side1";
 import {lookOf} from "./relief.js?v=side1";
-import {growHair} from "./hair.js?v=side1";
+import {growHair,hairless} from "./hair.js?v=side1";
 import {wholeHead} from "./head.js?v=side1";
 import {measureSides,colourSides} from "./sides.js?v=side1";
 import {paintSkin} from "./side_skin.js?v=side1";
@@ -59,6 +59,8 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
     Object.assign(stats,{refined:true,views:refined.cams.length,supported:refined.supported,focal:refined.focal,
       medianReprojectionPx:refined.medianReprojectionPx});
   }
+  const heads=[...frames,...beyond].filter(f=>f.head), near=heads.filter(f=>f.landmarks);
+  if(near.length && hairless(near.map(f=>f.head.mask))) for(const f of heads) f.head={...f.head,mask:new Uint8Array(f.head.mask.length)};
   // The colours need nothing of the hair nor it of them: with a helper to hand they are made side by side.
   let painting=null;
   if(aside && refined && frames.some(f=>f.head)) await new Promise(go=>{painting=aside(skin,size,go);painting.then(go,go);});

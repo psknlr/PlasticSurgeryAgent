@@ -305,12 +305,15 @@ test("black hair that shines stays black, dark-yellow hair yellow, and gray hair
   assert.ok(Math.min(...gray)>135 && Math.max(...gray)-Math.min(...gray)<14,`gray came out ${gray}`);
 });
 test("the model is asked for hair twice, the second time with the strands run together",async()=>{
-  const {findHair,softened}=await import("../../web/facefit/hair_mask.js");
+  const {findHair,softened,filled}=await import("../../web/facefit/hair_mask.js");
   const striped=new Uint8ClampedArray(4*40*40).fill(255);for(let i=0;i<1600;i++) for(let c=0;c<3;c++) striped[4*i+c]=i%40%2 ? 200 : 0;
   const soft=softened({data:striped,width:40,height:40}).data;assert.ok(soft.every((v,o)=>o%4===3 ? v===255 : Math.abs(v-100)<20));
   globalThis.ImageData??=class {constructor(data,width,height) {Object.assign(this,{data,width,height});}};
+  // Hair of fine strands on the left half, smooth skin on the right; the plain answer misses most of both, the second calls both hair.
+  const picture=()=>({data:Uint8ClampedArray.from({length:4*60*80},(_,o)=>o%4===3 ? 255 : (o>>2)%60<30 ? ((o>>2)%3 ? 60 : 160) : 150),width:60,height:80,x0:0,y0:0,scale:1});
   let asked=0;const load=async()=>({close() {},segment({width,height}) {const second=asked++%2;
-    return {confidenceMasks:[{close() {},getAsFloat32Array:()=>Float32Array.from({length:width*height},(_,i)=>i<width ? (second ? 0 : .6) : second ? .9 : .2)}]};}});
-  const frames=await findHair(Array.from({length:20},(_,k)=>({yaw:8*k-76,pitch:0,time:k,picture:{data:new Uint8ClampedArray(4*30*40),width:30,height:40,x0:0,y0:0,scale:1}})),()=>{},load);
-  const {mask}=frames.find(f=>f.head).head;assert.equal(mask[0],153);assert.equal(mask[40],229);assert.equal(asked%2,0);
+    return {confidenceMasks:[{close() {},getAsFloat32Array:()=>Float32Array.from({length:width*height},(_,i)=>i<2*width ? 0 : second ? .9 : .2)}]};}});
+  const frames=await findHair(Array.from({length:20},(_,k)=>({yaw:8*k-76,pitch:0,time:k,picture:picture()})),()=>{},load);
+  const {mask}=frames.find(f=>f.head).head;assert.ok(mask[40*60+10]>220,`strands ${mask[40*60+10]}`);assert.ok(mask[40*60+50]<60,`smooth skin ${mask[40*60+50]}`);assert.equal(asked%2,0);
+  const hole=Uint8Array.from({length:400},(_,k)=>k%20>7&&k%20<12&&k>140&&k<240 ? 10 : 250);hole[0]=0;assert.ok(filled(hole,Uint8Array.from(hole,(v,k)=>k ? 250 : 0),20).slice(1).every(v=>v===250));
 });

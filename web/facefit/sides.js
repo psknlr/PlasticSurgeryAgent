@@ -413,7 +413,7 @@ function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
   return {share,hidden,top};
 }
 
-/** How much further out than `now` an ear half under hair shows from the front, and how much lower its lobe ends, [out, down] in centimetres: in each picture
+/** How much further out (below 0: less far) than `now` an ear half under hair shows from the front, and how much lower its lobe ends, [out, down] in centimetres: in each picture
  * from about the front, row by row, the skin beside the face ends where the hair behind the ear begins. Hair may also hang before an ear, so the larger
  * answers count. */
 export function flare(views,{now,e,mid,side},high,u) {
@@ -445,9 +445,10 @@ export function flare(views,{now,e,mid,side},high,u) {
     }
   }
   // Higher up the hair lies over the ear's rim: the lobe and what is next to it say most.
-  const each=said.filter(l=>l.length>=5).map(l=>l.sort((a,b)=>a-b)[Math.floor(.7*l.length)]).sort((a,b)=>b-a);
+  const rest=said.filter(l=>l.length>=5).map(l=>l.sort((a,b)=>a-b)), most=q=>{const l=rest.map(l=>l[Math.floor(q*l.length)]).sort((a,b)=>b-a);return (l[0]+l[1])/2;};
+  const out=rest.length<2 ? 0 : most(.7)>0 ? most(.7) : most(.5);
   lows.sort((a,b)=>a-b);
-  return [each.length<2 ? 0 : Math.max(0,Math.min(1.8,(each[0]+each[1])/2)),lows.length<12 ? 0 : Math.max(-.5,Math.min(2,lows[lows.length*.6|0]))];
+  return [Math.max(-1.2,Math.min(1.8,out)),lows.length<12 ? 0 : Math.max(-.5,Math.min(2,lows[lows.length*.6|0]))];
 }
 
 /** Bends a joined plain head to the points found beside the face. bust: makeBust's, with a face; cloud: merge's; u: a
@@ -593,9 +594,9 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
   if(haired && views.length && !(ears[0] && ears[1])) {
     const more=shapes.map(s=>ears[s.side] ? [0,0] : flare(views,s,a=>skin(plain[3*(s.from+a)],plain[3*(s.from+a)+1],plain[3*(s.from+a)+2]),u));
     for(const s of shapes) {
-      if(ears[s.side]) continue;const by=Math.max(more[s.side][0],.85*more[1-s.side][0]), down=more[s.side][1]||more[1-s.side][1];
+      if(ears[s.side]) continue;const own=more[s.side][0],other=more[1-s.side][0],by=other>0 ? Math.max(own,.85*other) : own, down=more[s.side][1]||more[1-s.side][1];
       for(let a=0;a<half;a++) s.now[3*a+1]-=down*u*ease(3,-2,(s.e[3*a+1]-s.mid[1])/u);      // where its top is nobody saw
-      if(by<.1) continue;       // a person's ears are much alike
+      if(Math.abs(by)<.1) continue;       // a person's ears are much alike
       const off=Float32Array.from({length:half},(_,a)=>{const d=stand(s.now[3*a],s.now[3*a+1],s.now[3*a+2]);return d<9 ? Math.max(0,d) : 0;}), top=Float32Array.from(off).sort()[Math.floor(.95*half)]||1, way=s.side ? -1 : 1;
       for(let a=0;a<half;a++) s.now[3*a]+=way*by*u*ease(0,.85*top,off[a]);
     }

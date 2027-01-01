@@ -928,6 +928,7 @@ function onward(cams,images,beyond,p,levels,fine) {
 // ---- ears, jaw and neck -----------------------------------------------------------------------------------------------------
 // The level matched, the largest step in centimetres, how stiff, in each round.
 const EAR=1e-4;  // an ear is thin and folded: moved corner by corner it tears, so it goes along as it is
+const FADE=30,BROAD=6;  // rounds of evening out with the neighbours: how the movement ends, and what of it is kept
 const BESIDE=[[2,.45,3],[1,.25,3],[1,.15,2.5]];
 /** The surface beside the face, once it is roughly in place, moved to where the views agree best, as the face was: flat `positions` (which are
  * left as they are), `triangles`, `first`: the first corner that is an ear's, `free` (0 to 1: how far each corner may go by what is found), u: a centimetre. views: [{cam,picture,mask,fine}] as hair.js has them.
@@ -959,7 +960,13 @@ export function refineBeside({positions,triangles,free,first},views,u,kernel=nul
       // Towards what it was, so that what no view shows goes along with what is beside it.
       p=follow(p,rest,normal,offset,weight,ring,stiff,.05*u*2**level,40,3);
     }
-    for(let i=0;i<n;i++) if(!free[i]) for(let k=0;k<3;k++) p[3*i+k]=positions[3*i+k];
+    // What was found is taken as broad forms only, each place by how surely it was seen, and fades out towards where nothing may move: beside the
+    // face a single wrong match is a bump in its outline, and the end of what was looked at a step.
+    const blur=(v,k,times)=>{for(let t=0;t<times;t++) {const o=v.slice();for(let i=0;i<n;i++) {if(i>=first) continue;for(let c=0;c<k;c++) {let s=0;for(let a=ring.start[i];a<ring.start[i+1];a++) s+=ring.weight[a]*o[k*ring.index[a]+c];v[k*i+c]=.4*o[k*i+c]+.6*s;}}}return v;};
+    const inside=blur(Float32Array.from({length:n},(_,i)=>i<first && free[i]>.5 ? 1 : 0),1,FADE), moved=new Float32Array(4*n);
+    for(let i=0;i<first;i++) {const w=free[i] ? sure[i]**2 : 0;for(let k=0;k<3;k++) moved[4*i+k]=w*(p[3*i+k]-rest[3*i+k]);moved[4*i+3]=w;}
+    blur(moved,4,BROAD);
+    for(let i=0;i<n;i++) {const t=i<first && free[i] ? Math.min(1,free[i])*Math.max(0,2*inside[i]-1)/(moved[4*i+3]+.02) : 0;for(let k=0;k<3;k++) p[3*i+k]=rest[3*i+k]+t*moved[4*i+k];}
     unfold(p,rest,triangles,ring,i=>!free[i]);
     return {positions:Float32Array.from(p),sure};
   } finally {K=null;}

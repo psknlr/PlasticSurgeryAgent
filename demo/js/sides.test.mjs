@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {asMeasured,fitHead,head,headNote,makeBust,wholeHead} from "../../web/facefit/head.js";
 import {measureSides,colourSides,agree,throat} from "../../web/facefit/sides.js";
+import {refineBeside} from "../../web/facefit/photometric.js";
 import {layout,paintSkin} from "../../web/facefit/side_skin.js";
 import {depthMap,facing,lens} from "../../web/facefit/hair.js";
 import {denseSurface} from "../../web/facefit/shape.js";
@@ -85,6 +86,14 @@ test("the line down the throat is drawn to its outline in the views from the sid
   assert.ok(share>.3 && far(near)>.3 && far(a.positions)<.12,`${share}: ${far(near)} -> ${far(a.positions)}`);
   for(let i=0;i<n;i++) if(!free[i]) assert.equal(a.positions[3*i+2],near[3*i+2]);
   const b=start();assert.equal(throat(b,face,turn.filter(([y])=>Math.abs(y)<60).map(v=>look(...v)),warp.size),0);assert.deepEqual(b.positions,near);
+});
+
+test("what matching moves beside the face it moves in broad forms, and leaves no step where it ends",()=>{
+  const n=plain.positions.length/3, all=plain.all, near=Float64Array.from(real,(v,i)=>v+.2*(plain.positions[i]-v)), free=Float32Array.from({length:n},(_,i)=>i<first && !plain.under[i] && p[3*i+1]<-8 ? 1 : 0);
+  const {positions}=refineBeside({positions:near,triangles:all,free,first},turn.map(a=>look(...a)),warp.size), way=i=>[0,1,2].map(k=>positions[3*i+k]-near[3*i+k]);
+  let step=0,most=0,ends=0;
+  for(let q=0;q<all.length;q+=3) for(let e=0;e<3;e++) {const i=all[q+e],j=all[q+(e+1)%3];if(i>=first || j>=first) continue;const a=way(i),b=way(j);most=Math.max(most,Math.hypot(...a));const d=Math.hypot(...a.map((v,k)=>v-b[k]));step=Math.max(step,d);if(free[i]!==free[j]) ends=Math.max(ends,d);}
+  assert.ok(most>.06,String(most));assert.ok(step<.07 && ends<.04,`${step}, ${ends} where it ends`);
 });
 
 test("the skin beside the face is painted with the marks the pictures show, and its picture folds round the head without a gap",()=>{

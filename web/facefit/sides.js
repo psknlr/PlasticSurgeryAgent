@@ -542,6 +542,12 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
     if(!ears[s.side] && rim.hidden>.33) {if(lost) s.now.set(now);continue;}      // of an ear partly under hair, the rest says where it is, not how large
     s.now.set(now);s.B=B;ears[s.side]=true;for(let a=0;a<half;a++) seen[s.from+a]=Math.max(seen[s.from+a],.8);
   }
+  // A person's ears stand out much alike. One that does so far more than the other took what is behind it for its rim: it is drawn to the other.
+  if(ears[0] && ears[1] && shapes.every(s=>s.B)) {
+    const far=shapes.map(({now})=>{const l=[];for(let a=0;a<half;a+=3) {const k=toSkin(now[3*a],now[3*a+1],now[3*a+2],4);if(k>=0) l.push(((now[3*a]-p[3*k])*skinN[3*k]+(now[3*a+1]-p[3*k+1])*skinN[3*k+1]+(now[3*a+2]-p[3*k+2])*skinN[3*k+2])/u);}l.sort((a,b)=>a-b);return l[Math.floor(.95*l.length)] ?? 0;});
+    const i=far[0]>far[1] ? 0 : 1, by=.9*ease(.45,.85,far[i]-far[1-i]), s=shapes[i], o=shapes[1-i].B.map((v,k)=>(k<M)!==(k%M===0) ? -v : v);
+    if(by>0) {for(let k=0;k<s.B.length;k++) s.B[k]+=by*(o[k]-s.B[k]);bent(s.e,s.mid,s.B,u,s.now);}
+  }
   // Now that the ears have their place, the skin close to them is looked at as well.
   const bits=[];for(const s of shapes) for(let a=0;a<half;a++) bits.push(s.now[3*a],s.now[3*a+1],s.now[3*a+2]);
   const toEars=finder(bits,Array.from({length:bits.length/3},(_,i)=>i).filter(a=>{const i=first+a;return skin(plain[3*i],plain[3*i+1],plain[3*i+2])>.12;}),.6*u);

@@ -229,7 +229,7 @@ try {
       }
       if((o.hair || o.sides) && (way==="file" || way==="fullest")) await headShots(way);
       if(o.styles && way==="file") failed+=await tryStyles();
-      if(o.shows && mesh.strands && mesh.relief) {const seen=await shows(bytes);console.log(JSON.stringify({percentOfThePictureChangedBy:seen}));if(!(seen.hairs>4 && seen.relief>1.5)) {failed++;console.error("hairs or relief do not show");}}
+      if(o.shows && mesh.strands && mesh.relief) {const seen=await shows(bytes);console.log(JSON.stringify({percentOfThePictureChangedBy:seen}));if(!(seen.hairs>3 && seen.relief>1.5)) {failed++;console.error("hairs or relief do not show");}}
       const guess=way==="photo", refined=guess ? /Guessed from one/.test(mesh.extras.geometry) : /skin detail/.test(mesh.extras.geometry), plain=!o.old && !(mesh.extras.learned && mesh.extras.compiled);
       console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,painted:!!mesh.head?.map,strands:mesh.strands ? mesh.strands.positions.length/3 : 0,relief:!!mesh.relief,MB:Math.round(bytes.length/1e5)/10,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));

@@ -8,7 +8,7 @@
 import {startKernel} from "./kernel.js?v=side1";
 import {unpack} from "./compact.js?v=side1";
 import {laid,likeliest} from "./prior.js?v=side1";
-import {follow,hierarchy,neighbours,refineTo,vertexNormals} from "./surface.js?v=side1";
+import {follow,hierarchy,neighbours,refineTo,unfold,vertexNormals} from "./surface.js?v=side1";
 
 const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
 let K=null;                                             // the kernel of the face being refined, if there is one
@@ -942,6 +942,7 @@ export function refineBeside({positions,triangles,free,first},views,u,kernel=nul
       p=follow(p,rest,normal,offset,weight,ring,stiff,.05*u*2**level,40,3);
     }
     for(let i=0;i<n;i++) if(!free[i]) for(let k=0;k<3;k++) p[3*i+k]=positions[3*i+k];
+    unfold(p,rest,triangles,ring,i=>!free[i]);
     return {positions:Float32Array.from(p),sure};
   } finally {K=null;}
 }
@@ -974,6 +975,8 @@ async function refine(cage,control,images,progress,prior,beyond) {
     if(like && round<3) p=like;
   }
   p=fair(refineTo(levels,p,fine,3),neighbours(levels[3]));
+  // Nostrils, the corners of the mouth and of the eyes are where neighbouring corners may have been moved past each other.
+  unfold(p,rest[3],levels[3].triangles,neighbours(levels[3]));
   // A match gone wrong must not pass for a face: the lens has to be one a camera can have, the surface near the
   // landmarks' own and the landmarks still about where the views show them.
   const {width,height}=cage.cams[0].frame, long=Math.max(width,height), focal=cams[0].f/long, from=rest[3];

@@ -3,7 +3,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {hierarchy,neighbours,refineTo,apply,textureAt,flat,vertexNormals} from "../../web/facefit/surface.js";
+import {hierarchy,neighbours,refineTo,apply,textureAt,flat,vertexNormals,unfold} from "../../web/facefit/surface.js";
 import {fitViews,interpolating,subdivide} from "../../web/facefit/fit_geometry.js";
 import {pyramid,refineFace} from "../../web/facefit/photometric.js";
 import {loadKernel} from "../../web/facefit/kernel.js";
@@ -306,4 +306,15 @@ test("fine slopes come from light that changes as the head turns, marks do not b
   assert.ok(read(true).turns<.12);
   const lid=Math.round((model.uvs[159][1]+model.uvs[145][1])/2*size-.5)*size+Math.round((model.uvs[33][0]+model.uvs[133][0])/2*size-.5);
   assert.equal(good.slopes[2*lid],0);
+});
+
+test("a surface pushed over itself is opened again in the shape it had, and the rest of it does not move",()=>{
+  const size=21, rest=new Float64Array(3*size*size), triangles=[], id=(x,y)=>y*size+x;
+  for(let y=0;y<size;y++) for(let x=0;x<size;x++) {rest.set([x,y,.3*Math.sin(x/3)],3*id(x,y));if(x && y) triangles.push(id(x-1,y-1),id(x,y-1),id(x,y),id(x-1,y-1),id(x,y),id(x-1,y));}
+  const ring=neighbours({triangles:Uint32Array.from(triangles),n:size*size}), p=rest.map((v,k)=>k%3===2 ? v+2 : v);
+  for(const [x,y] of [[10,10],[11,10],[10,11]]) p[3*id(x,y)]-=2.5;          // three corners dragged past their neighbours
+  const before=p.slice();
+  assert.ok(unfold(p,rest,triangles,ring)>0);assert.equal(unfold(p,rest,triangles,ring),0);
+  assert.ok(Math.abs(p[3*id(10,10)]-10)<.9 && Math.abs(p[3*id(10,10)+2]-rest[3*id(10,10)+2]-2)<.05);
+  assert.deepEqual(p.slice(0,30),before.slice(0,30));
 });

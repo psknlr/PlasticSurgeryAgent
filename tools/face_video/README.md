@@ -7,11 +7,12 @@ modules run unchanged; only decoding differs outside a browser.
 |---|---|
 | `render.py` | Renders a 13 s, 1080 × 1920 H.264 video of a turning head (or of a phone moving round one), with highlights, motion blur, exposure drift and sensor noise, and writes the true cameras and surface |
 | `detect.py` | Finds landmarks in every frame, with the model file the page loads |
-| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--live` ends as filming does, `--guide` with the outline as well; `--plain` leaves the compiled loops out |
+| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, `--fullest` for 326, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--live` ends as filming does, `--guide` with the outline as well; `--plain` leaves the compiled loops out |
 | `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
 | `studio.py`, `skin.py` | The same film as close to a real one as this bench gets: 4K, skin with furrows, pores, wrinkles and freckles down to 0.1 mm, tens of thousands of fine hairs, a lit room, an unsteady hand (needs numba) |
 | `score_fine.py` | How much of the skin's fine relief and colour is right, by the size of the detail (0.2 to 6 mm) |
+| `score_profile.py` | From the side: how far the line of the profile is from the true one, part by part, the shape of nose, mouth, cheek, jaw, ears and neck, and the skin and its marks beside the face |
 | `score_strands.py` | The angle between the model's strands and the true ones |
 | `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
 | `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |

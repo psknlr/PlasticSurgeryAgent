@@ -416,7 +416,7 @@ export function tuck(hair,skins,u) {
 /** Keeps the scalp clear of the hair over it, by a quarter of a centimetre where there is room: surfaces that touch show
  * through one another. Moves the head's corners, not the hair's. */
 export function clear(bust,hair,u,room=.25) {
-  const {positions:p,first,drop,under}=bust, {positions:h,normals:up}=hair, plain=head().p, rim=openEdge(h,hair.triangles);
+  const {positions:p,normals:N,first,drop,under}=bust, {positions:h,normals:up}=hair, plain=head().p, rim=openEdge(h,hair.triangles);
   const to=finder(h,Array.from({length:h.length/3},(_,i)=>i),1*u), toRim=finder(h,Array.from({length:h.length/3},(_,i)=>i).filter(i=>rim.has(i)),1*u);let moved=0;
   for(let pass=0;pass<3;pass++) for(let i=0;i<first;i++) {
     if(drop?.[i] || under?.[i] || plain[3*i+1]<along(HAIRLINE,degrees(plain[3*i],plain[3*i+2]))-1.5) continue;
@@ -430,6 +430,8 @@ export function clear(bust,hair,u,room=.25) {
       s+=e;for(let k=0;k<3;k++) {n[k]+=e*up[3*q+k];gap+=e*(h[3*q+k]-p[3*i+k])*up[3*q+k];}
     }
     const l=Math.hypot(...n);if(!(l>.3*s)) continue;
+    // At its lower edge the hair's own surface turns under and in: to keep clear of that would be to come out.
+    if((n[0]*N[3*i]+n[1]*N[3*i+1]+n[2]*N[3*i+2])<.25*l) continue;
     gap/=s;if(gap>=want || gap<-1.6*u) continue;
     for(let k=0;k<3;k++) p[3*i+k]-=(want-gap)*n[k]/l;
     moved++;

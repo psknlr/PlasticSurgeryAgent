@@ -147,7 +147,7 @@ def light(here, big, small, albedo, gloss, Rl, eye_at, ways, power, tint, ambien
 
 
 @jit
-def comb(img, depth, x, y, z, P, tone, colour, Rl, eye_at, ways, power, tint, ambient, W, H, lost):
+def comb(img, depth, x, y, z, P, tone, colour, Rl, eye_at, ways, power, tint, ambient, W, H, lost, gloss):
     """Strands as lines a pixel wide, the nearest one winning. Kajiya and Kay's shading with a second, tinted highlight."""
     cell = max(4, W // 220)
     near = np.full((H // cell + 2, W // cell + 2), 1e9, np.float32)
@@ -185,7 +185,7 @@ def comb(img, depth, x, y, z, P, tone, colour, Rl, eye_at, ways, power, tint, am
                 th = (a0 * h0 + a1 * h1 + a2 * h2) * s
                 p1, p2 = max(0., 1 - (th - .08) ** 2) ** 60, max(0., 1 - (th + .12) ** 2) ** 22
                 for c in range(3):
-                    r[c] += part * tint[w, c] * (diffuse + .055 * p1 / (colour[c] + .02) + .9 * p2)
+                    r[c] += part * tint[w, c] * (diffuse + gloss * .055 * p1 / (colour[c] + .02) + .9 * p2)
             for c in range(3):
                 r[c] = 1.5 * colour[c] * r[c] * tone[i] * (.65 + .35 * along)
             steps = max(1, int(np.ceil(max(abs(x1 - x0), abs(y1 - y0)))))
@@ -260,13 +260,18 @@ def rig(kind):
         "side": ([((-.88, -.25, -.40), .95, cool), ((.80, -.35, .42), .75, warm)], .26, .10),
         # A sitting room in the evening: a window to one side, a ceiling lamp, a standing lamp behind, the phone's own glow.
         "room": ([((.80, -.22, -.55), .60, cool), ((-.15, -.95, -.25), .42, warm), ((-.85, -.30, .30), .40, warm), ((0, .1, -1), .10, cool)], .30, .12),
+        # Right above; a bright window behind; an office's cold tubes; bulbs in the evening.
+        "top": ([((-.10, -.98, -.18), 1.15, white), ((.1, -.2, -.97), .22, white)], .26, .12),
+        "window": ([((.35, -.30, .88), 1.5, cool), ((-.60, -.35, .72), .9, cool), ((0, -.1, -1), .30, white)], .34, .14),
+        "cool": ([((-.35, -.85, -.40), .75, (1.35, 1.03, .78)), ((.55, -.55, -.62), .40, (1.35, 1.03, .78))], .34, .16),
+        "warm": ([((.45, -.80, -.40), .80, (.50, .86, 1.30)), ((-.80, -.30, -.50), .35, (.50, .86, 1.30))], .30, .10),
     }
     lamps, even, sky = sets[kind]
     ways = np.array([np.array(w, float) / np.linalg.norm(w) for w, _, _ in lamps])
     return ways, np.array([p for _, p, _ in lamps]), np.array([c for _, _, c in lamps], float), even * np.array([1.02, 1, .98]), sky * np.array([1.08, 1, .92])
 
 
-def room(rng, W, H, busy):
+def room(rng, W, H, busy, bright=False):
     """What is behind the head, out of focus: a wall, a window, shelves, a plant, lights. `busy` keeps its edges hard."""
     k = 4
     w, h = W // k, H // k
@@ -277,6 +282,10 @@ def room(rng, W, H, busy):
         img[b:b + q, a:a + p] = rng.uniform(.04, .75) * (1 + rng.normal(0, .18, 3))
     for _ in range(16):
         cv2.circle(img, tuple(int(v) for v in rng.integers([0, 0], [w, h])), int(rng.integers(6, 40)), tuple(float(v) for v in rng.uniform(.05, 1.3, 3)), -1)
+    if bright:
+        img *= .8
+        img[:int(.8 * h), int(.08 * w):int(.92 * w)] = np.array([1.5, 1.42, 1.3]) * rng.uniform(.85, 1.1)
+        for x in (.36, .64): img[:int(.8 * h), int(x * w):int((x + .02) * w)] = .15
     a = int(rng.integers(0, w // 2))
     img[h // 12:h // 3, a:a + w // 4] = [1.25, 1.2, 1.1]
     if not busy:
@@ -327,7 +336,7 @@ def setup(a, W, H, focal):
     det = np.where(abs(det) < 1e-12, 1e-12, det)[:, None]
     S.update(a=a, W=W, H=H, V=V, F=F, uv=uv, tip=tip, N=N, tone=tone, Tu=(e1 * d2[:, 1:] - e2 * d1[:, 1:]) / det, Tv=(e2 * d1[:, :1] - e1 * d2[:, :1]) / det,
              colour=colour, bump=up(tex("Infinite-Level_02_Tangent_SmoothUV.jpg")[..., ::-1] * 2 - 1, 2048), spec=up(tex("Map-SPEC.jpg")[..., :1], 2048).reshape(2048, 2048, 1),
-             fine=fine, tones=tones, relief=m["relief"], wall=room(rng, W, H, a.clutter), cam=Camera(W, H, focal, W / 2 + 8, H / 2 - 14), rig=rig(a.light),
+             fine=fine, tones=tones, relief=m["relief"], wall=room(rng, W, H, a.clutter, a.light == "window"), cam=Camera(W, H, focal, W / 2 + 8, H / 2 - 14), rig=rig(a.light),
              maps=isp.distort_maps(W, H, focal, W / 2 + 8, H / 2 - 14, a.k1), noise=np.random.default_rng(a.seed).normal(0, 1, (H + 512, W + 512, 3)).astype(np.float32), hair=None)
     if a.hair:
         P = strands.grow(a.hair, V, F, N, tip, a.seed)
@@ -358,7 +367,7 @@ def frame(job):
         albedo[on] = base.thin_brows(albedo[on], d[on], a.brows, s["tone"])
     if a.eyes:
         on = np.flatnonzero((np.abs(np.abs(d[:, 0]) - base.EYE[0]) < 17) & (np.abs(d[:, 1] - base.EYE[1]) < 11) & (d[:, 2] > -60))
-        albedo[on] = base.paint_eyes(albedo[on], d[on], *base.eyes_at(k, a.fps, a.seed))
+        albedo[on] = base.paint_eyes(albedo[on], d[on], *base.eyes_at(k, a.fps, a.seed), iris=[float(v) for v in a.iris.split(",")], lids=a.lids)
     ways, power, tint, ambient, sky = s["rig"]
     Rl = R if a.motion == "turn" else np.diag([1., -1, -1])      # room light: fixed to the phone, or to the head
     lost, hidden = np.zeros(len(here), np.float32), None
@@ -383,7 +392,8 @@ def frame(job):
     if s["hair"]:
         P, shade, colour = s["hair"]
         xy, z = cam.project(R, t, P.reshape(-1, 3))
-        comb(img, depth, xy[:, 0].reshape(P.shape[:2]), xy[:, 1].reshape(P.shape[:2]), z.reshape(P.shape[:2]), P, shade, colour, Rl, C, ways, power, tint, ambient, W, H, hidden)
+        skinned = depth.copy() if a.bare else None
+        comb(img, depth, xy[:, 0].reshape(P.shape[:2]), xy[:, 1].reshape(P.shape[:2]), z.reshape(P.shape[:2]), P, shade, colour, Rl, C, ways, power, tint, ambient, W, H, hidden, 0. if a.bare else a.gloss)
     rng, scale = np.random.default_rng(a.seed * 100003 + k), W / 1080
     img = cv2.remap(img, *s["maps"], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
     img = cv2.GaussianBlur(img, (0, 0), .7 if scale < 1.5 else .85)
@@ -393,7 +403,20 @@ def frame(job):
     # A pixel a quarter the size catches a quarter of the light: twice the grain.
     x, y = rng.integers(0, 512, 2)
     gain = 2 ** (.10 * np.sin(k * 15 / a.fps / 17 + a.seed)) * (1 + .012 * np.sin(k * 15 / a.fps / 23 + np.arange(3)))
+    if a.phone:
+        small = cv2.resize(img, (54, 96), interpolation=cv2.INTER_AREA)
+        glare = cv2.GaussianBlur(small, (0, 0), 14) * .7 + small.mean((0, 1)) * .3
+        img += (0 if a.bare else a.phone) * .030 * cv2.resize(glare, (W, H), interpolation=cv2.INTER_LINEAR)
+        on = tri[::8, ::8] >= 0
+        face = np.median(img[::8, ::8][on].mean(1)) if on.any() else .3
+        img *= np.float32((.30 / max(face, .02)) ** (.8 * a.phone))
+        img = img / (1 + .18 * a.phone * img) * (1 + .18 * a.phone)
+        grey = img.mean(2, keepdims=True) + 1e-4
+        img *= (1 + (0 if a.bare else .55 * a.phone) * np.exp(-grey / .05)).astype(np.float32)
+    if a.bare and s["hair"]:
+        img[cv2.erode((depth < skinned).astype(np.uint8), np.ones((5, 5), np.uint8)) == 0] = (0, 1, 0)
     develop(img, s["noise"][y:y + H, x:x + W], gain.astype(np.float32), np.float32(a.dim * scale), STEPS)
+    img = img + np.float32(.8 * a.phone) * (img - cv2.GaussianBlur(img, (0, 0), 1.6)) if a.phone else img
     return sharpened(img, cv2.GaussianBlur(img, (0, 0), 1.2)).tobytes()
 
 
@@ -431,7 +454,12 @@ def main():
     p.add_argument("--tall", type=int, default=3840)
     p.add_argument("--hair", choices=strands.STYLES)
     p.add_argument("--dye", help="hair colour as linear B,G,R")
-    p.add_argument("--light", choices=("soft", "hard", "side", "room"), default="room")
+    p.add_argument("--light", choices=("soft", "hard", "side", "room", "top", "window", "cool", "warm"), default="room")
+    p.add_argument("--iris", default=".035,.06,.11", help="blue, green, red, linear")
+    p.add_argument("--lids", choices=["plain", "single", "double"], default="plain")
+    p.add_argument("--bare", action="store_true", help="the hair alone on green, without shine or veil: the colour it ought to come out in")
+    p.add_argument("--gloss", type=float, default=1, help="how much the hair shines in the lamp's own colour; healthy straight black hair: about 4")
+    p.add_argument("--phone", type=float, default=0, help="how much a phone makes of the picture: glare from what is bright, exposure for the face, lifted shadows, hard sharpening")
     p.add_argument("--brows", choices=("scan", "light", "thin"), default="scan")
     p.add_argument("--shine", type=float, default=1)
     p.add_argument("--age", type=float, default=1, help="how deep the wrinkles are")

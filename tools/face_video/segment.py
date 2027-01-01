@@ -26,6 +26,17 @@ def window(face, w, h, tall=420):               # web/facefit/hair.js, headWindo
     return x0, y0, x1, y1, min(1, tall / (y1 - y0))
 
 
+def soften(im):
+    return cv2.blur(cv2.blur(im, (7, 7)), (7, 7))
+
+
+def stranded(rgb, calm):                            # hair_mask.js, stranded
+    light = lambda a: a.astype(np.float32) @ np.float32([.3, .59, .11])
+    e = np.minimum(1, soften(soften(np.minimum(255, 400 * abs(light(rgb) - light(calm)) / (light(calm) + 12)))) / 400 - .030).clip(0) / .022
+    e = e.clip(0, 1)
+    return e * e * (3 - 2 * e)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("dir", type=Path)
@@ -47,9 +58,14 @@ def main() -> None:
             size = int((x1 - x0) * s), int((y1 - y0) * s)
             rgb = cv2.cvtColor(cv2.resize(im[y0:y1, x0:x1], size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
             t = time.perf_counter()
-            r = task.segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb)))
+            ask = lambda im: np.asarray(task.segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(im))).confidence_masks[-1].numpy_view()).reshape(size[1], size[0]).copy()
+            calm = soften(rgb)                                       # as hair_mask.js asks it
+            mask, soft = ask(rgb), ask(calm)
+            mask += stranded(rgb, calm) * np.maximum(0, soft - mask)
+            _, spot = cv2.connectedComponents((mask < .5).astype(np.uint8), connectivity=4)
+            closed = (spot == 0) | ~np.isin(spot, np.unique(spot[(soft < .35) & (spot > 0)]))             # hair_mask.js, filled
+            mask[closed] = np.maximum(mask, soft)[closed]
             spent.append(time.perf_counter() - t)
-            mask = np.asarray(r.confidence_masks[-1].numpy_view()).reshape(size[1], size[0])
             out.write(np.dstack([rgb, np.clip(mask * 255 + .5, 0, 255).astype(np.uint8)]).tobytes())
             rows.append({"at": at, "width": size[0], "height": size[1], "x0": x0, "y0": y0, "scale": s})
             at += 4 * size[0] * size[1]

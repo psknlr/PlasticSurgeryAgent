@@ -37,6 +37,51 @@ aside, and `--below DEGREES` keeps the camera under the face, so that no picture
 `--light side` puts a window beside the head and a lamp behind it, `--shine 3` makes the skin oily enough to clip to
 white, and `--brows light|thin` gives fairer or thinner eyebrows.
 
+## Hair of every colour, and the front view, 1 January 2027
+
+Black hair came out charcoal or silver-gray, and dark yellow hair drab. Two causes:
+
+- **Haze and shine were painted as colour.** A phone's lens lays a veil of light over the picture and lifts its shadows, and smooth hair mirrors the
+  light. The mean of all that was painted. Now each view's veil is estimated from its darkest hair, the shine is taken off by what it is, colourless,
+  and a place gets what is left (`hair_paint.js`).
+- **Sharp film hid the hair.** The model that finds hair was trained on softer pictures. In sharp film it missed most of gray and fair hair, and one gray
+  head came out bald. It is asked a second time on a softened picture, and what only that one calls hair must show strands or lie within hair (`hair_mask.js`).
+
+`studio.py` takes `--light top|window|cool|warm`, `--phone` (how strongly a phone treats the picture), `--gloss`, `--iris`, `--lids plain|single|double` and
+the styles `coily`, `waves` and `fine`. `--bare` renders the hair alone without shine or veil: that is the true colour below. Differences
+in CIE Lab: `dL` is lightness, above 0 too light; `dC` is colour.
+
+| Hair | Light | before, dL / dC | now, dL / dC |
+|---|---|---|---|
+| **not tuned on** | | | |
+| H1 black, glossy, bob * | cool | +13.1 / 1.2 | +5.0 / 1.1 |
+| H2 black, coily | lamp above | +9.3 / 1.2 | +1.6 / 1.2 |
+| H3 dark yellow, waves | window behind | -3.2 / 7.3 | -1.6 / 2.8 |
+| H4 gray, fine | warm | -1.2 / 1.2 | +0.5 / 1.1 |
+| H5 near black, very short | room | +10.3 / 0.4 | +9.4 / 0.3 |
+| **tuned on** | | | |
+| c0 black | lamp above | +9.5 / 1.1 | +3.8 / 1.6 |
+| c1 black, glossy | lamp above | +10.8 / 1.4 | +1.7 / 1.6 |
+| c2 black | window behind | +15.3 / 1.1 | +6.5 / 0.6 |
+| c3 dark yellow | window behind | -4.0 / 8.9 | -1.3 / 4.0 |
+| c4 dark blond | cool | +3.3 / 4.9 | -1.1 / 3.3 |
+| c5 gray | lamp above | no hair | -1.0 / 1.2 |
+| c6 black, curls | room | +10.1 / 1.5 | +6.2 / 2.5 |
+
+\* `H1` was new when first measured, but its broken hair and crumpled ear led to two corrections. Very short near-black hair stays too light: it has
+no deep gaps from which to tell haze from hair.
+
+**Detail.** The picture of the hair is up to twice as fine and nearly every place comes from one view, so strands stay sharp and a parting shows
+skin. Where no view looked, filmed curls are carried on. `hairline.js` paints the film on the forehead beside the hair, single hairs
+included; that is a second picture, shown under the person's own hair only, so that another hairstyle gets a clean forehead. In 4K the picture of the face is 1536 pixels wide on a computer, which clears the edges of pupils and highlights; lashes and the iris were already at the
+limit of the film, so eyes gain little else.
+
+**Ears half under hair** are an estimate. How far they stand out is now read from the front views (`sides.js`, `flare`). Mean error over both ears in
+millimetres, live and new: on the four heads it was tuned on 7.1 and 5.0; on `H1` to `H4` 5.1 and 5.5 (3.9 and 3.9, 3.0 and 2.6, 7.9 and 8.6, 5.5 and 7.1). So on new heads it is no gain
+on average. Ears in full view stay at 1 to 2 mm (`H5`: 1.7 and 1.6).
+
+All of this is rendered hair on shapes made from one scanned head, with other skin, lids and irises. No real person, and no real variety of faces, has been measured.
+
 ## Seen from the side, and 326 photographs, 1 January 2027
 
 The detector of faces loses a turning head about 70 degrees from the front. Until now the film ended there for the page, so it

@@ -1,16 +1,17 @@
 // One face from its views: the landmark fit, then the photographs' own evidence, then the texture. No canvas, no
 // network and no page: the same function runs in a worker, on the page and in Node.
-import {fitWithPrior,interpolating} from "./fit_geometry.js?v=side1";
-import {denseSurface,experiment} from "./shape.js?v=side1";
-import {refineFace} from "./photometric.js?v=side1";
-import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=side1";
-import {fromOne} from "./prior.js?v=side1";
-import {lookedAt,lookOf} from "./relief.js?v=side1";
-import {growHair,hairless} from "./hair.js?v=side1";
-import {wholeHead} from "./head.js?v=side1";
-import {measureSides,colourSides} from "./sides.js?v=side1";
-import {paintSkin} from "./side_skin.js?v=side1";
-import {unpack} from "./compact.js?v=side1";
+import {fitWithPrior,interpolating} from "./fit_geometry.js?v=front1";
+import {denseSurface,experiment} from "./shape.js?v=front1";
+import {refineFace} from "./photometric.js?v=front1";
+import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=front1";
+import {fromOne} from "./prior.js?v=front1";
+import {lookedAt,lookOf} from "./relief.js?v=front1";
+import {growHair,hairless,plainSkin} from "./hair.js?v=front1";
+import {hairline} from "./hairline.js?v=front1";
+import {wholeHead} from "./head.js?v=front1";
+import {measureSides,colourSides} from "./sides.js?v=front1";
+import {paintSkin} from "./side_skin.js?v=front1";
+import {unpack} from "./compact.js?v=front1";
 
 const threes=t=>Array.from({length:t.length/3},(_,i)=>[t[3*i],t[3*i+1],t[3*i+2]]);
 // One photograph: the template's mesh, moved to where the statistics put this face.
@@ -69,6 +70,12 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   }
   const heads=[...frames,...beyond].filter(f=>f.head), near=heads.filter(f=>f.landmarks);
   if(near.length && hairless(near.map(f=>f.head.mask))) for(const f of heads) f.head={...f.head,mask:new Uint8Array(f.head.mask.length)};
+  // A cheek in deep shadow is no hair, though one picture alone can look like it.
+  else if(refined && frames.some(f=>f.head)) try {
+    const cams=refined.cams.filter(c=>c.frame.head), mid=hierarchy(cage.triangles)[2];
+    if(cams.length>=12) plainSkin({positions:refined.positions.slice(0,3*mid.n),triangles:mid.triangles},cams.map(cam=>({cam,yaw:cam.angle,pitch:cam.pitch,...cam.frame.head})))
+      .forEach(({mask,plain},k)=>{cams[k].frame.head={...cams[k].frame.head,mask,plain};});
+  } catch { /* The masks as they are. */ }
   // The colours need nothing of the hair nor it of them: with a helper to hand they are made side by side.
   let painting=null;
   if(aside && refined && frames.some(f=>f.head)) await new Promise(go=>{painting=aside(skin,size,go);painting.then(go,go);});
@@ -86,6 +93,8 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
     catch { /* The face stands without it. */ }
     stats.hair=hair?.stats ?? null;
   }
+  // What lies beside the hair is read with the masks the views agreed on.
+  if(hair) {beside=beside.map((v,k)=>({...v,mask:hair.masks[k]}));delete hair.masks;}
   times.hair=clock()-t;t=clock();
   if(painting) {look=await painting;times.texture+=clock()-t;t=clock();}
   const {texture}=look;stats.relief=look.relief ? {turns:look.relief.turns} : null;
@@ -93,8 +102,13 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   for(const v of beside) if(v.fine) v.fine=unpack(v.fine);
   progress("正在测量耳朵和颈部…");
   // Ears and neck as the views show them, on a stand-in for the rest: the face stands without it.
+  const surface={positions:flat(dense.positions),uvs:flat(dense.uvs),triangles:flat(dense.triangles)};let film=null;
+  if(hair) try {film=hairline(hair,beside,surface,texture);} catch { /* The edge of the hair stays as it is drawn. */ }
   try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),
-    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside)});} catch {head=null;}
+    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside),film});} catch {head=null;}
+  // The face's picture stays clean, for other hair or none. Under their own, the forehead is shown as it was filmed: a second picture.
+  let dressed=null;
+  if(film) try {dressed={...texture,pixels:texture.pixels.slice()};if(!film(dressed,surface)) dressed=null;} catch {dressed=null;}
   stats.head=head?.measured ?? null;
   times.head=clock()-t;t=clock();
   if(hair) try {hair.strands=await hair.strands;} catch {hair.strands=null;}
@@ -105,5 +119,5 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   }
   times.controls=clock()-t;
   stats.milliseconds={...times,total:clock()-start};
-  return {dense,texture,relief:look.relief,hair,head,stats};
+  return {dense,texture,dressed,relief:look.relief,hair,head,stats};
 }

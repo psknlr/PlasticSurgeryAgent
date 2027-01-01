@@ -18,14 +18,18 @@ STYLES = {
     "bob": dict(length=185, lift=.55, fall=.30, comb=.45, curl=.05, count=30000, color=(.020, .042, .085)),
     "long": dict(length=330, lift=.45, fall=.32, comb=.45, curl=.06, count=24000, color=(.055, .12, .22)),
     "curly": dict(length=95, lift=1.2, fall=.03, comb=.05, curl=.75, count=36000, color=(.008, .010, .016)),
+    # Coils as tight as a pencil standing off the head; long waves; fine fair hair with skin between it and a high hairline.
+    "coily": dict(length=62, lift=1.5, fall=0, comb=.02, curl=1.5, wind=1.7, room=34, count=60000, color=(.006, .007, .010)),
+    "waves": dict(length=300, lift=.5, fall=.30, comb=.45, curl=.10, wind=9, room=20, count=26000, color=(.018, .036, .072)),
+    "fine": dict(length=70, lift=.6, fall=.10, comb=.6, curl=.04, room=5, count=11000, high=14, color=(.13, .27, .42)),
 }
 STEP = 1.6
 
 
-def scalp(d):
+def scalp(d, high=0):
     """Where hair grows, from positions relative to the nose tip."""
     x, y, z = np.abs(d[:, 0]), d[:, 1], d[:, 2]
-    top = y > 80 - .10 * np.maximum(0, x - 25)
+    top = y > 80 + high * (1 + .9 * (x > 18) * (x < 52)) * (z > -95) - .10 * np.maximum(0, x - 25)
     side = (y > 18) & (z < -100) | (y > 48) & (z < -82)
     back = (y > -48) & (z < -148)
     ear = (x > 77) & (y < 46) & (z > -150)
@@ -36,7 +40,7 @@ def grow(style, V, F, N, tip, seed=0):
     """Strands as (count, samples, 3) positions in the scan's millimetres."""
     s, rng = STYLES[style], np.random.default_rng(seed + 77)
     c = V[F].mean(1) - tip
-    on = scalp(c)
+    on = scalp(c, s.get("high", 0))
     if style == "crop":                                      # cut round the ears, which stay bare
         on &= ~((np.abs(c[:, 0]) > 62) & (c[:, 1] < 62) & (c[:, 2] > -168))
     on = np.flatnonzero(on)
@@ -47,7 +51,7 @@ def grow(style, V, F, N, tip, seed=0):
     n /= np.linalg.norm(n, axis=1, keepdims=True)
     tree = cKDTree(V)
     side = np.sign(p[:, 0] - tip[0] + rng.normal(0, 3, len(p)))[:, None]
-    away = side * [.8, 0, 0] + [0, 0, -.9] if style in ("bob", "long") else np.tile([0., .25, -.9], (len(p), 1))
+    away = side * [.8, 0, 0] + [0, 0, -.9] if style in ("bob", "long", "waves") else np.tile([0., .25, -.9], (len(p), 1))
     if style == "fringe":                                    # the front is combed down over the forehead, to the brows
         front = (p[:, 2] - tip[2] > -100) & (np.abs(p[:, 0] - tip[0]) < 62)
         away = np.where(front[:, None], [0., -.45, .75], away)
@@ -57,12 +61,12 @@ def grow(style, V, F, N, tip, seed=0):
     turn /= np.linalg.norm(turn, axis=1, keepdims=True)
     way = s["lift"] * n + s["comb"] * away
     way /= np.linalg.norm(way, axis=1, keepdims=True)
-    room = 2 + rng.uniform(0, 1, len(p)) ** .6 * {"crop": 4, "short": 10, "fringe": 7, "bob": 20, "long": 17, "curly": 40}[style]
+    room = 2 + rng.uniform(0, 1, len(p)) ** .6 * {"crop": 4, "short": 10, "fringe": 7, "bob": 20, "long": 17, "curly": 40}.get(style, s.get("room"))
     out = [p]
     for k in range(1, steps):
         t = k / steps
         lift = max(0, 1 - 3 * t) * .10 * s["lift"] * n
-        wave = s["curl"] * np.cross(turn, way) * np.sin(k * STEP / 5 + phase)[:, None]
+        wave = s["curl"] * np.cross(turn, way) * np.sin(k * STEP / s.get("wind", 5) + phase)[:, None]
         # Nothing falls over the face: what is in front of the ears is swept behind them.
         front = np.clip((p[:, 2] - tip[2] + 105) / 40, 0, 1) * (p[:, 1] - tip[1] < 88)
         lift = lift - (.30 * front * (s["fall"] > .1))[:, None] * [0, 0, 1]

@@ -1,8 +1,8 @@
 // "视频建模": one take, or one file, becomes a model without choosing or approving single photographs.
-import {cameraDenied,openCamera,release} from "./camera.js?v=side1";
-import {phrases} from "./voice.js?v=side1";
-import {aimFor,correction,createGuide} from "./guide.js?v=side1";
-import {DENSE,FAST,FINEST,FULLEST,LEAST} from "./sweep.js?v=side1";
+import {cameraDenied,openCamera,release} from "./camera.js?v=front1";
+import {phrases} from "./voice.js?v=front1";
+import {aimFor,correction,createGuide} from "./guide.js?v=front1";
+import {DENSE,FAST,FINEST,FULLEST,LEAST} from "./sweep.js?v=front1";
 
 // Four times the pixels of full HD where the camera has them: skin and single hairs are finer than HD shows. A camera without them gives what it
 // has, and one whose pictures take this device too long is asked for the smaller ones.
@@ -47,7 +47,7 @@ export function advice(state,facing) {
 const ARROW={right:180,left:0,low:-90,high:90};
 
 const loadTools=async()=>{
-  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=side1"),import("./video.js?v=side1"),import("./fit.js?v=side1")]);
+  const [{createEstimator},video,{buildFace}]=await Promise.all([import("./pose.js?v=front1"),import("./video.js?v=front1"),import("./fit.js?v=front1")]);
   return {estimator:await createEstimator({moving:true}),video,buildFace};
 };
 

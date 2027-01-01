@@ -36,6 +36,7 @@ export function parseTwinGlb(buf) {
     confidence: read(at._CONFIDENCE), provenance: read(at._PROVENANCE), region: read(at._REGION),
     albedo: image(pbr.baseColorTexture), orm: image(pbr.metallicRoughnessTexture),
     relief: image(mat.normalTexture),
+    dressed: json.meshes[0].extras?.dressed ? image({ index: json.meshes[0].extras.dressed }) : null,      // the face under its own hair
     ior: mat.extensions?.KHR_materials_ior?.ior ?? 1.5, extras: json.extras || {},
   };
   const n = mesh.positions.length / 3;

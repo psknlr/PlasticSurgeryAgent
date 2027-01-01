@@ -157,3 +157,28 @@ test("matching along eight ways with two rows in hand gives, bit for bit, what w
     assert.deepEqual(agree(job),whole(job));
   }
 });
+
+test("an ear half under hair: from the front its lobe says how far it stands out and how low it ends",async()=>{
+  const {flare}=await import("../../web/facefit/sides.js");
+  // The guessed ear, a flat oval beside the head at x 7 to 8; in the pictures it reaches .8 further and .6 lower, and hair is all round it and over its top.
+  const now=[];for(let a=0;a<40;a++) for(let r=0;r<=8;r++) now.push(7.5+.5*r/8*Math.cos(a*Math.PI/20),1+3*r/8*Math.sin(a*Math.PI/20),-5.6);
+  const W=400,H=400,F=600,far=60, mid=[7.5,1,-5.6], views=[-9,-6,-3,0,3,6,9,12].map(yaw=>{
+    const a=yaw*Math.PI/180,right=[Math.cos(a),0,-Math.sin(a)],view=[Math.sin(a),0,Math.cos(a)],mask=new Uint8Array(W*H).fill(255);
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++) {
+      const d=far+5.6*view[2]-7.5*view[0],X=((x+.5-W/2)/F*d+5.6*right[2])/right[0],Y=(H/2-y-.5)/F*d;
+      if(Math.abs(X)<7 && Y>-9 || X>0 && Y<2 && ((X-7.5)/1.3)**2+((Y-.7)/3.3)**2<1) mask[y*W+x]=0;
+    }
+    return {yaw,pitch:0,cam:{f:F,right,up:[0,1,0],view,tx:0,ty:0,d:far,frame:{width:W,height:H}},picture:{width:W,height:H,x0:0,y0:0,scale:1},mask};
+  });
+  const [out,down]=flare(views,{now,e:now,mid,side:0},()=>1,1);
+  assert.ok(Math.abs(out-.8)<.35,`${out} cm out`);assert.ok(Math.abs(down-.6)<.3,`${down} cm down`);
+  assert.deepEqual(flare(views.map(v=>({...v,mask:new Uint8Array(W*H).fill(255)})),{now,e:now,mid,side:0},()=>1,1),[0,0]);   // all hair: nothing to say
+});
+
+test("the skin's grain has a width at every size of the face's picture, or the finished head could not be opened",async()=>{
+  const {skinGrain}=await import("../../web/facefit/head.js?v=front1"), {readFileSync}=await import("node:fs");
+  const face=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
+  const uvs=face.uvs.slice(0,468).flat(), points=face.positions.slice(0,468).flat();
+  const widths=[1024,1536,2048].map(size=>size*skinGrain(new Uint8ClampedArray(4*size*size).fill(128),size,uvs,points).span);
+  for(const w of widths) assert.ok(w>2000 && Math.abs(w/widths[0]-1)<.05,String(widths));
+});

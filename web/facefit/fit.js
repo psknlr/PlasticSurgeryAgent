@@ -1,12 +1,12 @@
 // Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=side1";
-import {encodeTexture} from "./fit_texture.js?v=side1";
-import {cutFace,releaseCanvas} from "./crop.js?v=side1";
-import {assign,helper} from "./handover.js?v=side1";
-import {findHair} from "./hair_mask.js?v=side1";
-import {flat,vertexNormals} from "./surface.js?v=side1";
-import {buffersOf} from "./compact.js?v=side1";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=front1";
+import {encodeTexture} from "./fit_texture.js?v=front1";
+import {cutFace,releaseCanvas} from "./crop.js?v=front1";
+import {assign,helper} from "./handover.js?v=front1";
+import {findHair} from "./hair_mask.js?v=front1";
+import {flat,vertexNormals} from "./surface.js?v=front1";
+import {buffersOf} from "./compact.js?v=front1";
 
 const STRANDS=20000;                                  // hairs drawn over the shell of the hair
 const padded = n=>Math.ceil(n/4)*4;
@@ -89,12 +89,15 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
     more.materials.push({pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.7},alphaMode:"BLEND",extensions:{KHR_materials_unlit:{}}});
   }
   if(relief) {more.textures.push({source:more.images.length+1});more.images.push({mimeType:"image/jpeg",bufferView:put(relief.image)});}
+  // With the person's own hair on, its edge and single hairs as filmed on the skin. Other viewers show the clean one.
+  const shown=texture.dressed ? more.textures.length+1 : 0;
+  if(shown) {more.textures.push({source:more.images.length+1});more.images.push({mimeType:"image/jpeg",bufferView:put(texture.dressed)});}
   const doc={
     asset:{version:"2.0",generator:stats.synthetic?"PlastiCraft synthetic PCA":"PlastiCraft browser multiview fit",
       copyright:"Adapted and subdivided from the MediaPipe canonical face model (Apache-2.0, https://www.apache.org/licenses/LICENSE-2.0)"},
     scene:0,scenes:[{nodes:[0,...more.nodes.map((_,i)=>i+1)]}],nodes:[{mesh:0,name:"Inferred surface / no physical scale"},...more.nodes],
-    meshes:[{primitives:[{attributes,indices,material:0}]},...more.meshes],
-    materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:.8},...relief && {normalTexture:{index:more.textures.length}}},...more.materials],
+    meshes:[{...shown && {extras:{dressed:shown}},primitives:[{attributes,indices,material:0}]},...more.meshes],
+    materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:.8},...relief && {normalTexture:{index:more.textures.length-(shown ? 1 : 0)}}},...more.materials],
     textures:[{source:0},...more.textures],images:[{mimeType:"image/jpeg",bufferView:image},...more.images],
     ...count && {extensionsUsed:["KHR_materials_unlit"]},
     ...head && {samplers:[{wrapS:33648,wrapT:33648,minFilter:9987,magFilter:9729}]},
@@ -122,7 +125,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
 async function compute(job,onProgress) {
   const pictures=[...job.frames,...job.beyond||[]].flatMap(f=>[...buffersOf(f.crop),f.head?.picture.data.buffer,f.head?.mask.buffer,...buffersOf(f.head?.fine),...buffersOf(f.close),...buffersOf(f.head?.light)]);
   return assign(helper(),{job},pictures,async()=>{
-    const [{reconstruct},{loadKernel},{loadPrior}]=await Promise.all([import("./reconstruct.js?v=side1"),import("./kernel.js?v=side1"),import("./prior.js?v=side1")]);
+    const [{reconstruct},{loadKernel},{loadPrior}]=await Promise.all([import("./reconstruct.js?v=front1"),import("./kernel.js?v=front1"),import("./prior.js?v=front1")]);
     const [kernel,prior]=await Promise.all([loadKernel(),loadPrior()]);
     return reconstruct({...job,kernel,prior},onProgress);
   },onProgress);
@@ -143,6 +146,7 @@ async function withCrops(frames) {
   return out;
 }
 
+const LARGE=1536;                                      // the face's picture where it was filmed in 4K: an iris is then some fifty of its pixels wide
 /** `lean`: one thing after the other, where the device has little memory. */
 export async function buildFace(frames,onProgress=()=>{},usePrior=false,{lean=false}={}) {
   onProgress("正在读取各角度的面部细节…");
@@ -155,10 +159,10 @@ export async function buildFace(frames,onProgress=()=>{},usePrior=false,{lean=fa
     ({yaw,pitch,width,height,role,crop,time,sharpness,...close && {close},...head && {head},landmarks:landmarks?.length ? landmarks.map(({x,y})=>({x,y})) : null}));
   // Those without landmarks are of a head turned further than any are found (sweep.js).
   const views=all.filter(v=>v.landmarks), beyond=all.filter(v=>!v.landmarks);
-  const {dense,texture,relief,hair,head,stats}=await compute({model,weights:m,frames:views,beyond,usePrior,lean,relief:1024,strands:STRANDS},onProgress);
+  const {dense,texture,dressed,relief,hair,head,stats}=await compute({model,weights:m,frames:views,beyond,usePrior,lean,size:!lean && views.some(f=>f.close) ? LARGE : 1024,relief:1024,strands:STRANDS},onProgress);
   onProgress("正在导出 GLB…");
   const image=await encodeTexture(texture);
-  return {glb:encodeFace(dense,{...texture,image},stats,hair && {...hair,image:await encodeTexture(hair.atlas)},
+  return {glb:encodeFace(dense,{...texture,image,...dressed && {dressed:await encodeTexture(dressed)}},stats,hair && {...hair,image:await encodeTexture(hair.atlas)},
     head && {...head,grain:{...head.grain,image:await encodeTexture(head.grain)},...head.map && {map:{...head.map,image:await encodeTexture(head.map)}}},relief && {image:await encodeTexture(relief,.95)}),stats};
 }
 

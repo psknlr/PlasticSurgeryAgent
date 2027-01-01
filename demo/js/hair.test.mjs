@@ -144,7 +144,7 @@ test("a shaded cheek in a few masks does not give a bald head hair",()=>{
 });
 
 test("the file carries hair as a second mesh in the face's units, and reads back",async()=>{
-  const mesh={positions:model.positions,triangles:model.triangles,uvs:model.uvs}, jpg=new Uint8Array([255,216,255,217,0]);
+  const mesh={positions:model.positions,triangles:model.triangles,uvs:model.uvs}, jpg=new Uint8Array([255,216,255,217,0]), skinOf=()=>new Uint8Array(3);
   const hair={positions:Float32Array.from([0,9,0,1,9,0,0,10,0]),normals:Float32Array.from([0,1,0,0,1,0,0,1,0]),uvs:new Float32Array(6),
     triangles:Uint32Array.from([0,1,2]),seen:Uint8Array.from([1,0,1]),image:jpg};
   const texture={size:4,seen:new Uint8Array(16).fill(1),image:jpg,textureViews:3};
@@ -161,6 +161,9 @@ test("the file carries hair as a second mesh in the face's units, and reads back
   assert.deepEqual(Array.from(all.strands.observed),[1,1,0,0,0]);
   assert.equal(all.strands.colors[3],1);
   assert.ok(Math.abs(all.strands.positions[1]-all.hair.positions[1])<1e-6);
+  // Under their own hair the face has a second picture, with the hair's edge as filmed; the file's first one stays clean.
+  const long=new Uint8Array([255,216,1,2,3,255,217]), worn=parseTwinGlb(await encodeFace(mesh,{...texture,dressed:long},{},{...hair,strands},head,{image:skinOf()}).arrayBuffer());
+  assert.deepEqual([worn.dressed.size,worn.albedo.size,worn.relief.size,all.dressed],[long.length,jpg.length,3,null]);
   assert.equal(all.relief.type,"image/jpeg");assert.equal(all.head.grain,1);assert.ok(!g.relief && !g.strands);
   assert.equal(all.head.map,null);
   // A head painted from the views: its own picture, and beside it the tones and the grain of one without the hair's marks.
@@ -240,4 +243,80 @@ test("the edge of the hair comes down onto the skin and closes its small holes",
   tuck(hair,[ground],1);
   const at=(a,b)=>hair.positions[3*(a*21+b)+1];
   assert.ok(Math.abs(at(0,10)-.05)<.01 && at(1,10)<.6 && Math.abs(at(10,10)-1)<1e-6,[at(0,10),at(1,10),at(10,10)].join());
+});
+
+test("where hair meets the forehead the skin is painted as it was filmed",async()=>{
+  const {hairline}=await import("../../web/facefit/hairline.js");
+  const hair=growHair(face,views), S=256, at=i=>face.positions[i];
+  // The face seen straight on, in a picture of plain skin of another tone than the film's.
+  const uvs=Float64Array.from({length:face.positions.length/3*2},(_,i)=>i%2 ? (12-at(3*(i>>1)+1))/24 : (at(3*(i>>1))+10)/20);
+  const plain=()=>{const a=new Uint8ClampedArray(4*S*S);for(let i=0;i<S*S;i++) a.set([180,150,130,255],4*i);return a;};
+  const picture={pixels:plain(),size:S}, mesh={positions:face.positions,uvs,triangles:face.triangles}, film=hairline(hair,views,mesh,picture);
+  assert.ok(film(picture,mesh)>200);
+  const row=y=>{const o=4*(Math.round((12-y)/24*S)*S+S/2);return [...picture.pixels.subarray(o,o+3)];};
+  assert.deepEqual(row(1),[180,150,130],"far from the hair nothing changes");
+  const near=row(7);near.forEach((v,c)=>assert.ok(Math.abs(v-[180,150,130][c])<12,"filmed skin has the finished skin's tone: "+near));
+  assert.ok(Math.min(...[7.6,7.9,8.1].map(y=>row(y)[0]))<140,"and hair is filmed hair: "+[7.6,7.9,8.1,8.3].map(row));
+  // Nothing to go by: nothing is painted, and nothing breaks.
+  const none={pixels:plain(),size:S};hairline(hair,[views[0]].map(v=>({...v,mask:v.mask.slice().fill(255)})),mesh,none)(none,mesh);
+  assert.ok(none.pixels.every(Number.isFinite));
+});
+
+test("a cheek in deep shadow is not taken for hair, and hair stays hair",async()=>{
+  const {plainSkin}=await import("../../web/facefit/hair.js");
+  // Busy hair, smooth skin; from one side the segmenter also calls the lower face hair.
+  let seed=1;const noise=()=>(seed=seed*16807%2147483647)/2147483647;
+  const filmed=views.map(v=>{
+    const data=v.picture.data.slice(),mask=v.mask.slice();let wrong=0;
+    for(let i=0;i<mask.length;i++) {
+      if(mask[i]>127) {const f=.5+noise();for(let c=0;c<3;c++) data[4*i+c]*=f;}
+      else if(data[4*i]===200 && v.yaw<-45) {for(let c=0;c<3;c++) data[4*i+c]*=.35;mask[i]=230;wrong++;}
+    }
+    return {...v,picture:{...v.picture,data},mask,wrong,hair:v.mask};
+  });
+  const cleared=plainSkin(face,filmed);
+  cleared.forEach((v,k)=>{
+    const {hair,wrong}=filmed[k];let left=0,kept=0,all=0;
+    for(let i=0;i<hair.length;i++) if(hair[i]>127) {all++;if(v.mask[i]>127) kept++;} else if(v.mask[i]>127) left++;
+    assert.ok(kept>.93*all,"hair stays hair: "+v.yaw+" "+kept/all);
+    if(wrong) assert.ok(left<.25*wrong,"the shadow goes: "+v.yaw+" "+left/wrong);
+  });
+});
+
+// Hair of colour `own` as a phone films it: a veil over everything, strands a few pixels wide of which every third shines in the lamp's colour.
+const filmed=(own,{veil=.03,shine=.12}={})=>{
+  const lin=v=>(v/=255)<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4, out=v=>255*(v<=.0031308 ? 12.92*v : 1.055*v**(1/2.4)-.055);
+  return views.map(v=>{
+    const data=v.picture.data.slice();
+    for(let i=0;i<W*H;i++) {
+      const hair=v.mask[i]>128, x=i%W, y=i/W|0, lit=(x+(y>>4))%3===0 ? shine : 0, rgb=hair ? own : [...data.subarray(4*i,4*i+3)];
+      if(!hair && x>=W/2-3 && x<W/2+3 && y>=H/2 && y<H/2+40) rgb.fill(0);                      // something black in the picture, as a pupil is
+      for(let c=0;c<3;c++) data[4*i+c]=out(lin(rgb[c])+veil+(hair ? lit : 0));
+    }
+    return {...v,picture:{...v.picture,data}};
+  });
+};
+const middle=hair=>{
+  const {pixels,width,height}=hair.atlas,m=hair.positions.length/3,all=[[],[],[]];
+  for(let i=0;i<m;i++) {const k=4*(Math.floor(hair.uvs[2*i+1]*height)*width+Math.floor(hair.uvs[2*i]*width));for(let c=0;c<3;c++) all[c].push(pixels[k+c]);}
+  return all.map(l=>l.sort((a,b)=>a-b)[m>>1]);
+};
+test("black hair that shines stays black, dark-yellow hair yellow, and gray hair gray",()=>{
+  const black=middle(growHair(face,filmed([30,28,27]))), yellow=middle(growHair(face,filmed([168,136,83]))), gray=middle(growHair(face,filmed([166,165,161])));
+  assert.ok(Math.max(...black)<62,`black came out ${black}`);                                    // the mean of the film is 84
+  assert.ok(yellow[0]>135 && yellow[0]-yellow[2]>62,`dark yellow came out ${yellow}`);           // in the film 75 apart without the shine, 58 with it
+  assert.ok(Math.min(...gray)>135 && Math.max(...gray)-Math.min(...gray)<14,`gray came out ${gray}`);
+});
+test("the model is asked for hair twice, the second time with the strands run together",async()=>{
+  const {findHair,softened,filled}=await import("../../web/facefit/hair_mask.js");
+  const striped=new Uint8ClampedArray(4*40*40).fill(255);for(let i=0;i<1600;i++) for(let c=0;c<3;c++) striped[4*i+c]=i%40%2 ? 200 : 0;
+  const soft=softened({data:striped,width:40,height:40}).data;assert.ok(soft.every((v,o)=>o%4===3 ? v===255 : Math.abs(v-100)<20));
+  globalThis.ImageData??=class {constructor(data,width,height) {Object.assign(this,{data,width,height});}};
+  // Hair of fine strands on the left half, smooth skin on the right; the plain answer misses most of both, the second calls both hair.
+  const picture=()=>({data:Uint8ClampedArray.from({length:4*60*80},(_,o)=>o%4===3 ? 255 : (o>>2)%60<30 ? ((o>>2)%3 ? 60 : 160) : 150),width:60,height:80,x0:0,y0:0,scale:1});
+  let asked=0;const load=async()=>({close() {},segment({width,height}) {const second=asked++%2;
+    return {confidenceMasks:[{close() {},getAsFloat32Array:()=>Float32Array.from({length:width*height},(_,i)=>i<2*width ? 0 : second ? .9 : .2)}]};}});
+  const frames=await findHair(Array.from({length:20},(_,k)=>({yaw:8*k-76,pitch:0,time:k,picture:picture()})),()=>{},load);
+  const {mask}=frames.find(f=>f.head).head;assert.ok(mask[40*60+10]>220,`strands ${mask[40*60+10]}`);assert.ok(mask[40*60+50]<60,`smooth skin ${mask[40*60+50]}`);assert.equal(asked%2,0);
+  const hole=Uint8Array.from({length:400},(_,k)=>k%20>7&&k%20<12&&k>140&&k<240 ? 10 : 250);hole[0]=0;assert.ok(filled(hole,Uint8Array.from(hole,(v,k)=>k ? 250 : 0),20).slice(1).every(v=>v===250));
 });

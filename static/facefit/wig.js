@@ -1,7 +1,7 @@
 // Trying a hairstyle on in the preview: the buttons, the strands' look, and the plain head under them.
 // Nothing here changes the reconstruction or the download.
-import {STYLES,COLORS,groom,wear} from "./styles.js?v=side1";
-import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=side1";
+import {STYLES,COLORS,groom,wear} from "./styles.js?v=front1";
+import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=front1";
 
 const vertex=`
 attribute vec4 along; attribute vec4 tone; varying vec3 vN,vT; varying vec2 vTone;
@@ -39,7 +39,7 @@ const toneAt=(T,bitmap,uvs)=>{                        // the face's own colour a
 
 /** hair: the reconstructed hair, to show or hide; head: the file's generic head, {mesh,looks,grain}, which gives way to one
  * without the hair's marks; `reframe` tells the view what it has to hold; `follows` ties a head to the face's edge. */
-export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,alive,template}) {
+export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ownHair=()=>{},alive,template}) {
   const disposables=[], small=Math.min(screen.width,screen.height)<700;
   let bust=null, warp=null, worn=null, current=hair ? "own" : "none", dressed=null, tint=null, look="color", turn=0;
   const buttons=new Map(), tints=new Map();
@@ -138,7 +138,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     }
     current=id;
     const dummy=!!bust && (!!style || plain);
-    if(hair) hair.visible=id==="own";
+    if(hair) {hair.visible=id==="own";ownHair(hair.visible);}
     if(bust) bust.mesh.visible=dummy;
     if(bust?.skin) bust.skin.visible=dummy && look==="color";
     if(head) head.mesh.visible=!dummy && id!=="face";

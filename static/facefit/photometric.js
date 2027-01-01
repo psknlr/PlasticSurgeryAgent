@@ -5,10 +5,10 @@
 //
 // Camera: x = (right.p+tx)/depth, y = (up.p+ty)/depth, depth = d-view.p, y up; pixels are f*x and f*y from the centre.
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
-import {startKernel} from "./kernel.js?v=side1";
-import {halfColour} from "./compact.js?v=side1";
-import {laid,likeliest} from "./prior.js?v=side1";
-import {follow,hierarchy,neighbours,refineTo,unfold,vertexNormals} from "./surface.js?v=side1";
+import {startKernel} from "./kernel.js?v=front1";
+import {halfColour} from "./compact.js?v=front1";
+import {laid,likeliest} from "./prior.js?v=front1";
+import {follow,hierarchy,neighbours,refineTo,unfold,vertexNormals} from "./surface.js?v=front1";
 
 const HALF=3, SIDE=2*HALF+1, AREA=SIDE*SIDE, WIDE=SIDE+2;
 let K=null;                                             // the kernel of the face being refined, if there is one

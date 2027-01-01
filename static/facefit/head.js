@@ -3,8 +3,8 @@
 // for every person, kept apart from the reconstruction. The styles (styles.js) grow on the same head.
 //
 // Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
-import {surfaceNets,facing} from "./hair.js?v=side1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=side1";
+import {surfaceNets,facing} from "./hair.js?v=front1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=front1";
 
 export const clamp=(v,a,b)=>v<a?a:v>b?b:v, mix=(a,b,t)=>a+t*(b-a);
 export const ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
@@ -244,13 +244,13 @@ function join(p,t,first,scalps,deep,u,face,hair) {
       weight[i]=1;nearFace[i]=f;
     } else weight[i]=.5*ease(.35*REACH,REACH,away[i])**2;
   }
-  const cover=new Float32Array(n), gap=new Float32Array(n).fill(99), dye=new Float32Array(3*n);
+  const cover=new Float32Array(n), gap=new Float32Array(n).fill(99), dye=new Float32Array(3*n), past=new Float32Array(n);
   if(hair) {
     const h=hair.positions, rim=openEdge(h,hair.triangles), toHair=finder(h,Array.from({length:h.length/3},(_,j)=>j),1.5*u);
     for(let i=0;i<n;i++) if(!drop[i]) {
       const [x,y,z]=[p[3*i],p[3*i+1],p[3*i+2]], j=toHair(x,y,z,7), near=j<0 ? [] : [...toHair.near(x,y,z),j], d=toHair.d;
       if(!near.length) continue;
-      gap[i]=d/u;
+      gap[i]=d/u;past[i]=rim.has(j) ? ease(.25,.7,d/u) : 0;       // past the hair's edge
       // Well inside the hairline all of it, since even thick hair has gaps; past the hair's edge hardly any.
       cover[i]=Math.max(ease(1.35,.35,d/u)*(rim.has(j) ? ease(.9,.25,d/u) : 1),i<first ? deep[i]*ease(10,6,d/u) : 0)*scalps[i];
       let s=0;
@@ -282,7 +282,7 @@ function join(p,t,first,scalps,deep,u,face,hair) {
   for(let i=0;i<bent.length;i++) bent[i]+=rest[i];
   // Where it lies under the face it has to stay there, whatever its neighbours want.
   for(let i=0;i<n;i++) if(nearFace[i]>=0) for(let k=0;k<3;k++) bent[3*i+k]=.15*bent[3*i+k]+.85*aim[3*i+k];
-  return {bent,drop,away,cover,dye,gap,under};
+  return {bent,drop,away,cover,dye,gap,past,under};
 }
 
 const TILE=128, LEVEL=250;                              // the grain picture's width, and the grey that changes nothing: bright skin must fit under it
@@ -317,9 +317,10 @@ export function skinGrain(pixels,size,uvs,points) {
   best.tile.forEach((r,o)=>{for(let k=0;k<3;k++) out[4*o+k]=LEVEL*(1+clamp(r,-.1,.1));out[4*o+3]=255;});
   // How many centimetres the piece is wide: from the landmarks around it.
   let cm=0,px=0;
+  const far=Float64Array.from({length:468},(_,j)=>j===best.i ? Infinity : Math.hypot(uvs[2*j]-uvs[2*best.i],uvs[2*j+1]-uvs[2*best.i+1])*size), near=Math.max(.088*size,1.01*Math.min(...far));
   for(let j=0;j<468;j++) {
-    const a=Math.hypot(uvs[2*j]-uvs[2*best.i],uvs[2*j+1]-uvs[2*best.i+1])*size;
-    if(j!==best.i && a<90) {px+=a;cm+=Math.hypot(...[0,1,2].map(k=>points[3*j+k]-points[3*best.i+k]));}
+    const a=far[j];
+    if(a<near) {px+=a;cm+=Math.hypot(...[0,1,2].map(k=>points[3*j+k]-points[3*best.i+k]));}
   }
   return {pixels:out,size:TILE,span:TILE*cm/(px||1)};
 }
@@ -390,7 +391,7 @@ export function makeBust(model,warp,tone,{face=null,hair=null}={}) {
       colors[3*i+k]=mix(fold*c[k],own ? .72*joined.dye[3*i+k] : 0,own);
     }
   }
-  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,gap:joined?.gap,deep,bare,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
+  return {positions:moved,normals:facing(moved,Uint32Array.from(t)),indices:Uint32Array.from(keep),colors,scalp:scalped,thin,uvs,first,all:t,under:joined?.under,drop:joined?.drop,away:joined?.away,cover:joined?.cover,dye:joined?.dye,gap:joined?.gap,past:joined?.past,deep,bare,skinTriangles:t.subarray(0,3*t.findIndex((_,q)=>q%3===0 && t[q]>=first)/3)};
 }
 /** Lets the hair's edge run down onto the skin, where skin is near, so that it does not end in a lip above it.
  * `hair`: {positions,normals,triangles}; the skins: [{positions,normals}]. Changes the hair in place. */
@@ -449,7 +450,7 @@ export const toneOf=(pixels,size,uvs)=>i=>{
 };
 /** The whole head round a fitted face, for the file. model: the template's points, flat; positions, uvs, triangles: the
  * face's, flat; texture: {pixels,size}; hair: growHair's result or null, whose edge is let down onto the skin. */
-export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null,colour=null,paint=null}) {
+export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null,colour=null,paint=null,film=null}) {
   const warp=fitHead(model,positions), tone=toneOf(pixels,size,uvs);
   let own=null;
   if(hair) {
@@ -470,6 +471,11 @@ export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},h
   }
   let map=null;
   if(paint && colour) try {map=paint(bust,{positions,triangles},hair ? [hair] : [],warp.size,grain,LEVEL);} catch { /* The corners' tones stand. */ }
+  if(film && hair && map) try {
+    const {uvs,from,triangles}=map.layout,keep=[];
+    for(let q=0;q<bust.all.length;q+=3) if(!(bust.drop?.[bust.all[q]] || bust.drop?.[bust.all[q+1]] || bust.drop?.[bust.all[q+2]])) keep.push(triangles[q],triangles[q+1],triangles[q+2]);
+    film(map,{positions:Float32Array.from({length:3*from.length},(_,o)=>bust.positions[3*from[o/3|0]+o%3]),uvs,triangles:keep,under:true},hair);
+  } catch { /* The plain skin stands. */ }
   return {...compact(bust,grain.span),...map && painted(bust,map),grain,measured:sides?.measured||{left:false,right:false,neck:0}};
 }
 /** Carries what lies near a face along when the face is moved: f(the face's points now, the points to write). */

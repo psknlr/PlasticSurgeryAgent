@@ -12,7 +12,7 @@ export const SKULL={centre:[0,5,-5.6],radius:[8.3,10.5,10.8]};          // a hea
 const HOLE=36;                                        // open corners round a gap that is closed, about a walnut's width
 const GAP=3;                                          // cells: gaps up to twice this are closed behind the ears
 const BARE=.6;                                      // cm along the hair's edge that strands alone show
-const UNDER=.84;                                      // how light the hair under the strands is, next to them
+const UNDER=.94;                                      // how light the hair under the strands is, next to them
 const THIN=.35;                                       // hair closer to the scalp than this, cm, is not worth a surface
 
 /** The part of a picture that holds a head and its hair, from the face's landmarks: a window and its scale. */
@@ -588,7 +588,7 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   // A parting: skin that many views plainly show between hair, too narrow for the surface to leave open. It is painted as the skin it is, and no hair drawn over it.
   const near=rings(shell.p.length/3,shell.t), rim=fromRim(shell,near,1.2);
   const scalp=Float32Array.from(shell.from,(i,j)=>looks[i]>.15 && shell.p[3*j+1]>5 ? ease(.6,.3,hairy[i]/looks[i])*ease(2,5,looks[i])*ease(.1,.7,rim[j]) : 0);
-  const {triangles,from,uvs,atlas,tone}=paint(shell,views,lenses,cosines,scalp), flat=facing(shell.p,shell.t), painted=clock();
+  const {triangles,from,uvs,atlas,tone}=paint(shell,views,lenses,cosines,scalp,many ? UNDER : 1), flat=facing(shell.p,shell.t), painted=clock();
   const ringed=many ? rings(shell.p.length/3,shell.t) : null, work=many ? strandTask(shell,flat,ringed,views,cosines,tone,many,scalp) : null, strands=work ? (elsewhere ?? growStrands)(work.task,work.buffers) : null;
   const m=from.length, positions=new Float32Array(3*m), normals=new Float32Array(3*m), seen=new Uint8Array(m);
   from.forEach((i,j)=>{
@@ -597,7 +597,7 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   });
   let coat={positions,normals,uvs,triangles:Uint32Array.from(triangles),seen};
   const share=seen.reduce((a,b)=>a+b,0)/m;
-  if(strands) {const far=fromRim(shell,ringed,BARE+.3);for(let i=0;i<atlas.pixels.length;i++) if(i%4<3) atlas.pixels[i]*=UNDER;coat=pared(coat,Float32Array.from(from,i=>far[i]-BARE));}
+  if(strands) {const far=fromRim(shell,ringed,BARE+.3);coat=pared(coat,Float32Array.from(from,i=>far[i]-BARE));}
   return {...coat,atlas,strands,masks,
     stats:{views:views.length,thick:volume.thick,seen:share,milliseconds:{carve:carved-start,strands:clock()-painted,total:clock()-start}}};
 }

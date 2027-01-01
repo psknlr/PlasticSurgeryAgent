@@ -149,7 +149,7 @@ const beyond=()=>[[0,0,-1],[0,1,.01],[.8,.1,-.6],[-.8,.1,-.6],[1,0,.05],[-1,0,.0
 /** Paints a shell {p (flat), t, from (its corners in the mesh)} from the views. cosines[k][corner of the mesh]: how squarely
  * view k sees it, below 0 if not. Returns {triangles,from,uvs,atlas:{pixels,width,height}}: corners are doubled where
  * the picture is cut. */
-export function paint(shell,views,lenses,cosines,scalp=null) {
+export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
   const few=spread(views.map((v,k)=>({k,yaw:v.yaw,pitch:v.pitch})),20).map(v=>v.k), {t,p,from}=shell, n=p.length/3, count=t.length/3, at=[0,0,0];
   const ring=rings(n,t), N=facing(p,t), own=few.map(k=>lowTones(p,from,n,views[k],lenses[k],cosines[k])), tone=tones(own,n,ring);
   // How surely a place was filmed, going down over a few corners towards what was not.
@@ -207,7 +207,9 @@ export function paint(shell,views,lenses,cosines,scalp=null) {
   const near=own.map(a=>{let b=a.slice();for(let i=0;i<n;i++) for(let c=0;c<3;c++) b[4*i+c]*=b[4*i+3];
     b=soften(b,4,ring,6);for(let i=0;i<n;i++) {const w=b[4*i+3];for(let c=0;c<3;c++) b[4*i+c]=w>1e-5 ? b[4*i+c]/w : tone[4*i+c];}return b;});
   const sight=few.map(k=>{const f=unpack(views[k].fine||views[k].picture);return {f,c:lens({cam:views[k].cam,picture:f}),m:views[k].picture.scale/f.scale};});
-  const share=own.map(a=>Float32Array.from({length:n},(_,i)=>a[4*i+3]**5));
+  const top1=new Float32Array(n);for(const a of own) for(let i=0;i<n;i++) top1[i]=Math.max(top1[i],a[4*i+3]);
+  // Strands that two views show do not lie on each other to a hair: nearly all of a place is the one view's that sees it best.
+  const share=own.map(a=>Float32Array.from({length:n},(_,i)=>top1[i]>1e-3 ? (a[4*i+3]/top1[i])**16 : 0));
   const size=WIDTH*height, pixels=new Uint8ClampedArray(4*size), done=new Uint8Array(size), film=new Float32Array(3*size), drawn=new Float32Array(size), trust=new Float32Array(size), base=new Float32Array(3*size);
   const bare=new Float32Array(scalp ? size : 0),skinny=new Uint8ClampedArray(scalp ? 3*size : 0),square=few.map(k=>Float32Array.from(from,i=>cosines[k][i]));
   const uv=new Float32Array(6*count), spot=[0,0,0], where=[0,0,0], order=few.map((_,k)=>k), power=new Float32Array(few.length);
@@ -262,7 +264,7 @@ export function paint(shell,views,lenses,cosines,scalp=null) {
     pixels[4*o+3]=255;if(!done[o]) continue;
     const s=trust[o], d=level*Math.exp(much*drawn[o]);
     // In between the stronger of the two patterns shows, not the mean of both, which would look like mist.
-    for(let c=0;c<3;c++) {const f=film[3*o+c];pixels[4*o+c]=(base[3*o+c]+3)*(s>=1 ? f : s<=0 ? d : Math.exp(s*Math.log(Math.max(.03,f))+(1-s)*Math.log(d)))-3;}
+    for(let c=0;c<3;c++) {const f=film[3*o+c];pixels[4*o+c]=(base[3*o+c]+3)*(s>=1 ? f : s<=0 ? d : Math.exp(s*Math.log(Math.max(.03,f))+(1-s)*Math.log(d)))*under-3;}
   }
   if(scalp) for(let o=0;o<size;o++) if(bare[o]>0) for(let c=0;c<3;c++) pixels[4*o+c]+=bare[o]*(skinny[3*o+c]-pixels[4*o+c]);
   for(let r=0;r<PAD;r++) {

@@ -7,6 +7,7 @@ import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=side1";
 import {fromOne} from "./prior.js?v=side1";
 import {lookedAt,lookOf} from "./relief.js?v=side1";
 import {growHair,hairless} from "./hair.js?v=side1";
+import {hairline} from "./hairline.js?v=side1";
 import {wholeHead} from "./head.js?v=side1";
 import {measureSides,colourSides} from "./sides.js?v=side1";
 import {paintSkin} from "./side_skin.js?v=side1";
@@ -95,8 +96,11 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   for(const v of beside) if(v.fine) v.fine=unpack(v.fine);
   progress("正在测量耳朵和颈部…");
   // Ears and neck as the views show them, on a stand-in for the rest: the face stands without it.
+  const surface={positions:flat(dense.positions),uvs:flat(dense.uvs),triangles:flat(dense.triangles)};let film=null;
+  if(hair) try {film=hairline(hair,beside,surface,texture);} catch { /* The edge of the hair stays as it is drawn. */ }
   try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),
-    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside)});} catch {head=null;}
+    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside),film});} catch {head=null;}
+  try {film?.(texture,surface);} catch { /* So does the skin beside it. */ }
   stats.head=head?.measured ?? null;
   times.head=clock()-t;t=clock();
   if(hair) try {hair.strands=await hair.strands;} catch {hair.strands=null;}

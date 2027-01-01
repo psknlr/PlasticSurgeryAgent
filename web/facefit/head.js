@@ -449,7 +449,7 @@ export const toneOf=(pixels,size,uvs)=>i=>{
 };
 /** The whole head round a fitted face, for the file. model: the template's points, flat; positions, uvs, triangles: the
  * face's, flat; texture: {pixels,size}; hair: growHair's result or null, whose edge is let down onto the skin. */
-export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null,colour=null,paint=null}) {
+export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null,colour=null,paint=null,film=null}) {
   const warp=fitHead(model,positions), tone=toneOf(pixels,size,uvs);
   let own=null;
   if(hair) {
@@ -470,6 +470,11 @@ export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},h
   }
   let map=null;
   if(paint && colour) try {map=paint(bust,{positions,triangles},hair ? [hair] : [],warp.size,grain,LEVEL);} catch { /* The corners' tones stand. */ }
+  if(film && hair && map) try {
+    const {uvs,from,triangles}=map.layout,keep=[];
+    for(let q=0;q<bust.all.length;q+=3) if(!(bust.drop?.[bust.all[q]] || bust.drop?.[bust.all[q+1]] || bust.drop?.[bust.all[q+2]])) keep.push(triangles[q],triangles[q+1],triangles[q+2]);
+    film(map,{positions:Float32Array.from({length:3*from.length},(_,o)=>bust.positions[3*from[o/3|0]+o%3]),uvs,triangles:keep,under:true},hair);
+  } catch { /* The plain skin stands. */ }
   return {...compact(bust,grain.span),...map && painted(bust,map),grain,measured:sides?.measured||{left:false,right:false,neck:0}};
 }
 /** Carries what lies near a face along when the face is moved: f(the face's points now, the points to write). */

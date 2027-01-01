@@ -598,7 +598,9 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
       for(let a=0;a<half;a++) s.now[3*a+1]-=down*u*ease(3,-2,(s.e[3*a+1]-s.mid[1])/u);      // where its top is nobody saw
       if(Math.abs(by)<.1) continue;       // a person's ears are much alike
       const off=Float32Array.from({length:half},(_,a)=>{const d=stand(s.now[3*a],s.now[3*a+1],s.now[3*a+2]);return d<9 ? Math.max(0,d) : 0;}), top=Float32Array.from(off).sort()[Math.floor(.95*half)]||1, way=s.side ? -1 : 1;
-      for(let a=0;a<half;a++) s.now[3*a]+=way*by*u*ease(0,.85*top,off[a]);
+      // Out it goes with its root left where it is; in, it is made shallower all over and evenly, or its folds would crumple.
+      const lie=Math.max(by/top,-.4);
+      for(let a=0;a<half;a++) s.now[3*a]+=way*u*(by>0 ? by*ease(0,.85*top,off[a]) : lie*off[a]);
     }
   }
   // Now that the ears have their place, the skin close to them is looked at as well.

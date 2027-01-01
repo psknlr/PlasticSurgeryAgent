@@ -1,7 +1,7 @@
 // The hairline on the skin. The face's picture leaves hair out and the hair's own surface ends at the skin; between the two lie the ends of the
 // strands. Close to where hair lies on the skin they are painted on it just as they were filmed. Pure, on typed arrays.
-import {lens,place} from "./hair.js?v=side1";
-import {unpack} from "./compact.js?v=side1";
+import {lens,place} from "./hair.js?v=front1";
+import {unpack} from "./compact.js?v=front1";
 
 const ease=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
 const NEAR=1.1, FAR=1.9;                              // cm from the hair up to which the film is shown, and where it has gone over into the skin
@@ -35,7 +35,7 @@ export function hairline(hair,views,face,{pixels:skin,size}) {
   };
   const few=[...new Set(WAYS.map(([yaw,pitch])=>views.reduce((a,b)=>Math.hypot(b.yaw-yaw,b.pitch-pitch)<Math.hypot(a.yaw-yaw,a.pitch-pitch) ? b : a)))].map(v=>{
     const f=unpack(v.fine||v.picture),c=lens({cam:v.cam,picture:f});
-    return {f,c,yaw:v.yaw,m:v.picture.scale/f.scale,low:v.picture,mask:v.mask,eye:[0,1,2].map(a=>c.d*c.view[a]-c.tx*c.right[a]-c.ty*c.up[a])};
+    return {f,c,yaw:v.yaw,hair:[1,1,1],light:1e9,m:v.picture.scale/f.scale,low:v.picture,mask:v.mask,eye:[0,1,2].map(a=>c.d*c.view[a]-c.tx*c.right[a]-c.ty*c.up[a])};
   });
   // The film's hair is brought to the tone that the model's has.
   if(hair.atlas) {
@@ -93,7 +93,7 @@ export function hairline(hair,views,face,{pixels:skin,size}) {
       return out;
     });
     const share=few.map((v,k)=>Float32Array.from({length:n},(_,i)=>mine[i] && gains[k] ? near[i]>=.5 || !veil[i] ? Math.exp(-(((turn(i)-v.yaw)/7)**2))*ease(.2,.45,square[k][i])+1e-12 : square[k][i]**10+1e-8*Math.exp(-(((turn(i)-v.yaw)/12)**2))+1e-14 : 0));
-    let count=0;const done=new Uint8Array(W*H);
+    let count=0;const done=new Uint8Array(W*H), shares=new Float64Array(few.length);
     for(let o=0;o<t.length;o+=3) {
       const [i,j,k]=[t[o],t[o+1],t[o+2]];if(!(mine[i] && mine[j] && mine[k])) continue;
       const A=[uvs[2*i]*W-.5,uvs[2*i+1]*H-.5],B=[uvs[2*j]*W-.5,uvs[2*j+1]*H-.5],C=[uvs[2*k]*W-.5,uvs[2*k+1]*H-.5],det=(B[0]-A[0])*(C[1]-A[1])-(C[0]-A[0])*(B[1]-A[1]);if(Math.abs(det)<1e-9) continue;
@@ -101,13 +101,19 @@ export function hairline(hair,views,face,{pixels:skin,size}) {
         const u=((x-A[0])*(C[1]-A[1])-(y-A[1])*(C[0]-A[0]))/det,v=((y-A[1])*(B[0]-A[0])-(x-A[0])*(B[1]-A[1]))/det,w=1-u-v,r=y*W+x;if(Math.min(u,v,w)<-1e-4 || done[r]) continue;
         done[r]=1;const mix=(a,s,c)=>w*a[s*i+c]+u*a[s*j+c]+v*a[s*k+c], bare=Math.max(mix(near,1,0),made ? ease(.05,.5,made[r])*ease(3,4.5,mix(p,3,1)) : 0),over=mix(veil,1,0);if(!(Math.max(bare,over)>.01)) continue;
         const X=mix(p,3,0),Y=mix(p,3,1),Z=mix(p,3,2),sum=[0,0,0];let all=0,hairy=0;
-        few.forEach(({f,c,m,low,mask,hair:tint=[1,1,1],light=1e9},a)=>{
-          const z=mix(share[a],1,0),g=gains[a];if(!(z>1e-15)) return;
-          place(c,X,Y,Z,at);const ix=Math.floor(at[0]),iy=Math.floor(at[1]);if(ix<0||iy<0||ix>=f.width-1||iy>=f.height-1) return;
-          const fx=at[0]-ix,fy=at[1]-iy,e=4*(iy*f.width+ix),h=e+4*f.width,d=f.data,one=[mix(g,3,0),mix(g,3,1),mix(g,3,2)];all+=z;
-          const hair=over ? sure(mask,low,Math.round(at[0]*m),Math.round(at[1]*m))*(d[e]+d[e+1]+d[e+2]<2.4*light ? 1 : 0) : 0;hairy+=z*hair;if(hair && bare<.5) for(let b=0;b<3;b++) one[b]+=hair*(tint[b]-one[b]);
-          for(let b=0;b<3;b++) sum[b]+=z*one[b]*((1-fy)*((1-fx)*d[e+b]+fx*d[e+4+b])+fy*((1-fx)*d[h+b]+fx*d[h+4+b]));
-        });
+        let most=0;for(let a=0;a<few.length;a++) {shares[a]=mix(share[a],1,0);if(shares[a]>most) most=shares[a];}
+        if(!(most>1e-11)) continue;
+        for(let a=0;a<few.length;a++) {
+          const z=shares[a];if(!(z>.002*most)) continue;
+          const {f,c,m,low,mask,hair:tint,light}=few[a],g=gains[a],d=f.data;
+          place(c,X,Y,Z,at);const ix=Math.floor(at[0]),iy=Math.floor(at[1]);if(ix<0||iy<0||ix>=f.width-1||iy>=f.height-1) continue;
+          const fx=at[0]-ix,fy=at[1]-iy,e=4*(iy*f.width+ix),h=e+4*f.width, of=over ? sure(mask,low,Math.round(at[0]*m),Math.round(at[1]*m))*(d[e]+d[e+1]+d[e+2]<2.4*light ? 1 : 0) : 0;
+          all+=z;hairy+=z*of;
+          for(let b=0;b<3;b++) {
+            let by=mix(g,3,b);if(of && bare<.5) by+=of*(tint[b]-by);
+            sum[b]+=z*by*((1-fy)*((1-fx)*d[e+b]+fx*d[e+4+b])+fy*((1-fx)*d[h+b]+fx*d[h+4+b]));
+          }
+        }
         if(!(all>1e-11)) continue;
         const much=Math.max(bare,over*ease(.3,.6,hairy/all));if(!(much>.01)) continue;
         count++;for(let b=0;b<3;b++) pixels[4*r+b]+=much*(sum[b]/all-pixels[4*r+b]);

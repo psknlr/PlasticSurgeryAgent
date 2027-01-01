@@ -1,9 +1,9 @@
 // The skin beside the face: ears, temples, jaw and neck as they were filmed, in one picture for the whole head. The corners of the
 // head carry soft tones that all the views agree on (sides.js); what is finer than those comes from the view that sees a
 // place best. Where none does, the tone goes on with the grain of this face's skin. Pure, on typed arrays.
-import {lens,place,depthMap} from "./hair.js?v=side1";
-import {head,skin,ease,mix,clamp} from "./head.js?v=side1";
-import {ZONE,OFF,cast,deepIn,placed,usual} from "./sides.js?v=side1";
+import {lens,place,depthMap} from "./hair.js?v=front1";
+import {head,skin,ease,mix,clamp} from "./head.js?v=front1";
+import {ZONE,OFF,cast,deepIn,placed,usual} from "./sides.js?v=front1";
 
 const TAU=2*Math.PI, AXIS=-5.7, PAD=6;
 // Centimetres a texel: of the skin, of an ear as seen from its side, and of what is hidden in its folds and behind it.

@@ -241,3 +241,20 @@ test("the edge of the hair comes down onto the skin and closes its small holes",
   const at=(a,b)=>hair.positions[3*(a*21+b)+1];
   assert.ok(Math.abs(at(0,10)-.05)<.01 && at(1,10)<.6 && Math.abs(at(10,10)-1)<1e-6,[at(0,10),at(1,10),at(10,10)].join());
 });
+
+test("where hair meets the forehead the skin is painted as it was filmed",async()=>{
+  const {hairline}=await import("../../web/facefit/hairline.js");
+  const hair=growHair(face,views), S=256, at=i=>face.positions[i];
+  // The face seen straight on, in a picture of plain skin of another tone than the film's.
+  const uvs=Float64Array.from({length:face.positions.length/3*2},(_,i)=>i%2 ? (12-at(3*(i>>1)+1))/24 : (at(3*(i>>1))+10)/20);
+  const plain=()=>{const a=new Uint8ClampedArray(4*S*S);for(let i=0;i<S*S;i++) a.set([180,150,130,255],4*i);return a;};
+  const picture={pixels:plain(),size:S}, mesh={positions:face.positions,uvs,triangles:face.triangles}, film=hairline(hair,views,mesh,picture);
+  assert.ok(film(picture,mesh)>200);
+  const row=y=>{const o=4*(Math.round((12-y)/24*S)*S+S/2);return [...picture.pixels.subarray(o,o+3)];};
+  assert.deepEqual(row(1),[180,150,130],"far from the hair nothing changes");
+  const near=row(7);near.forEach((v,c)=>assert.ok(Math.abs(v-[180,150,130][c])<12,"filmed skin has the finished skin's tone: "+near));
+  assert.ok(Math.min(...[7.6,7.9,8.1].map(y=>row(y)[0]))<140,"and hair is filmed hair: "+[7.6,7.9,8.1,8.3].map(row));
+  // Nothing to go by: nothing is painted, and nothing breaks.
+  const none={pixels:plain(),size:S};hairline(hair,[views[0]].map(v=>({...v,mask:v.mask.slice().fill(255)})),mesh,none)(none,mesh);
+  assert.ok(none.pixels.every(Number.isFinite));
+});

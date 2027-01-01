@@ -5,10 +5,10 @@
 //
 // Light that turns with the head, as when a phone is carried round a person who sits still, says nothing of slopes, and then none are made up.
 // Pure, on typed arrays. Units and cameras are the fitted face's.
-import {hierarchy,neighbours,textureAt,vertexNormals} from "./surface.js?v=side1";
-import {visibilityOf} from "./photometric.js?v=side1";
-import {fuse,painted} from "./fit_texture.js?v=side1";
-import {unpack} from "./compact.js?v=side1";
+import {hierarchy,neighbours,textureAt,vertexNormals} from "./surface.js?v=front1";
+import {visibilityOf} from "./photometric.js?v=front1";
+import {fuse,painted} from "./fit_texture.js?v=front1";
+import {unpack} from "./compact.js?v=front1";
 
 const LINEAR=Float32Array.from({length:256},(_,i)=>{const v=i/255;return v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4;});
 const DARK=.012;                                      // added before taking logarithms: the noise of a dark pixel is no detail

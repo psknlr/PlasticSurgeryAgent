@@ -1,12 +1,12 @@
 // Runs one reconstruction away from the page. Messages stay between this page and its own workers. It says when it is
 // ready: only then does the page hand over the pictures, which move here and are not copied.
-import {reconstruct} from "./reconstruct.js?v=side1";
-import {lookOf} from "./relief.js?v=side1";
-import {buffersOf} from "./compact.js?v=side1";
-import {growStrands} from "./strands.js?v=side1";
-import {loadKernel} from "./kernel.js?v=side1";
-import {loadPrior} from "./prior.js?v=side1";
-import {assign,helper} from "./handover.js?v=side1";
+import {reconstruct} from "./reconstruct.js?v=front1";
+import {lookOf} from "./relief.js?v=front1";
+import {buffersOf} from "./compact.js?v=front1";
+import {growStrands} from "./strands.js?v=front1";
+import {loadKernel} from "./kernel.js?v=front1";
+import {loadPrior} from "./prior.js?v=front1";
+import {assign,helper} from "./handover.js?v=front1";
 
 const hand=(message,buffers)=>self.postMessage(message,[...new Set(buffers.filter(Boolean))]);
 // Of a head's picture the colours need to know where the hair is; its pixels stay here, for the hair.

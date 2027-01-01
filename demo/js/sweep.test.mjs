@@ -334,12 +334,13 @@ test("162 images on request, and from the start on a computer with enough memory
   const path=turnSlowly(), sweep=createSweep(FINEST);
   for(const v of path) sweep.offer(v);
   assert.ok(sweep.frames().length>=150,String(sweep.frames().length));
-  globalThis.matchMedia=()=>({matches:true});t.after(()=>delete globalThis.matchMedia);
+  globalThis.matchMedia=q=>({matches:/fine/.test(q)});t.after(()=>delete globalThis.matchMedia);
   assert.equal(panel(t).el.sweepFinest.attrs["aria-pressed"],"true");
 });
 test("326 images are offered where there is memory for them, and not on a phone",t=>{
-  assert.equal(panel(t).el.sweepFullest.disabled,true);
-  globalThis.matchMedia=()=>({matches:true});t.after(()=>delete globalThis.matchMedia);
+  t.after(()=>delete globalThis.matchMedia);
+  globalThis.matchMedia=q=>({matches:/coarse/.test(q)});assert.equal(panel(t).el.sweepFullest.disabled,true);
+  globalThis.matchMedia=q=>({matches:/fine/.test(q)});
   const {el}=panel(t);assert.equal(el.sweepFullest.disabled,false);el.sweepFullest.onclick();
   assert.equal(el.sweepFullest.attrs["aria-pressed"],"true");assert.match(el.sweepHint.textContent,/162 张相近/);
 });

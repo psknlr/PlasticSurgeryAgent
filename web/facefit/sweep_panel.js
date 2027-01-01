@@ -11,8 +11,8 @@ const FINISH="就用这些角度建模", why=e=>e?.message || "处理失败，�
 // Coverage is kept in the camera's frame. A person filming themselves turns the other way.
 const PLANS={sweepFullest:FULLEST,sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
 // More pictures are more memory: a computer starts with 162, a phone with 81. 326 take over two gigabytes, where a phone closes the page.
-const roomy=()=>!!globalThis.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches && !(navigator.deviceMemory<8);
-const usual=()=>roomy() ? FINEST : DENSE;
+const small=()=>!!globalThis.matchMedia?.("(pointer: coarse)")?.matches || globalThis.navigator?.deviceMemory<8;
+const usual=()=>globalThis.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches && !small() ? FINEST : DENSE;
 const TURN={
   user:{front:"front",right:"faceLeft",left:"faceRight",low:"faceUp",high:"faceDown"},
   environment:{front:"front",right:"right",left:"left",low:"down",high:"up"},
@@ -77,7 +77,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepLens").disabled=$("sweepGuide").disabled=busy;
     text("sweepRecord",$("sweepGuide").checked ? "对准后自动录制" : "开始录制");text("sweepFinish",FINISH);
     $("sweepOutline").hidden=true;text("sweepSay","");
-    for(const [id,p] of Object.entries(PLANS)) {$(id).disabled=busy || p===FULLEST && !roomy();$(id).setAttribute("aria-pressed",String(plan===p));}
+    for(const [id,p] of Object.entries(PLANS)) {$(id).disabled=busy || p===FULLEST && small();$(id).setAttribute("aria-pressed",String(plan===p));}
     $("sweepLens").setAttribute("aria-pressed",String(facing==="environment"));
     text("sweepLensText",facing==="user" ? "前置自拍" : "后置由他人拍摄");
     video.hidden=!live;$("sweepIdle").hidden=live;
@@ -206,7 +206,7 @@ export function createSweepPanel($,page,tools=loadTools) {
   $("sweepStop").onclick=stop;
   $("sweepLens").onclick=()=>{facing=facing==="user"?"environment":"user";show("idle");};
   for(const [id,p] of Object.entries(PLANS)) $(id).onclick=()=>{plan=p;show("idle");};
-  if(!roomy()) $("sweepFullest").textContent+="（限电脑）";
+  if(small()) $("sweepFullest").textContent+="（限电脑）";
   show("idle");
   // Leaving the page ends filming; reading a file and building carry on.
   return {hide(){if(phase==="live" || phase==="loading" && media) stop();},

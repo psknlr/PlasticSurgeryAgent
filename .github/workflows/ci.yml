@@ -97,11 +97,11 @@ jobs:
       - name: Filming with the outline on, in Chrome
         run: |
           mkdir guided && cp run/video.mp4 guided/
-          node tools/face_video/browser_check.mjs --site dist --dir guided --hair --ways guide --limit 150
+          node tools/face_video/browser_check.mjs --site dist --dir guided --hair --ways guide --limit 200
           python tools/face_video/score.py run/truth.npz guided/browser_guide.json --worst 1.0
-          node tools/face_video/browser_check.mjs --site dist --dir guided --hair --ways guide --phone --limit 150
+          node tools/face_video/browser_check.mjs --site dist --dir guided --hair --ways guide --phone --limit 200
       - name: From video to model in Chrome
-        run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles
+        run: node tools/face_video/browser_check.mjs --site dist --dir run --hair --styles --limit 200
       - name: The same video at four times the pixels, as a 4K phone gives it
         run: |
           mkdir four && ffmpeg -y -loglevel error -i run/video.mp4 -vf scale=2160:3840:flags=lanczos -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p four/video.mp4
@@ -111,7 +111,7 @@ jobs:
       - name: A bald head with other ears and another neck, measured in Chrome
         run: |
           python tools/face_video/render.py sides --head original --parts large --motion turn --seed 23 --seconds 9 --fps 15
-          node tools/face_video/browser_check.mjs --site dist --dir sides --ways file --sides
+          node tools/face_video/browser_check.mjs --site dist --dir sides --ways file --sides --limit 200
           python tools/face_video/score_sides.py sides/truth.npz sides/browser_file.json sides/browser_file_head.json --worst 4
       - name: 326 photographs of a 4K film that turns to the full profile, in Chrome
         run: |
@@ -123,7 +123,7 @@ jobs:
       - name: Bangs, one hard lamp, blinks and an unseen crown in Chrome, with clean skin
         run: |
           python tools/face_video/render.py bangs --head hump --motion turn --seed 82 --seconds 9 --fps 12 --hair fringe --light hard --eyes --below 7 --away 520
-          node tools/face_video/browser_check.mjs --site dist --dir bangs --ways file,finest --hair
+          node tools/face_video/browser_check.mjs --site dist --dir bangs --ways file,finest --hair --limit 200
           python tools/face_video/score_skin.py bangs/browser_file_skin.jpg bangs/browser_finest_skin.jpg --hair .05 --borders 24
           python tools/face_video/score.py bangs/truth.npz bangs/browser_file.json bangs/browser_finest.json --worst 1.0
           for way in file finest; do

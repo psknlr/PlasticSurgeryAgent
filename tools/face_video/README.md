@@ -37,6 +37,16 @@ aside, and `--below DEGREES` keeps the camera under the face, so that no picture
 `--light side` puts a window beside the head and a lamp behind it, `--shine 3` makes the skin oily enough to clip to
 white, and `--brows light|thin` gives fairer or thinner eyebrows.
 
+## Seen from the side, and 326 photographs, 1 January 2027
+
+The detector of faces loses a turning head about 70 degrees from the front. Until now the film ended there for the page, so it
+never saw a true profile. `render.py` and `studio.py` turn as far as asked with `--turn 86`; `score_profile.py` measures what is seen
+from the side: `line`, millimetres between the true line of the profile and the model's, and its parts; `shape`, from the
+true skin to the model; `skin`, how much of the marks 0.5 to 3 mm wide is right (1 is the same).
+
+Views past the last landmarks are kept by time (`sweep.js`, `aside`) and placed by the skin (`photometric.js`, `onward`): all 48 of
+48 on `p1` and on `p2`, which has one hard lamp, 0.3 to 0.9 degrees from the true direction.
+
 ## Four times the pixels: single hairs and fine skin, 31 December 2026
 
 The page asks the camera for 4K, four times the pixels of the full HD it asked for before, and takes what it gets. The matching

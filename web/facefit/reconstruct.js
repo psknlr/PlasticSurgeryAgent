@@ -86,6 +86,8 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
     catch { /* The face stands without it. */ }
     stats.hair=hair?.stats ?? null;
   }
+  // What lies beside the hair is read with the masks the views agreed on.
+  if(hair) {beside=beside.map((v,k)=>({...v,mask:hair.masks[k]}));delete hair.masks;}
   times.hair=clock()-t;t=clock();
   if(painting) {look=await painting;times.texture+=clock()-t;t=clock();}
   const {texture}=look;stats.relief=look.relief ? {turns:look.relief.turns} : null;

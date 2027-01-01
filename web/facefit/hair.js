@@ -505,13 +505,14 @@ export const hairless=masks=>!(amountOf(masks)>BALD);
 /** Views: [{yaw, pitch, cam, picture:{data,width,height,x0,y0,scale}, mask}] with `cam` as fit_geometry.js describes it for the
  * final face, `mask` one byte of hair per picture pixel. face: {positions (flat), triangles (flat)}.
  * `strands` hairs are drawn over it (strands.js), or by elsewhere(task,buffers), whose answer is passed on as it is.
- * Resolves to {positions,normals,uvs,triangles,seen,atlas:{pixels,width,height},stats}, or null for a head with too
+ * Resolves to {positions,normals,uvs,triangles,seen,atlas:{pixels,width,height},masks (the views' own, settled together),stats}, or null for a head with too
  * little hair to show. */
 export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   const clock=()=>performance.now(), start=clock();
   const amount=amountOf(views.map(v=>v.mask));
   if(!(amount>BALD)) return null;
-  views=agreeing(agreedMasks(views));
+  const agreed=agreedMasks(views), masks=agreed.map(v=>v.mask);
+  views=agreeing(agreed);
   const volume=carve(views,face);
   let mesh=surfaceNets(volume.field,volume.n);
   for(let i=0;i<mesh.p.length;i++) mesh.p[i]=LOW[i%3]+mesh.p[i]*CELL;
@@ -568,7 +569,9 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
     const x=mesh.p[3*i],y=mesh.p[3*i+1],z=mesh.p[3*i+2], o=(k,grow)=>((k===0?x:k===1?y:z)-SKULL.centre[k])/(SKULL.radius[k]+grow);
     const off=Math.hypot(o(0,.5),o(1,.5),o(2,.5))-1, up=Math.min(1,(y-5.5)/1.5,(6.5-z)/1.5), deep=Math.hypot(o(0,THIN-.6),o(1,THIN-.6),o(2,THIN-.6))-1;
     const stands=up>0 ? Math.min(.5,6*off)*up : -1, sunk=y>3 ? -9*deep-1.2 : -9*deep;
-    level[i]=Math.min(Math.max(hair[i]-.5,stands),sunk>0 ? -sunk : .5);
+    // Nor is skin that many views plainly show hair, however far off the guessed skull it is.
+    const bare=looks[i]>.15 ? ease(.5,.25,hairy[i]/looks[i])*ease(2,5,looks[i]) : 0;
+    level[i]=Math.min(Math.max(hair[i]-.5,bare>0 ? stands*(1-bare)-.4*bare : stands),sunk>0 ? -sunk : .5);
   }
   for(let r=0;r<3;r++) {
     const next=level.slice();
@@ -582,8 +585,11 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   shell=largest(shell);shell.from=shell.from.map(i=>outer[i]);
   if(shell.t.length<900) return null;
   shell=trim(shell);
-  const {triangles,from,uvs,atlas,tone}=paint(shell,views,lenses,cosines), flat=facing(shell.p,shell.t), painted=clock();
-  const ringed=many ? rings(shell.p.length/3,shell.t) : null, work=many ? strandTask(shell,flat,ringed,views,cosines,tone,many) : null, strands=work ? (elsewhere ?? growStrands)(work.task,work.buffers) : null;
+  // A parting: skin that many views plainly show between hair, too narrow for the surface to leave open. It is painted as the skin it is, and no hair drawn over it.
+  const near=rings(shell.p.length/3,shell.t), rim=fromRim(shell,near,1.2);
+  const scalp=Float32Array.from(shell.from,(i,j)=>looks[i]>.15 && shell.p[3*j+1]>5 ? ease(.6,.3,hairy[i]/looks[i])*ease(2,5,looks[i])*ease(.1,.7,rim[j]) : 0);
+  const {triangles,from,uvs,atlas,tone}=paint(shell,views,lenses,cosines,scalp), flat=facing(shell.p,shell.t), painted=clock();
+  const ringed=many ? rings(shell.p.length/3,shell.t) : null, work=many ? strandTask(shell,flat,ringed,views,cosines,tone,many,scalp) : null, strands=work ? (elsewhere ?? growStrands)(work.task,work.buffers) : null;
   const m=from.length, positions=new Float32Array(3*m), normals=new Float32Array(3*m), seen=new Uint8Array(m);
   from.forEach((i,j)=>{
     for(let k=0;k<3;k++) {positions[3*j+k]=shell.p[3*i+k];normals[3*j+k]=flat[3*i+k];}
@@ -592,6 +598,6 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   let coat={positions,normals,uvs,triangles:Uint32Array.from(triangles),seen};
   const share=seen.reduce((a,b)=>a+b,0)/m;
   if(strands) {const far=fromRim(shell,ringed,BARE+.3);for(let i=0;i<atlas.pixels.length;i++) if(i%4<3) atlas.pixels[i]*=UNDER;coat=pared(coat,Float32Array.from(from,i=>far[i]-BARE));}
-  return {...coat,atlas,strands,
+  return {...coat,atlas,strands,masks,
     stats:{views:views.length,thick:volume.thick,seen:share,milliseconds:{carve:carved-start,strands:clock()-painted,total:clock()-start}}};
 }

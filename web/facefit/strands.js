@@ -74,14 +74,14 @@ function direction(shell,views,lensOf,cosines) {
 }
 
 /** All that growStrands() needs, as plain data without the pictures' colours where their light alone is there: it can go to a worker, `buffers` with it. */
-export function strandTask(shell,normal,ring,views,cosines,tone,many) {
+export function strandTask(shell,normal,ring,views,cosines,tone,many,scalp=null) {
   const small=views.map(({cam:{f,right,up,view,tx,ty,d,frame:{width,height}},picture,mask,light,fine})=>
     ({cam:{f,right,up,view,tx,ty,d,frame:{width,height}},picture:{...picture,data:null},mask,...light ? {light} : {fine:fine||picture}}));
-  return {task:{shell:{p:shell.p,t:shell.t,from:shell.from},normal,ring,views:small,cosines,tone,many},buffers:small.map(v=>v.light?.luma.buffer)};
+  return {task:{shell:{p:shell.p,t:shell.t,from:shell.from},normal,ring,views:small,cosines,tone,many,scalp},buffers:small.map(v=>v.light?.luma.buffer)};
 }
 /** Strands over a shell, from what strandTask() gathers: {points (3 a joint), colors (4 a joint, 16 bits, linear), starts (first joint of each strand, and one
  * past the last), seen (how much of each a view saw, 0 to 1)}. */
-export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,seed=7}) {
+export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,seed=7,scalp=null}) {
   const HOLD=.04, lensOf=(v,picture)=>lens({cam:v.cam,picture});
   const n=shell.p.length/3,{p,t,from}=shell,{start,index}=ring;
   const {A,wild,looks,sights}=direction(shell,views,lensOf,cosines);
@@ -145,6 +145,7 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
     return best;
   };
   const flow=[0,0,0],up=[0,0,0],on=[0,0,0],hue=[0,0,0];let unruly=0,main=0;
+  const bald=()=>{let s=0;for(let k=0;k<near.length;k+=2) s+=near[k+1]*scalp[near[k]];return s;};
   const read=(x,y,z)=>{
     let d=around(x,y,z);if(!near.length) d=around(x,y,z,1);if(!near.length) return Infinity;
     flow.fill(0);up.fill(0);on.fill(0);hue.fill(0);unruly=0;let most=0;
@@ -170,7 +171,7 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
         else if(Math.abs(stands)<.35 || dir>0 && off>under) {const k=(under-off)*(1-ease(.35,.7,Math.abs(stands)));x+=k*up[0];y+=k*up[1];z+=k*up[2];}
         if(dir>0 && stands>.3 && off>.05+.35*long*long) break;
         if(dir<0 && off<-1.9) break;
-        list.push([x,y,z,dir*flow[0],dir*flow[1],dir*flow[2],up[0],up[1],up[2],past,unruly,hue[0],hue[1],hue[2],main]);
+        list.push([x,y,z,dir*flow[0],dir*flow[1],dir*flow[2],up[0],up[1],up[2],past,unruly,hue[0],hue[1],hue[2],main,scalp ? bald() : 0]);
         x+=dir*STEP*flow[0];y+=dir*STEP*flow[1];z+=dir*STEP*flow[2];
       }
       parts.push(list);
@@ -200,8 +201,8 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
         {const j=3*i,off=(x-p[j])*N[j]+(y-p[j+1])*N[j+1]+(z-p[j+2])*N[j+2];much*=1-.62*ease(0,-.9,off);}                    // what lies under other hair is darker
         for(let k=0;k<3;k++) c[k]=65535*LINEAR(c[k]*much);
       }
-      const fade=Math.min(1,ease(-.02,.22,f),1-ease(.86,1.02,f))*(past>1 ? .8 : 1);
-      colors.push(c[0],c[1],c[2],65535*Math.max(.12,fade));
+      const fade=Math.min(1,ease(-.02,.22,f),1-ease(.86,1.02,f))*(past>1 ? .8 : 1), none=1-ease(.25,.6,told[4]||0);
+      colors.push(c[0],c[1],c[2],65535*Math.max(.12,fade)*none);
     }
     starts.push(points.length/3);seen.push(shown/m);
   }

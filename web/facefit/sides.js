@@ -769,11 +769,11 @@ export function colourSides(views) {
   return (bust,face,solids,tone,u)=>{
     if(views.length<8) return;
     const seen=colourBeside(views,bust,face,solids,tone,u);if(!seen) return;
-    const n=bust.positions.length/3,{first,cover,dye,gap,deep,colors,seen:shaped}=bust, plain=bust.bare;
+    const n=bust.positions.length/3,{first,cover,dye,gap,past,deep,colors,seen:shaped}=bust, plain=bust.bare;
     // An ear whose shape was not found is not where the pictures show one.
     for(let i=first;i<n;i++) if(!(shaped[i]>0)) seen[4*i+3]=0;
     const sure=placed(bust);for(let i=0;i<first;i++) seen[4*i+3]*=sure[i];
-    for(let i=0;i<n;i++) if(cover[i]) cover[i]*=1-mix(1,ease(1.5,3,gap[i]),deep[i])*ease(.1,.6,seen[4*i+3]);   // bare skin was seen there, not a gap in the hair
+    for(let i=0;i<n;i++) if(cover[i]) cover[i]*=1-mix(1,ease(1.5,3,gap[i]),deep[i]*(1-past[i]))*ease(.1,.6,seen[4*i+3]);   // bare skin was seen there, not a gap in the hair
     const ring=neighbours({triangles:bust.all,n}), done=runOn(seen,plain,ring);
     // Where it meets the face it takes the face's own tone, and gives that up over the next few centimetres.
     const tones=Array.from({length:468},(_,j)=>tone(j)), meet=new Float32Array(4*n), here=new Float32Array(3*n);

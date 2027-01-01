@@ -173,8 +173,8 @@ try {
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
   for(const way of o.ways.split(",")) {     // the last two: the file again, in the other modes
-    const from=complaints.length;let peak=0,stage="page";const most={};   // by stage, in megabytes of its own
-    const watch=setInterval(()=>{const [all,own]=held();peak=Math.max(peak,all);most[stage]=Math.max(most[stage]||0,own);},250);
+    const from=complaints.length;let peak=0,stage="page";const most={};   // by stage, in megabytes: of its own, and with what it shares or maps
+    const watch=setInterval(()=>{const [all,own]=held();peak=Math.max(peak,all);most[stage]=[own,all].map((v,k)=>Math.max(v,most[stage]?.[k]||0));},250);
     try {
       await send("Page.navigate",{url:home});
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");

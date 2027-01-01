@@ -1,9 +1,9 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=four1";
-import {cutFace,cutHead} from "./crop.js?v=four1";
-import {separation} from "./policy.js?v=four1";
-import {light,pack} from "./compact.js?v=four1";
+import {createSweep,schedule,between,FAST} from "./sweep.js?v=side1";
+import {cutFace,cutHead,cutTurned} from "./crop.js?v=side1";
+import {separation} from "./policy.js?v=side1";
+import {light,pack} from "./compact.js?v=side1";
 
 const LARGE=4.5;                                      // and between two that both keep the large ones
 const HEADS=3.5;                                      // degrees between two views that both keep a picture of the head
@@ -16,22 +16,44 @@ const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reje
   good.forEach(n=>target.addEventListener(n,yes));bad.forEach(n=>target.addEventListener(n,no));
 });
 
+// A head turned on past where landmarks are found: what there is round the place where they were last. All kept small, there being many.
+const small=picture=>picture && pack(picture), same=picture=>picture;
+const PROFILES=170;                                   // ms between two of them that both keep a picture of the head
+function aside(sweep,source,width,height,time,seen,{tall,head,close,light:hairs}) {
+  const slot=sweep.aside?.({time,sharpness:seen.sharpness});
+  if(sweep.beyond?.away(time)) seen={...seen,away:true};
+  if(!slot) return seen;
+  const {landmarks}=slot.after, crop=cutTurned(source,landmarks,width,height,tall);
+  delete slot.after;
+  if(!crop) {sweep.beyond.drop(slot);return seen;}
+  Object.assign(slot,{width,height,role:"capture",crop:pack(crop)});
+  const alone=(key,gap)=>!sweep.beyond.frames().some(k=>k[key] && k!==slot && Math.abs(k.time-time)<gap);
+  if(alone("picture",PROFILES)) slot.picture=small(cutHead(source,landmarks,width,height,head));
+  if(close && crop.scale<.85 && alone("close",3*PROFILES)) slot.close=pack(cutTurned(source,landmarks,width,height,close));
+  if(hairs && slot.picture?.scale<.85 && alone("light",2*PROFILES)) slot.light=light(cutHead(source,landmarks,width,height,hairs));
+  return seen;
+}
+
 /** Consider one frame; keep its face if the sweep wants it. Pixels and landmarks come from the same instant. `judge(seen)`
  * may refuse it (null), or say that it is `poor`: kept while there is no better. */
 export function take(sweep,estimator,source,width,height,time,{tall,head,close,light:hairs}={},judge=null) {
-  const seen=estimator.look(source,width,height), verdict=judge ? judge(seen,width,height,time) : {};
+  const seen=estimator.look(source,width,height);
+  if(!seen.landmarks?.length && Number.isFinite(seen.sharpness)) return aside(sweep,source,width,height,time,seen,{tall,head,close,light:hairs});
+  const verdict=judge ? judge(seen,width,height,time) : {};
   if(!verdict) return seen;
   const slot=sweep.offer({...seen,...verdict,time,width,height});
   if(slot) {
     slot.crop=cutFace(source,seen.landmarks,width,height,tall);
     if(!slot.crop) sweep.drop(slot);
     else {
+      const near=slot.crop.scale<.85;
       Object.assign(slot,{width,height,role:"capture"});
-      if(!sweep.frames().some(k=>k.picture && k!==slot && separation(k,slot)<HEADS)) slot.picture=cutHead(source,seen.landmarks,width,height,head);
+      if(!sweep.frames().some(k=>k.picture && k!==slot && separation(k,slot)<HEADS)) slot.picture=(close ? small : same)(cutHead(source,seen.landmarks,width,height,head));
       // The skin's finest detail and the hair's lines, as large as they were filmed, where that is more than the pictures above hold.
       const alone=key=>!sweep.frames().some(k=>k[key] && k!==slot && separation(k,slot)<LARGE);
-      if(close && slot.crop.scale<.85 && alone("close")) slot.close=pack(cutFace(source,seen.landmarks,width,height,close));
+      if(close && near && alone("close")) slot.close=pack(cutFace(source,seen.landmarks,width,height,close));
       if(hairs && slot.picture?.scale<.85 && alone("light")) slot.light=light(cutHead(source,seen.landmarks,width,height,hairs));
+      if(close) slot.crop=pack(slot.crop);            // hundreds of them are kept
     }
   }
   return seen;

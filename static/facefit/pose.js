@@ -246,7 +246,7 @@ export async function createEstimator({moving=false}={}) {
   const tileCtx=tile.getContext("2d",{willReadFrequently:true});
   tileCtx.imageSmoothingQuality="high";
   let closed=false;
-  let ticks=0;
+  let ticks=0, box=null;                                // where the face last was
   return {
     /** One look at a moving view (a video element or a bitmap of width x height). The detector follows the face from
      * the look before, one inference in place of up to twelve. Blur is reported, not refused: the caller compares. */
@@ -258,8 +258,16 @@ export async function createEstimator({moving=false}={}) {
       ctx.resetTransform();
       ctx.drawImage(source,0,0,width,height);
       const face=task.detectForVideo(canvas,ticks+=33).faceLandmarks[0];   // its clock must rise even when a seek goes back
-      if (!face || face.length!==478) return blank("未检测到人脸，请调整光线并让面部完整入镜");
+      if (!face || face.length!==478) {
+        const gone=blank("未检测到人脸，请调整光线并让面部完整入镜");
+        if (!box) return gone;
+        // A head that has turned on past the detector's sight is still there, and how sharp it is can be said.
+        const [x,y,w,h]=box;
+        tileCtx.drawImage(canvas,x*width,y*height,w*width,h*height,0,0,W,H);
+        return {...gone,sharpness:quality(tileCtx.getImageData(0,0,W,H).data).detail};
+      }
       const seen=assess(model,face.map(({x,y,z})=>({x,y,z})),{image:canvas,width,height},tileCtx,.15);
+      box=seen.yaw!=null ? seen.face_box : box;
       const blocking=seen.reasons.filter(reason=>!/模糊/.test(reason));
       return {...seen,ok:seen.yaw!=null && !blocking.length,reasons:blocking,sharpness:seen.detail};
     },

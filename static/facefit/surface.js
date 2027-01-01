@@ -102,6 +102,41 @@ export function vertexNormals(p,triangles) {
   return out;
 }
 
+const crossing=(p,a,b,c,out)=>{
+  const ux=p[3*b]-p[3*a],uy=p[3*b+1]-p[3*a+1],uz=p[3*b+2]-p[3*a+2],vx=p[3*c]-p[3*a],vy=p[3*c+1]-p[3*a+1],vz=p[3*c+2]-p[3*a+2];
+  out[0]=uy*vz-uz*vy;out[1]=uz*vx-ux*vz;out[2]=ux*vy-uy*vx;return Math.hypot(out[0],out[1],out[2]);
+};
+/** Where a surface has been pushed over itself, as at a nostril, in the corner of the mouth or in an ear: some of its triangles face the other way
+ * than in `base`, the same mesh before. There it takes over the base's shape again, and moves with what is round it. Changes p in place; `held(i)`
+ * corners stay. Resolves to how many triangles were folded. */
+export function unfold(p,base,triangles,ring,held=null,turns=6) {
+  const n=p.length/3, now=[0,0,0], was=[0,0,0], {start,index,weight}=ring;let first=0;
+  for(let turn=0;turn<turns;turn++) {
+    let much=new Float32Array(n),bad=0;
+    for(let q=0;q<triangles.length;q+=3) {
+      const [a,b,c]=[triangles[q],triangles[q+1],triangles[q+2]], s=crossing(p,a,b,c,now),t=crossing(base,a,b,c,was);
+      if(s<.08*t || now[0]*was[0]+now[1]*was[1]+now[2]*was[2]<.1*s*t) {bad++;much[a]=much[b]=much[c]=1;}
+    }
+    if(!turn) first=bad;
+    if(!bad) break;
+    for(let grow=0;grow<3+turn;grow++) {
+      const next=much.slice();
+      for(let i=0;i<n;i++) for(let k=start[i];k<start[i+1];k++) {const v=much[index[k]]-(grow<1+turn ? 0 : .33);if(v>next[i]) next[i]=v;}
+      much=next;
+    }
+    const spots=[];for(let i=0;i<n;i++) if(much[i]>0 && !held?.(i)) spots.push(i);
+    const to=new Float64Array(3*spots.length);
+    for(let round=0;round<30;round++) {
+      for(let s=0;s<spots.length;s++) {
+        const i=spots[s];
+        for(let r=0;r<3;r++) {let m=0;for(let k=start[i];k<start[i+1];k++) {const j=3*index[k]+r;m+=weight[k]*(p[j]-base[j]);}const d=p[3*i+r]-base[3*i+r];to[3*s+r]=base[3*i+r]+d+.8*much[i]*(m-d);}
+      }
+      for(let s=0;s<spots.length;s++) for(let r=0;r<3;r++) p[3*spots[s]+r]=to[3*s+r];
+    }
+  }
+  return first;
+}
+
 // The surface that meets measured offsets along its normals and otherwise keeps the detail of `rest`, the surface
 // the landmarks gave: conjugate gradients on the displacement from it. Weights are inverse variances; the
 // smoothness term compares each vertex with its ring. Offsets that disagree with what their neighbours agree on

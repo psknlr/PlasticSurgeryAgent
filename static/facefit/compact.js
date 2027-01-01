@@ -13,6 +13,15 @@ export function pack({data,width:w,height:h,...rest}) {
   }
   return {luma,chroma,width:w,height:h,...rest};
 }
+/** Its colours at half the size, red, green and blue: what is matched of them. */
+export function halfColour({luma,chroma,width:w,height:h,x0,y0,scale}) {
+  const W=w>>1,H=h>>1,wide=w+1>>1,data=new Uint8ClampedArray(3*W*H);
+  for(let y=0,j=0;y<H;y++) for(let x=0,i=2*y*w,c=2*y*wide;x<W;x++,i+=2,c+=2,j+=3) {
+    const l=(luma[i]+luma[i+1]+luma[i+w]+luma[i+w+1])/4,u=chroma[c]-128,v=chroma[c+1]-128;
+    data[j]=l+1.402*v;data[j+1]=l-.344136*u-.714136*v;data[j+2]=l+1.772*u;
+  }
+  return {width:W,height:H,x0,y0,scale:scale/2,data};
+}
 /** A picture as RGBA again, whichever way it was kept. */
 export function unpack(picture) {
   if(!picture.luma) return picture;

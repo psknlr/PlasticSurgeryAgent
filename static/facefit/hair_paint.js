@@ -1,6 +1,7 @@
 // The hair's colours: one picture over the whole shell, from every view that sees a place, going over softly into strands
 // drawn in the same colours where no view looked. Runs on typed arrays, on the device.
-import {lens,place,spread,facing,SKULL} from "./hair.js?v=four1";
+import {unpack} from "./compact.js?v=side1";
+import {lens,place,spread,facing,SKULL} from "./hair.js?v=side1";
 
 const clamp=(v,a,b)=>v<a?a:v>b?b:v, ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
 const TEXEL=.065, WIDTH=2048, TALLEST=2048, PAD=3;      // cm; the picture's size in texels
@@ -205,7 +206,7 @@ export function paint(shell,views,lenses,cosines) {
   // Painted: the soft tone of the place, times what the views' strands add to their own soft tone there.
   const near=own.map(a=>{let b=a.slice();for(let i=0;i<n;i++) for(let c=0;c<3;c++) b[4*i+c]*=b[4*i+3];
     b=soften(b,4,ring,6);for(let i=0;i<n;i++) {const w=b[4*i+3];for(let c=0;c<3;c++) b[4*i+c]=w>1e-5 ? b[4*i+c]/w : tone[4*i+c];}return b;});
-  const sight=few.map(k=>{const f=views[k].fine||views[k].picture;return {f,c:lens({cam:views[k].cam,picture:f}),m:views[k].picture.scale/f.scale};});
+  const sight=few.map(k=>{const f=unpack(views[k].fine||views[k].picture);return {f,c:lens({cam:views[k].cam,picture:f}),m:views[k].picture.scale/f.scale};});
   const share=own.map(a=>Float32Array.from({length:n},(_,i)=>a[4*i+3]**5));
   const size=WIDTH*height, pixels=new Uint8ClampedArray(4*size), done=new Uint8Array(size), film=new Float32Array(3*size), drawn=new Float32Array(size), trust=new Float32Array(size), base=new Float32Array(3*size);
   const uv=new Float32Array(6*count), spot=[0,0,0], where=[0,0,0], order=few.map((_,k)=>k), power=new Float32Array(few.length);

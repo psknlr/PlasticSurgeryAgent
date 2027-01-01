@@ -1,7 +1,7 @@
 // Browser-only capture. JPEG pixels and result blobs stay in memory on this tab.
-import { createVoice, instruction, phrases, poseCue } from "./voice.js?v=four1";
-import { cameraDenied, openCamera, release } from "./camera.js?v=four1";
-import { createSweepPanel } from "./sweep_panel.js?v=four1";
+import { createVoice, instruction, phrases, poseCue } from "./voice.js?v=side1";
+import { cameraDenied, openCamera, release } from "./camera.js?v=side1";
+import { createSweepPanel } from "./sweep_panel.js?v=side1";
 
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value || ""; };
@@ -620,13 +620,13 @@ export function main(createSession, sweepTools) {
       origin+stats.views+(filming ? " 个角度 · " : " 张拟合照 · ")+
       (stats.refined ? "已按皮肤细节校正，"+Math.round(100*stats.supported)+"% 的表面有多角度依据" :
         "仅按面部特征点拟合，形状较粗略，建议补充角度后重建")+
-      (stats.hair ? " · 含头发" : "")+
+      (stats.thinned ? " · 本机内存不足，已自动减少照片" : "")+(stats.hair ? " · 含头发" : "")+
       (stats.usedPrior?" · 已应用统计先验":stats.priorRequested?" · 统计先验未采用":"")+(stats.experiment?"":" · 形变模型未加载"));
     $("tabs").hidden=true; $("captureArea").hidden=$("sweepArea").hidden=true; $("review").hidden=false;
     $("review").scrollIntoView?.({block:"start"});
     $("modelError").hidden=true; $("back").disabled=true;
     try {
-      const {showModel}=await import("./viewer.js?v=four1");
+      const {showModel}=await import("./viewer.js?v=side1");
       dispose=await showModel($("model"),glb,stats);
     } catch {
       text("modelError","无法在本机渲染。请使用支持 WebGL 2 的浏览器，或下载 GLB 查看。");
@@ -718,7 +718,7 @@ export function main(createSession, sweepTools) {
   $("archive").onclick=()=>build(true);
   $("back").onclick=()=>{ back(); $(filming ? "sweepArea" : "captureArea").scrollIntoView({block:"start"}); };
   document.addEventListener("visibilitychange",()=>{
-    if (!document.hidden) return;
+    if (!document.hidden) return sweeper.seen();
     voice.disable();
     if (stream || waiting) stop();
     sweeper.hide();
@@ -731,7 +731,7 @@ export function main(createSession, sweepTools) {
   video.onloadeddata=controls;
   video.onresize=()=>{ if (stream) {text("pixel",video.videoWidth+" × "+video.videoHeight);box();} };
   new ResizeObserver(()=>{ box(); if (!filming && !$("head").hidden) drawTarget(mesh,active()); }).observe($("stage"));
-  const sweeper=createSweepPanel($,{authorize,present,voice,consented:()=>consent,cueFor:seen=>poseCue(seen,false,true),
+  const sweeper=createSweepPanel($,{authorize,present,voice,consented:()=>consent,cueFor:seen=>poseCue(seen,false,true),store:(()=>{try {return localStorage;} catch {return null;}})(),
     busy:on=>{ if (sweepBusy!==on) { sweepBusy=on; controls(); } }},sweepTools);
   $("boot").hidden=true; $("studio").hidden=false;
   render();
@@ -740,7 +740,7 @@ export function main(createSession, sweepTools) {
 }
 
 if (typeof document!=="undefined") {
-  import("./backend.js?v=four1").then(({createSession})=>main(createSession)).catch(()=>{
+  import("./backend.js?v=side1").then(({createSession})=>main(createSession)).catch(()=>{
     $("studio").hidden=true; $("boot").hidden=false;
     text("boot","无法加载采集工具。请用新版浏览器刷新重试，也可先查看示例回放。");
   });

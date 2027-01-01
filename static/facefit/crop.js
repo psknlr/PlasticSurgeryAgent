@@ -1,6 +1,6 @@
 // The part of a photograph or video frame that holds the face, as pixels in memory. A face taller than LIMIT is
 // reduced to it: finer skin than that costs time and memory and moves the surface by less than its own noise.
-import {headWindow} from "./hair.js?v=four1";
+import {headWindow} from "./hair.js?v=side1";
 const LIMIT=960;
 
 /** Where to cut: the landmarks' box and a margin, in photograph pixels, with the scale to keep it at. */
@@ -18,6 +18,17 @@ export function faceWindow(landmarks,width,height,limit=LIMIT) {
   return {x0,y0,x1,y1,scale};
 }
 
+/** The same for a head that has turned further since its landmarks were last found: all of it, with room to go on turning. As large as the face
+ * would be in a picture `limit` high. */
+export function turnedWindow(landmarks,width,height,limit=LIMIT) {
+  let l=1,t=1,r=0,b=0;
+  for(let i=0;i<468;i++) {const {x,y}=landmarks[i];if(x<l) l=x; if(x>r) r=x; if(y<t) t=y; if(y>b) b=y;}
+  const s=(b-t)*height,cx=(l+r)/2*width;
+  const x0=Math.max(0,Math.floor(cx-.8*s)),x1=Math.min(width,Math.ceil(cx+.8*s)),y0=Math.max(0,Math.floor(t*height-.2*s)),y1=Math.min(height,Math.ceil(b*height+.3*s));
+  if(!(x1-x0>=64 && y1-y0>=64)) return null;
+  return {x0,y0,x1,y1,scale:Math.min(1,limit/(1.16*s))};
+}
+
 let canvas;
 function cut(source,{x0,y0,x1,y1,scale}) {
   const w=Math.floor((x1-x0)*scale),h=Math.floor((y1-y0)*scale);
@@ -31,6 +42,10 @@ function cut(source,{x0,y0,x1,y1,scale}) {
 /** Copy the face out of anything drawable (a video element, an image bitmap). */
 export function cutFace(source,landmarks,width,height,limit) {
   const box=faceWindow(landmarks,width,height,limit);
+  return box && cut(source,box);
+}
+export function cutTurned(source,landmarks,width,height,limit) {
+  const box=turnedWindow(landmarks,width,height,limit);
   return box && cut(source,box);
 }
 /** The whole head and its hair. Hair is found by its outline, in a small copy; its strands and the ears are drawn from this. */

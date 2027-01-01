@@ -1,7 +1,7 @@
-import {unpack} from "./compact.js?v=four1";
-import { dot, normals, project } from "./fit_geometry.js?v=four1";
-import { eyeFaults } from "./eyes.js?v=four1";
-import { spread } from "./hair.js?v=four1";
+import {unpack} from "./compact.js?v=side1";
+import { dot, normals, project } from "./fit_geometry.js?v=side1";
+import { eyeFaults } from "./eyes.js?v=side1";
+import { spread } from "./hair.js?v=side1";
 
 // Barycentric rasterizer in pixel-centre coordinates.
 function raster(size,a,b,c,visit) {
@@ -111,7 +111,7 @@ function fill(values,n) {
 // with open eyes that look where they mostly look serves the eyes.
 const MORE=16;
 function sources(cams) {
-  const targets = [[0,0],[-34,0],[34,0],[-66,0],[66,0],[0,-18],[0,18],[-42,-16],[42,-16],[-42,20],[42,20]];
+  const targets = [[0,0],[-34,0],[34,0],[-66,0],[66,0],[0,-18],[0,18],[-42,-16],[42,-16],[-42,20],[42,20],[-84,0],[84,0]];
   const fault=eyeFaults(cams.map(c=>({yaw:c.angle,pitch:c.pitch,landmarks:c.frame.landmarks,width:c.frame.width,height:c.frame.height})));
   const marked=cams.filter(c=>c.frame.head).length>=12, sharp=cams.map(c=>c.frame.sharpness||0), most=Math.max(...sharp)||1;
   const chosen=targets.map(([y,p],k)=>{
@@ -123,6 +123,8 @@ function sources(cams) {
   const main=[...new Set(chosen)], rest=cams.map((c,i)=>({i,yaw:c.angle,pitch:c.pitch})).filter(({i})=>!main.includes(i) && fault[i]<.5);
   return {views:main.map(i=>({cam:cams[i],fault:fault[i]})),more:spread(rest,MORE).map(({i})=>({cam:cams[i],fault:fault[i]}))};
 }
+/** The views whose pictures the texture is made of. */
+export const painted=cams=>{const {views,more}=sources(cams);return [...views,...more].map(v=>v.cam);};
 const step=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
 const RIM=[127,162,21,54,103,67,109,10,338,297,332,284,251,389,356];   // the face's edge over forehead and temples
 

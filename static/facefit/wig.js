@@ -1,7 +1,7 @@
 // Trying a hairstyle on in the preview: the buttons, the strands' look, and the plain head under them.
 // Nothing here changes the reconstruction or the download.
-import {STYLES,COLORS,groom,wear} from "./styles.js?v=four1";
-import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=four1";
+import {STYLES,COLORS,groom,wear} from "./styles.js?v=side1";
+import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=side1";
 
 const vertex=`
 attribute vec4 along; attribute vec4 tone; varying vec3 vN,vT; varying vec2 vTone;
@@ -48,7 +48,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     b.type="button";b.dataset.hair=id;b.append(label);
     b.onclick=press;$(parent).append(b);list.set(id,b);
   };
-  const skin=head ? head.looks.color : new T.MeshBasicMaterial({vertexColors:true}), clay=new T.MeshStandardMaterial({color:0xe0dacf,roughness:.82});
+  const skin=head ? head.plain : new T.MeshBasicMaterial({vertexColors:true}), clay=new T.MeshStandardMaterial({color:0xe0dacf,roughness:.82});
   const strands=new T.ShaderMaterial({vertexShader:vertex,fragmentShader:fragment,side:T.DoubleSide,
     uniforms:{color:{value:new T.Color()},plain:{value:0}}});
   disposables.push(clay,strands,...head ? [] : [skin]);
@@ -69,6 +69,19 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     disposables.push(geometry);
     bust={mesh:new T.Mesh(geometry,skin),made};
     bust.mesh.visible=false;scene.add(bust.mesh);follows(geometry);
+    if(head?.looks.color.map && made.own) bust.skin=filmed(made);
+  }
+  // Where the views show skin it is the photographs' own here as well: the file's head over this one, fading out at the hairline.
+  function filmed(made) {
+    const {shape}=head,count=shape.positions.length/3,tint=new Float32Array(4*count).fill(1),geometry=new T.BufferGeometry(),same=new Map(),key=k=>shape.positions.subarray(3*k,3*k+3).join();
+    for(let k=0;k<shape.corners;k++) {tint[4*k+3]=0;same.set(key(k),k);}
+    for(const [i,k] of made.seat) tint[4*k+3]=made.own[4*i+3];
+    for(let k=shape.corners;k<count;k++) tint[4*k+3]=tint[4*(same.get(key(k))??0)+3];
+    for(const [name,data,size] of [["position",Float32Array.from(shape.positions),3],["normal",shape.normals,3],["uv",shape.uvs,2],["color",tint,4]]) geometry.setAttribute(name,new T.BufferAttribute(data,size));
+    geometry.setIndex(new T.BufferAttribute(shape.indices,1));
+    const look=new T.MeshBasicMaterial({map:head.looks.color.map,vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),mesh=new T.Mesh(geometry,look);
+    mesh.visible=false;mesh.renderOrder=-1;disposables.push(geometry,look);scene.add(mesh);follows(geometry);
+    return mesh;
   }
   function paint() {                                    // the scalp under the hair takes its colour
     const style=STYLES[current], rgb=style ? COLORS[tint][1] : [0,0,0], out=bust.mesh.geometry.attributes.color, c=new T.Color();
@@ -85,6 +98,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     }
     out.needsUpdate=true;
     bust.mesh.material=look==="clay" ? clay : look==="coverage" && head ? head.looks.coverage : skin;
+    if(bust.skin) bust.skin.visible=bust.mesh.visible && look==="color";
     tints.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===tint)));
   }
   function mark() {
@@ -126,6 +140,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     const dummy=!!bust && (!!style || plain);
     if(hair) hair.visible=id==="own";
     if(bust) bust.mesh.visible=dummy;
+    if(bust?.skin) bust.skin.visible=dummy && look==="color";
     if(head) head.mesh.visible=!dummy && id!=="face";
     if(dummy) paint();
     dressed=dummy ? bust.mesh : null;

@@ -143,6 +143,7 @@ async function withCrops(frames) {
   return out;
 }
 
+const LARGE=1536;                                      // the face's picture where it was filmed in 4K: an iris is then some fifty of its pixels wide
 /** `lean`: one thing after the other, where the device has little memory. */
 export async function buildFace(frames,onProgress=()=>{},usePrior=false,{lean=false}={}) {
   onProgress("正在读取各角度的面部细节…");
@@ -155,7 +156,7 @@ export async function buildFace(frames,onProgress=()=>{},usePrior=false,{lean=fa
     ({yaw,pitch,width,height,role,crop,time,sharpness,...close && {close},...head && {head},landmarks:landmarks?.length ? landmarks.map(({x,y})=>({x,y})) : null}));
   // Those without landmarks are of a head turned further than any are found (sweep.js).
   const views=all.filter(v=>v.landmarks), beyond=all.filter(v=>!v.landmarks);
-  const {dense,texture,relief,hair,head,stats}=await compute({model,weights:m,frames:views,beyond,usePrior,lean,relief:1024,strands:STRANDS},onProgress);
+  const {dense,texture,relief,hair,head,stats}=await compute({model,weights:m,frames:views,beyond,usePrior,lean,size:!lean && views.some(f=>f.close) ? LARGE : 1024,relief:1024,strands:STRANDS},onProgress);
   onProgress("正在导出 GLB…");
   const image=await encodeTexture(texture);
   return {glb:encodeFace(dense,{...texture,image},stats,hair && {...hair,image:await encodeTexture(hair.atlas)},

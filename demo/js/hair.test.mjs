@@ -279,3 +279,38 @@ test("a cheek in deep shadow is not taken for hair, and hair stays hair",async()
     if(wrong) assert.ok(left<.25*wrong,"the shadow goes: "+v.yaw+" "+left/wrong);
   });
 });
+
+// Hair of colour `own` as a phone films it: a veil over everything, strands a few pixels wide of which every third shines in the lamp's colour.
+const filmed=(own,{veil=.03,shine=.12}={})=>{
+  const lin=v=>(v/=255)<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4, out=v=>255*(v<=.0031308 ? 12.92*v : 1.055*v**(1/2.4)-.055);
+  return views.map(v=>{
+    const data=v.picture.data.slice();
+    for(let i=0;i<W*H;i++) {
+      const hair=v.mask[i]>128, x=i%W, y=i/W|0, lit=(x+(y>>4))%3===0 ? shine : 0, rgb=hair ? own : [...data.subarray(4*i,4*i+3)];
+      if(!hair && x>=W/2-3 && x<W/2+3 && y>=H/2 && y<H/2+40) rgb.fill(0);                      // something black in the picture, as a pupil is
+      for(let c=0;c<3;c++) data[4*i+c]=out(lin(rgb[c])+veil+(hair ? lit : 0));
+    }
+    return {...v,picture:{...v.picture,data}};
+  });
+};
+const middle=hair=>{
+  const {pixels,width,height}=hair.atlas,m=hair.positions.length/3,all=[[],[],[]];
+  for(let i=0;i<m;i++) {const k=4*(Math.floor(hair.uvs[2*i+1]*height)*width+Math.floor(hair.uvs[2*i]*width));for(let c=0;c<3;c++) all[c].push(pixels[k+c]);}
+  return all.map(l=>l.sort((a,b)=>a-b)[m>>1]);
+};
+test("black hair that shines stays black, dark-yellow hair yellow, and gray hair gray",()=>{
+  const black=middle(growHair(face,filmed([30,28,27]))), yellow=middle(growHair(face,filmed([168,136,83]))), gray=middle(growHair(face,filmed([166,165,161])));
+  assert.ok(Math.max(...black)<62,`black came out ${black}`);                                    // the mean of the film is 84
+  assert.ok(yellow[0]>135 && yellow[0]-yellow[2]>62,`dark yellow came out ${yellow}`);           // in the film 75 apart without the shine, 58 with it
+  assert.ok(Math.min(...gray)>135 && Math.max(...gray)-Math.min(...gray)<14,`gray came out ${gray}`);
+});
+test("the model is asked for hair twice, the second time with the strands run together",async()=>{
+  const {findHair,softened}=await import("../../web/facefit/hair_mask.js");
+  const striped=new Uint8ClampedArray(4*40*40).fill(255);for(let i=0;i<1600;i++) for(let c=0;c<3;c++) striped[4*i+c]=i%40%2 ? 200 : 0;
+  const soft=softened({data:striped,width:40,height:40}).data;assert.ok(soft.every((v,o)=>o%4===3 ? v===255 : Math.abs(v-100)<20));
+  globalThis.ImageData??=class {constructor(data,width,height) {Object.assign(this,{data,width,height});}};
+  let asked=0;const load=async()=>({close() {},segment({width,height}) {const second=asked++%2;
+    return {confidenceMasks:[{close() {},getAsFloat32Array:()=>Float32Array.from({length:width*height},(_,i)=>i<width ? (second ? 0 : .6) : second ? .9 : .2)}]};}});
+  const frames=await findHair(Array.from({length:20},(_,k)=>({yaw:8*k-76,pitch:0,time:k,picture:{data:new Uint8ClampedArray(4*30*40),width:30,height:40,x0:0,y0:0,scale:1}})),()=>{},load);
+  const {mask}=frames.find(f=>f.head).head;assert.equal(mask[0],153);assert.equal(mask[40],229);assert.equal(asked%2,0);
+});

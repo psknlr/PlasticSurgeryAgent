@@ -416,7 +416,7 @@ function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
 /** How much further out than `now` an ear half under hair shows from the front, and how much lower its lobe ends, [out, down] in centimetres: in each picture
  * from about the front, row by row, the skin beside the face ends where the hair behind the ear begins. Hair may also hang before an ear, so the larger
  * answers count. */
-function flare(views,{now,e,mid,side},high,u) {
+export function flare(views,{now,e,mid,side},high,u) {
   const BINS=7, said=Array.from({length:BINS},()=>[]), lows=[], at=[0,0,0], n=now.length/3;
   for(const v of views) {
     const show=side ? -v.yaw : v.yaw;if(!(show>-12 && show<40) || Math.abs(v.pitch)>16) continue;

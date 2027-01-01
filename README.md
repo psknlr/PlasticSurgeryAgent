@@ -436,7 +436,7 @@ covers each step, and `bash deploy/cloudflare/dev.sh` runs the whole thing local
 | Frame checks, consent, clinical holds, role restrictions and capture retention | `demo/test_capture_quality.py`, `demo/test_twin_api.py`, `demo/js/capture.test.mjs` |
 | Pose, surface integrity, withheld measurements, camera and grade evidence | `demo/test_twin.py`, `demo/test_surface_fidelity.py`, `demo/test_twin_quality.py`, `demo/js/twin_evidence.test.mjs` |
 | Nonmetric preview and clinical photo safeguards | `demo/test_photo_preview.py`, `demo/test_clinical_photo_safety.py` |
-| A video becomes a model on the device, with few enough frames, refusal of weak evidence and no upload | `demo/js/sweep.test.mjs`, `demo/js/photometric.test.mjs`, CI job `capture-page` |
+| A video becomes a model on the device, with few enough frames, refusal of weak evidence and no upload | `demo/js/sweep.test.mjs`, `demo/js/photometric.test.mjs`, CI jobs `capture-page`, `capture-most` |
 | Only signed-in impf.ai accounts reach the workspace and API; the server answers its gateway alone, and a browser cannot name the account | `demo/test_signin.py`, `deploy/cloudflare/test/gate.test.mjs` |
 
 ## Repository layout

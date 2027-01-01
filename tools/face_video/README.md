@@ -15,7 +15,7 @@ modules run unchanged; only decoding differs outside a browser.
 | `score_profile.py` | From the side: how far the line of the profile is from the true one, part by part, the shape of nose, mouth, cheek, jaw, ears and neck, and the skin and its marks beside the face |
 | `score_strands.py` | The angle between the model's strands and the true ones |
 | `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
-| `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
+| `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI jobs `capture-page` and, with 326 photographs, `capture-most`) |
 
 The head is the public scan this repository already ships ("Infinite, 3D Head Scan" by Lee Perry-Smith, CC BY 3.0),
 and three hand-made variants of it: a longer nose with a hump, a wide nose and cheeks with a flat tip, and an

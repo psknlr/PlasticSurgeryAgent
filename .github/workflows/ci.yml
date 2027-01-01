@@ -113,13 +113,6 @@ jobs:
           python tools/face_video/render.py sides --head original --parts large --motion turn --seed 23 --seconds 9 --fps 15
           node tools/face_video/browser_check.mjs --site dist --dir sides --ways file --sides --limit 200
           python tools/face_video/score_sides.py sides/truth.npz sides/browser_file.json sides/browser_file_head.json --worst 4
-      - name: 326 photographs of a 4K film that turns to the full profile, in Chrome
-        run: |
-          python tools/face_video/render.py profile --head original --parts large --motion turn --turn 86 --seed 29 --seconds 24 --fps 15 --away 480
-          mkdir full && ffmpeg -y -loglevel error -i profile/video.mp4 -vf scale=2160:3840:flags=lanczos -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p full/video.mp4
-          cp profile/truth.npz full/
-          node tools/face_video/browser_check.mjs --site dist --dir full --ways finest,fullest --sides --limit 420
-          python tools/face_video/score_profile.py full browser_finest browser_fullest --worst .6
       - name: Bangs, one hard lamp, blinks and an unseen crown in Chrome, with clean skin
         run: |
           python tools/face_video/render.py bangs --head hump --motion turn --seed 82 --seconds 9 --fps 12 --hair fringe --light hard --eyes --below 7 --away 520
@@ -145,8 +138,52 @@ jobs:
             run/style_*.png
             four/*.png
             sides/*.png
-            full/*.png
             guided/*.png
+
+  # The page as it starts, with 326 photographs: of a 4K film that turns to the full profile, by file as a computer does it, and as a phone does it,
+  # by file and by a pretend camera. Prints the memory each stage took (ownMB).
+  capture-most:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {as: computer, ways: "finest,fullest", more: "--sides"}
+          - {as: phone, ways: "photo,fullest", more: "--phone --sides"}
+          - {as: phone filming, ways: filmed, more: "--phone"}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install the renderer's packages (hashed lockfile) and ffmpeg
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libgl1 libegl1 > /dev/null
+          pip install --require-hashes -r deploy/requirements-twin.txt
+      - name: Build the site and render the film
+        run: |
+          python tools/build_browser.py --out dist
+          python tools/face_video/render.py profile --head original --parts large --motion turn --turn 86 --seed 29 --seconds 24 --fps 15 --away 480
+          mkdir full && cp profile/truth.npz full/
+          if [ "${{ matrix.ways }}" = filmed ]; then cp profile/video.mp4 full/     # the pretend camera is a full HD one
+          else ffmpeg -y -loglevel error -i profile/video.mp4 -vf scale=2160:3840:flags=lanczos -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p full/video.mp4; fi
+      - name: From the film to the model in Chrome
+        run: node tools/face_video/browser_check.mjs --site dist --dir full --ways ${{ matrix.ways }} ${{ matrix.more }} --limit 420
+      - name: How close it came
+        run: |
+          [ ! -e full/browser_finest.json ] || python tools/face_video/score_profile.py full browser_finest --worst .6
+          if [ -e full/browser_fullest.json ]; then python tools/face_video/score_profile.py full browser_fullest --worst .6; else python tools/face_video/score_profile.py full browser_filmed --worst 1.0; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: capture-most ${{ matrix.as }}
+          path: full/*.png
 
   container:
     runs-on: ubuntu-latest

@@ -39,7 +39,7 @@ const toneAt=(T,bitmap,uvs)=>{                        // the face's own colour a
 
 /** hair: the reconstructed hair, to show or hide; head: the file's generic head, {mesh,looks,grain}, which gives way to one
  * without the hair's marks; `reframe` tells the view what it has to hold; `follows` ties a head to the face's edge. */
-export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,alive,template}) {
+export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ownHair=()=>{},alive,template}) {
   const disposables=[], small=Math.min(screen.width,screen.height)<700;
   let bust=null, warp=null, worn=null, current=hair ? "own" : "none", dressed=null, tint=null, look="color", turn=0;
   const buttons=new Map(), tints=new Map();
@@ -138,7 +138,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ali
     }
     current=id;
     const dummy=!!bust && (!!style || plain);
-    if(hair) hair.visible=id==="own";
+    if(hair) {hair.visible=id==="own";ownHair(hair.visible);}
     if(bust) bust.mesh.visible=dummy;
     if(bust?.skin) bust.skin.visible=dummy && look==="color";
     if(head) head.mesh.visible=!dummy && id!=="face";

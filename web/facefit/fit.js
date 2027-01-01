@@ -89,12 +89,15 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
     more.materials.push({pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.7},alphaMode:"BLEND",extensions:{KHR_materials_unlit:{}}});
   }
   if(relief) {more.textures.push({source:more.images.length+1});more.images.push({mimeType:"image/jpeg",bufferView:put(relief.image)});}
+  // With the person's own hair on, its edge and single hairs as filmed on the skin. Other viewers show the clean one.
+  const shown=texture.dressed ? more.textures.length+1 : 0;
+  if(shown) {more.textures.push({source:more.images.length+1});more.images.push({mimeType:"image/jpeg",bufferView:put(texture.dressed)});}
   const doc={
     asset:{version:"2.0",generator:stats.synthetic?"PlastiCraft synthetic PCA":"PlastiCraft browser multiview fit",
       copyright:"Adapted and subdivided from the MediaPipe canonical face model (Apache-2.0, https://www.apache.org/licenses/LICENSE-2.0)"},
     scene:0,scenes:[{nodes:[0,...more.nodes.map((_,i)=>i+1)]}],nodes:[{mesh:0,name:"Inferred surface / no physical scale"},...more.nodes],
-    meshes:[{primitives:[{attributes,indices,material:0}]},...more.meshes],
-    materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:.8},...relief && {normalTexture:{index:more.textures.length}}},...more.materials],
+    meshes:[{...shown && {extras:{dressed:shown}},primitives:[{attributes,indices,material:0}]},...more.meshes],
+    materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:.8},...relief && {normalTexture:{index:more.textures.length-(shown ? 1 : 0)}}},...more.materials],
     textures:[{source:0},...more.textures],images:[{mimeType:"image/jpeg",bufferView:image},...more.images],
     ...count && {extensionsUsed:["KHR_materials_unlit"]},
     ...head && {samplers:[{wrapS:33648,wrapT:33648,minFilter:9987,magFilter:9729}]},
@@ -156,10 +159,10 @@ export async function buildFace(frames,onProgress=()=>{},usePrior=false,{lean=fa
     ({yaw,pitch,width,height,role,crop,time,sharpness,...close && {close},...head && {head},landmarks:landmarks?.length ? landmarks.map(({x,y})=>({x,y})) : null}));
   // Those without landmarks are of a head turned further than any are found (sweep.js).
   const views=all.filter(v=>v.landmarks), beyond=all.filter(v=>!v.landmarks);
-  const {dense,texture,relief,hair,head,stats}=await compute({model,weights:m,frames:views,beyond,usePrior,lean,size:!lean && views.some(f=>f.close) ? LARGE : 1024,relief:1024,strands:STRANDS},onProgress);
+  const {dense,texture,dressed,relief,hair,head,stats}=await compute({model,weights:m,frames:views,beyond,usePrior,lean,size:!lean && views.some(f=>f.close) ? LARGE : 1024,relief:1024,strands:STRANDS},onProgress);
   onProgress("正在导出 GLB…");
   const image=await encodeTexture(texture);
-  return {glb:encodeFace(dense,{...texture,image},stats,hair && {...hair,image:await encodeTexture(hair.atlas)},
+  return {glb:encodeFace(dense,{...texture,image,...dressed && {dressed:await encodeTexture(dressed)}},stats,hair && {...hair,image:await encodeTexture(hair.atlas)},
     head && {...head,grain:{...head.grain,image:await encodeTexture(head.grain)},...head.map && {map:{...head.map,image:await encodeTexture(head.map)}}},relief && {image:await encodeTexture(relief,.95)}),stats};
 }
 

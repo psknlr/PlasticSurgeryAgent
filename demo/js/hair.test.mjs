@@ -144,7 +144,7 @@ test("a shaded cheek in a few masks does not give a bald head hair",()=>{
 });
 
 test("the file carries hair as a second mesh in the face's units, and reads back",async()=>{
-  const mesh={positions:model.positions,triangles:model.triangles,uvs:model.uvs}, jpg=new Uint8Array([255,216,255,217,0]);
+  const mesh={positions:model.positions,triangles:model.triangles,uvs:model.uvs}, jpg=new Uint8Array([255,216,255,217,0]), skinOf=()=>new Uint8Array(3);
   const hair={positions:Float32Array.from([0,9,0,1,9,0,0,10,0]),normals:Float32Array.from([0,1,0,0,1,0,0,1,0]),uvs:new Float32Array(6),
     triangles:Uint32Array.from([0,1,2]),seen:Uint8Array.from([1,0,1]),image:jpg};
   const texture={size:4,seen:new Uint8Array(16).fill(1),image:jpg,textureViews:3};
@@ -161,6 +161,9 @@ test("the file carries hair as a second mesh in the face's units, and reads back
   assert.deepEqual(Array.from(all.strands.observed),[1,1,0,0,0]);
   assert.equal(all.strands.colors[3],1);
   assert.ok(Math.abs(all.strands.positions[1]-all.hair.positions[1])<1e-6);
+  // Under their own hair the face has a second picture, with the hair's edge as filmed; the file's first one stays clean.
+  const long=new Uint8Array([255,216,1,2,3,255,217]), worn=parseTwinGlb(await encodeFace(mesh,{...texture,dressed:long},{},{...hair,strands},head,{image:skinOf()}).arrayBuffer());
+  assert.deepEqual([worn.dressed.size,worn.albedo.size,worn.relief.size,all.dressed],[long.length,jpg.length,3,null]);
   assert.equal(all.relief.type,"image/jpeg");assert.equal(all.head.grain,1);assert.ok(!g.relief && !g.strands);
   assert.equal(all.head.map,null);
   // A head painted from the views: its own picture, and beside it the tones and the grain of one without the hair's marks.

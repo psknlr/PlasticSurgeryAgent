@@ -318,7 +318,7 @@ function attachMorph($, geometry, experiment, draw) {
 export async function showModel(element, glb, stats = {}) {
   active.get(element)?.();
   const root = element.shadowRoot || element.attachShadow({ mode: "open" });
-  let disposed = false, frame = 0, bitmap, hairBitmap, grainBitmap, mapBitmap, reliefBitmap, renderer, controls, observer, wig;
+  let disposed = false, frame = 0, bitmap, dressedBitmap, hairBitmap, grainBitmap, mapBitmap, reliefBitmap, renderer, controls, observer, wig;
   const owned = [];
   function dispose() {
     if (disposed) return;
@@ -331,6 +331,7 @@ export async function showModel(element, glb, stats = {}) {
     renderer?.dispose();
     renderer?.forceContextLoss();
     bitmap?.close();
+    dressedBitmap?.close();
     hairBitmap?.close();
     grainBitmap?.close();
     mapBitmap?.close();
@@ -348,11 +349,12 @@ export async function showModel(element, glb, stats = {}) {
       throw new Error("仅能显示本次生成的无标尺面部模型。");
     }
     bitmap = await createImageBitmap(g.albedo, { premultiplyAlpha: "none" });
+    if (g.hair && g.dressed && !disposed) dressedBitmap = await createImageBitmap(g.dressed, { premultiplyAlpha: "none" });
     if (g.hair && !disposed) hairBitmap = await createImageBitmap(g.hair.albedo, { premultiplyAlpha: "none" });
     if (g.head && !disposed) grainBitmap = await createImageBitmap(g.head.albedo, { premultiplyAlpha: "none" });
     if (g.head?.map && !disposed) mapBitmap = await createImageBitmap(g.head.map, { premultiplyAlpha: "none" });
     if (g.relief && !disposed) reliefBitmap = await createImageBitmap(g.relief, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
-    if (disposed) { bitmap.close(); hairBitmap?.close(); grainBitmap?.close(); mapBitmap?.close(); reliefBitmap?.close(); return dispose; }
+    if (disposed) { bitmap.close(); dressedBitmap?.close(); hairBitmap?.close(); grainBitmap?.close(); mapBitmap?.close(); reliefBitmap?.close(); return dispose; }
     root.innerHTML = template;
     const $ = (selector) => root.querySelector(selector);
     const canvas = $("canvas");
@@ -455,6 +457,15 @@ export async function showModel(element, glb, stats = {}) {
       coverage: new T.MeshBasicMaterial({ vertexColors: true }),
     };
     owned.push(...Object.values(materials));
+    // Under their own hair the forehead is as it was filmed, single hairs and all; for another style, or none, it is clean.
+    let dressed = null;
+    if (dressedBitmap) {
+      dressed = new T.Texture(dressedBitmap);
+      owned.push(dressed);
+      Object.assign(dressed, { colorSpace: T.SRGBColorSpace, flipY: false, anisotropy: texture.anisotropy, needsUpdate: true });
+      materials.color.map = dressed;
+    }
+    const ownHair = (on) => { materials.color.map = on && dressed || texture; };
     if (reliefBitmap) {                                  // slopes finer than the mesh, for the plain model under its light
       const relief = new T.Texture(reliefBitmap);
       owned.push(relief);
@@ -586,7 +597,7 @@ export async function showModel(element, glb, stats = {}) {
       (head ? "。" + headNote(head.measured) : "");
     if (stats?.experiment) attachMorph($, geometry, stats.experiment, reshaped);
     light.oninput();
-    if (styling) wig = styling.attachWig({ T, $, g, bitmap, scene, hair: hair?.mesh, head, follows, reframe, draw, alive: () => !disposed,
+    if (styling) wig = styling.attachWig({ T, $, g, bitmap, scene, hair: hair?.mesh, head, follows, reframe, draw, ownHair, alive: () => !disposed,
       template: () => fetch(new URL("./canonical_face.json", import.meta.url), { mode: "same-origin", redirect: "error" }).then(r => {
         if (!r.ok) throw new Error("template"); return r.json(); }) });
     reframe(null);

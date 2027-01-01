@@ -73,7 +73,7 @@ no deep gaps from which to tell haze from hair.
 
 **Detail.** The picture of the hair is up to twice as fine and nearly every place comes from one view, so strands stay sharp and a parting shows
 skin. Where no view looked, filmed curls are carried on. `hairline.js` paints the film on the forehead beside the hair, single hairs
-included. In 4K the picture of the face is 1536 pixels wide on a computer, which clears the edges of pupils and highlights; lashes and the iris were already at the
+included; that is a second picture, shown under the person's own hair only, so that another hairstyle gets a clean forehead. In 4K the picture of the face is 1536 pixels wide on a computer, which clears the edges of pupils and highlights; lashes and the iris were already at the
 limit of the film, so eyes gain little else.
 
 **Ears half under hair** are an estimate. How far they stand out is now read from the front views (`sides.js`, `flare`). Mean error over both ears in

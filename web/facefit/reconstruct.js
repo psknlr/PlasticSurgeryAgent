@@ -106,7 +106,9 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   if(hair) try {film=hairline(hair,beside,surface,texture);} catch { /* The edge of the hair stays as it is drawn. */ }
   try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),
     triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside),film});} catch {head=null;}
-  try {film?.(texture,surface);} catch { /* So does the skin beside it. */ }
+  // The face's picture stays clean, for other hair or none. Under their own, the forehead is shown as it was filmed: a second picture.
+  let dressed=null;
+  if(film) try {dressed={...texture,pixels:texture.pixels.slice()};if(!film(dressed,surface)) dressed=null;} catch {dressed=null;}
   stats.head=head?.measured ?? null;
   times.head=clock()-t;t=clock();
   if(hair) try {hair.strands=await hair.strands;} catch {hair.strands=null;}
@@ -117,5 +119,5 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   }
   times.controls=clock()-t;
   stats.milliseconds={...times,total:clock()-start};
-  return {dense,texture,relief:look.relief,hair,head,stats};
+  return {dense,texture,dressed,relief:look.relief,hair,head,stats};
 }

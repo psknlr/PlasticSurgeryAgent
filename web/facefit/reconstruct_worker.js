@@ -24,8 +24,8 @@ self.onmessage=async({data:{job,skin,size,hairs}})=>{
     // And the single hairs in a third, while the ears and neck are measured here.
     const comb=aside && ((task,buffers,onBegun)=>assign(helper(),{hairs:task},buffers,()=>growStrands(task),undefined,{onBegun,patience:4000}));
     const result=await reconstruct({...job,kernel,prior,spend:true},text=>self.postMessage({progress:text}),aside,comb);
-    const {texture,relief,hair,head}=result;
-    hand({result},[texture.pixels.buffer,texture.seen.buffer,relief?.pixels.buffer,hair?.atlas.pixels.buffer,hair?.strands?.points.buffer,hair?.strands?.colors.buffer,head?.positions.buffer,head?.map?.pixels.buffer]);
+    const {texture,dressed,relief,hair,head}=result;
+    hand({result},[texture.pixels.buffer,texture.seen.buffer,dressed?.pixels.buffer,relief?.pixels.buffer,hair?.atlas.pixels.buffer,hair?.strands?.points.buffer,hair?.strands?.colors.buffer,head?.positions.buffer,head?.map?.pixels.buffer]);
   } catch(e) {self.postMessage({error:e?.message || "处理失败，请检查可用内存。"});}
 };
 self.postMessage({ready:true});

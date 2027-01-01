@@ -579,6 +579,8 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
   return {positions:Float32Array.from(out),seen,ears,free};
 }
 
+/** Whether a corner of the head lies deep in an ear, where it is dark, and not on its rim. */
+export const deepIn=i=>{const {p}=head();return skin(p[3*i],p[3*i+1],p[3*i+2])<.5;};
 /** How far what a picture shows at each corner of the skin is that skin, 0 to 1. Behind the ears the neck is as wide as necks are unless the
  * views have placed it: there the room behind could be taken for it. */
 export function placed({seen,first,skinTriangles}) {
@@ -659,7 +661,7 @@ export function colourBeside(views,bust,face,solids,tone,u) {
   // most of the excess is taken off, and the paler it is, the more it gets of the skin's own cast.
   for(let i=0;i<n;i++) if(mean[4*i+3]>0) {
     const lum=.3*mean[4*i]+.59*mean[4*i+1]+.11*mean[4*i+2], over=lum/usualLight;
-    if(i<bust.first) mean[4*i+3]*=ease(.3,.55,over);                       // a lock of hair that the masks missed
+    mean[4*i+3]*=i<bust.first ? ease(.3,.55,over) : deepIn(i) ? ease(.26,.42,over) : ease(.42,.62,over);    // a lock of hair that the masks missed
     if(over<1.02) continue;
     const to=1.02+.12*(1-Math.exp(-(over-1.02)/.12)), w=ease(1.05,1.45,over);
     for(let r=0;r<3;r++) mean[4*i+r]=mix(mean[4*i+r]*to/over,face3[r]*to,w);

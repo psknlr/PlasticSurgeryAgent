@@ -3,7 +3,7 @@
 // place best. Where none does, the tone goes on with the grain of this face's skin. Pure, on typed arrays.
 import {lens,place,depthMap} from "./hair.js?v=side1";
 import {head,skin,ease,mix,clamp} from "./head.js?v=side1";
-import {ZONE,OFF,cast,placed,usual} from "./sides.js?v=side1";
+import {ZONE,OFF,cast,deepIn,placed,usual} from "./sides.js?v=side1";
 
 const TAU=2*Math.PI, AXIS=-5.7, PAD=6;
 // Centimetres a texel: of the skin, of an ear as seen from its side, and of what is hidden in its folds and behind it.
@@ -149,7 +149,7 @@ export function paintSides(views,bust,face,solids,u,grain,LEVEL) {
   const one=new Float32Array(4*size), cover=bust.cover, plain=head().p;
   // An ear whose shape was not found is not where the pictures show one: neither it nor the skin round it is read from them.
   const half=(p.length/3-first)/2, lost=[0,1].map(k=>{for(let i=first+k*half;i<first+(k+1)*half;i++) if(bust.seen[i]>0) return false;return true;});
-  const where=placed(bust);
+  const where=placed(bust), deep=Uint8Array.from({length:p.length/3-first},(_,k)=>deepIn(first+k) ? 1 : 0);
   const open=Float32Array.from({length:p.length/3},(_,i)=>{
     const side=i<first ? plain[3*i]>0 ? 0 : 1 : i<first+half ? 0 : 1;
     if(lost[side] && (i>=first || ZONE(plain[3*i],plain[3*i+1],plain[3*i+2]))) return 0;
@@ -167,18 +167,18 @@ export function paintSides(views,bust,face,solids,u,grain,LEVEL) {
     const dot=(i,x,y,z)=>{const a=eye[0]-x,b=eye[1]-y,e=eye[2]-z;return (a*N[3*i]+b*N[3*i+1]+e*N[3*i+2])/Math.hypot(a,b,e);};
     // A collar, or what is behind, has another cast than the face's skin.
     const Q=v.picture, face3=depthMap(c,face.positions,face.triangles,mw,mh,1).data, tone=usual(Q,i=>face3[i]<Infinity && M[i]<40), c2=[0,0];
-    // And short hair that the mask missed is far darker than even the shaded part of the face.
+    // And short hair that the mask missed is far darker than even the shaded part of the face, or than the folds of an ear.
     const bright=k=>.3*Q.data[k]+.59*Q.data[k+1]+.11*Q.data[k+2], few=[];for(let i=0;i<mw*mh;i+=7) if(face3[i]<Infinity && M[i]<40) few.push(bright(4*i));
     const shade=few.length>100 ? few.sort((a,b)=>a-b)[Math.floor(.25*few.length)] : 0;
     const strange=(x,y)=>{const a=Math.round((x+.5)*mk-.5),b=Math.round((y+.5)*mk-.5);cast(Q.data,4*(b*mw+a),c2);
-      let dark=0;if(shade && a>3 && b>3 && a<mw-4 && b<mh-4) {let s=0;for(let j=-4;j<=4;j+=4) for(let i=-4;i<=4;i+=4) s+=bright(4*((b+j)*mw+a+i));dark=ease(.68,.48,s/9/shade);}
-      return Math.max(ear0 ? 0 : dark,tone ? Math.max(ease(.7*OFF,OFF,Math.hypot(c2[0]-tone[0],c2[1]-tone[1])),ease(.015,.03,tone[0]-c2[0]),ease(.035,.06,tone[0]-tone[1]-c2[0]+c2[1])) : 0);};let ear0=false;
+      let dark=0;if(shade && a>3 && b>3 && a<mw-4 && b<mh-4) {let s=0;for(let j=-4;j<=4;j+=4) for(let i=-4;i<=4;i+=4) s+=bright(4*((b+j)*mw+a+i));dark=ear0 ? ease(.5,.36,s/9/shade) : ease(.68,.48,s/9/shade);}
+      return Math.max(dark,tone ? Math.max(ease(.7*OFF,OFF,Math.hypot(c2[0]-tone[0],c2[1]-tone[1])),ease(.015,.03,tone[0]-c2[0]),ease(.035,.06,tone[0]-tone[1]-c2[0]+c2[1])) : 0);};let ear0=false;
     one.fill(0);const at=[0,0,0],far=[0,0,0];let any=0;
     for(let q=0;q<T.length;q+=3) {
       if(!kept[q/3]) continue;
       const [a,b,e]=[T[q],T[q+1],T[q+2]],[i,j,k]=[from[a],from[b],from[e]], f=[i,j,k].map(m=>dot(m,p[3*m],p[3*m+1],p[3*m+2]));
       if(Math.max(...f)<LEAST) continue;
-      const ear=ear0=i>=first, bare=[open[i],open[j],open[k]];if(!(Math.max(...bare)>0)) continue;
+      const ear=i>=first;ear0=ear && deep[i-first];const bare=[open[i],open[j],open[k]];if(!(Math.max(...bare)>0)) continue;
       const slack=(ear ? .14 : .3)*u;
       raster(X(a),Y(a),X(b),Y(b),X(e),Y(e),W,H,(o,s,g,m)=>{
         const cos=s*f[0]+g*f[1]+m*f[2];if(cos<LEAST) return;

@@ -176,9 +176,9 @@ export function lookBeside(views,plain,face,u,haired=true) {
   return maps;
 }
 
-/** One set of points from the depths of all directions: {points,normals,colors,trust,count}, flat. A point stands when
+/** One set of points from the depths of all directions, without those that leave(view, point) says to: {points,normals,colors,trust,count}, flat. A point stands when
  * another direction puts the surface at the same place, or when its own match is very good and none contradicts it. */
-export function merge(maps,u) {
+export function merge(maps,u,leave=null) {
   const points=[],normals=[],colors=[],trust=[],at=[0,0,0],c2=[0,0],CELL=.12*u, seats=new Map();
   for(const m of maps) {
     const {ref:{c,w,h,picture:{data}},depth,trust:t,skip,tone}=m;
@@ -192,7 +192,7 @@ export function merge(maps,u) {
       if(tone && cast(data,4*i,c2)>60 && Math.hypot(c2[0]-tone[0],c2[1]-tone[1])>OFF) continue;   // a collar, not skin
       const d=depth[i],l=depth[i-2],r=depth[i+2],o=depth[i-2*w],b=depth[i+2*w];
       if(!(Math.max(Math.abs(l-d),Math.abs(r-d),Math.abs(o-d),Math.abs(b-d))<.9*u)) continue;   // the edge of something nearer
-      const p=spot(x,y,d);let same=0,against=0;
+      const p=spot(x,y,d);let same=0,against=0;if(leave?.(m.ref,p)) continue;
       for(const n of maps) if(n!==m) {
         place(n.ref.c,p[0],p[1],p[2],at);
         const ix=Math.round(at[0]),iy=Math.round(at[1]);
@@ -735,10 +735,11 @@ export function throat({positions:p,triangles,first,free,held},face,views,u) {
 export function measureSides(views,haired,kernel=null) {
   return (bust,face,u)=>{
     if(views.length<8) return null;
-    // From straight beside it an ear hides the head behind it, and the shadow it throws there passes for its rim: where things are is asked of the others.
-    const maps=lookBeside(views.filter(v=>Math.abs(v.yaw)<64),{positions:bust.positions,triangles:bust.skinTriangles},face,u,haired);
+    const maps=lookBeside(views,{positions:bust.positions,triangles:bust.skinTriangles},face,u,haired);
     if(!maps.length) return null;
-    const cloud=merge(maps,u);
+    // From straight beside it an ear hides the head behind it, and the shadow it throws there passes for its rim: round the ears only the other views are asked.
+    const e=bust.positions.slice(3*bust.first), ear=finder(e,Array.from({length:e.length/3},(_,i)=>i).filter(i=>i%5===0),1.5*u);
+    const cloud=merge(maps,u,(ref,p)=>Math.abs(ref.yaw)>64 && ear(p[0],p[1],p[2],1)>=0 && ear.d<1.5*u);
     if(cloud.count<400) return null;
     const bent=bend(bust,cloud,u,haired,views), {seen,ears:[left,right]}=bent, {p,n}=head();let {positions}=bent;
     // Now that everything is about in place, each corner is looked for in the large pictures, as the face's were.

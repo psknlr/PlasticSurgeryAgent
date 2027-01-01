@@ -4,7 +4,7 @@ import {unpack} from "./compact.js?v=front1";
 import {lens,place,spread,facing,SKULL} from "./hair.js?v=front1";
 
 const clamp=(v,a,b)=>v<a?a:v>b?b:v, ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
-const TEXEL=.065, WIDTH=2048, TALLEST=2048, PAD=3;      // cm; the picture's size in texels
+const TEXEL=globalThis.TX??.036, COARSE=.065, WIDTH=2048, TALL=1400, TALLEST=2048, PAD=3;      // cm; the picture's size in texels
 const BLEND=6;                                        // corners (about 3 cm) over which what was filmed goes over into what is drawn
 const lum=(a,o)=>.3*a[o]+.59*a[o+1]+.11*a[o+2];
 
@@ -76,14 +76,21 @@ export function strand([turn,along,round]) {
 // A phone's picture of hair is not its colour. Over it lie a veil (light scattered in the lens, shadows lifted by the phone) and the hair's shine, which has
 // the lamp's colour and not the hair's: on black hair both are far stronger than the hair itself, and a mean of it all is gray.
 const LINEAR=Float32Array.from({length:256},(_,v)=>(v/=255)<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4), shown=v=>255*(v<=.0031308 ? 12.92*Math.max(0,v) : 1.055*v**(1/2.4)-.055);
-const DARK=1.15;                                      // how much lighter matt hair is than the darkest quarter of its strands
-/** The veil over a view: what its darkest places (pupils, nostrils, gaps in the hair) still show, in linear light. */
-function veilOf({picture:{data,width,height}}) {
-  const count=new Uint32Array(256);let n=0;
-  for(let y=1;y<height;y+=2) for(let x=1;x<width;x+=2) {const o=4*(y*width+x);if(data[o+3]===0) continue;count[Math.min(data[o],data[o+1],data[o+2])]++;n++;}
-  let v=0;for(let s=0;v<255 && (s+=count[v])<.0015*n;v++);
-  return .9*LINEAR[v];
+const CRISP=1.2;                                      // taken from a picture and laid on the shell, strands lose some of their contrast
+const DARK=.9;                                      // how much lighter matt hair is than the darkest quarter of its strands
+/** The veil over a view, in linear light: what its darkest places (pupils, nostrils, gaps in the hair) still show. Where the hair has a colour, so have its
+ * gaps, and only what is gray in them is veil. */
+function veilOf({picture:{data,width,height},mask}) {
+  const count=new Uint32Array(1024), sums=new Float64Array(4096), hair=[0,0,0];let n=0;
+  for(let y=1;y<height;y+=2) for(let x=1;x<width;x+=2) {
+    const i=y*width+x,o=4*i;if(data[o+3]===0) continue;
+    const l=4*lum(data,o)|0;count[l]++;n++;for(let c=0;c<3;c++) {const v=LINEAR[data[o+c]];sums[4*l+c]+=v;if(mask[i]>=216 && l<940) hair[c]+=v;}
+  }
+  const dark=[0,0,0];let m=0;for(let l=0;l<1024 && m<.0015*n;l++) if(count[l]) {m+=count[l];for(let c=0;c<3;c++) dark[c]+=sums[4*l+c];}
+  const least=Math.min(...dark)/(m||1), most=Math.max(...dark)/(m||1), gray=Math.min(...hair)/(Math.max(...hair)||1);
+  const g=Math.min(gray,.7);return Math.max(0,mixed(Math.min(least,(least-g*most)/(1-g)),.9*least,ease(.45,.7,gray)));
 }
+const mixed=(a,b,k)=>a+k*(b-a);
 /** How the hair's own colour is made up, [r,g,b] with a lightness of 1, and how far it is from gray (0 to 1): from the lightnesses at which it is purest. */
 function hueOf(views,veils) {
   const bins=Array.from({length:40},()=>[0,0,0,0]);let all=0;
@@ -183,6 +190,34 @@ function tones(own,n,ring) {
   return field;
 }
 
+// How the filmed strands run, 0 straight to 1 in curls: over squares of a few millimetres, how far their slopes keep to one direction.
+function winding(film,trust,width,height) {
+  const B=10;let s=0,m=1e-9;const light=o=>.3*film[3*o]+.59*film[3*o+1]+.11*film[3*o+2];
+  for(let y=1;y+B<height;y+=B) for(let x=1;x+B<width;x+=B) {
+    if(trust[y*width+x]<.9 || trust[(y+B-1)*width+x+B-1]<.9 || trust[(y+B-1)*width+x]<.9 || trust[y*width+x+B-1]<.9) continue;
+    let xx=0,xy=0,yy=0;
+    for(let b=0;b<B;b++) for(let a=0;a<B;a++) {const o=(y+b)*width+x+a,gx=light(o+1)-light(o-1),gy=light(o+width)-light(o-width);xx+=gx*gx;xy+=gx*gy;yy+=gy*gy;}
+    const all=xx+yy;if(all<1e-4) continue;s+=Math.hypot(xx-yy,2*xy)/all;m++;
+  }
+  return m>40 ? ease(.50,.38,s/m) : 0;
+}
+
+// Curls have no direction to draw: a piece of the filmed ones is laid side by side with its mirror image, twice over at two sizes of step, so that it
+// does not show. Null where no piece is large enough; else (x,y) -> how much lighter it is there, about -1 to 1.
+function patchOf(film,trust,width,height) {
+  const sum=new Uint32Array((width+1)*(height+1));
+  for(let y=0;y<height;y++) for(let x=0,row=0;x<width;x++) {row+=trust[y*width+x]>.9 ? 1 : 0;sum[(y+1)*(width+1)+x+1]=sum[y*(width+1)+x+1]+row;}
+  for(let P=220;P>=60;P=P*.8|0) for(let y=0;y+P<=height;y+=8) for(let x=0;x+P<=width;x+=8) {
+    const W=width+1;if(sum[(y+P)*W+x+P]-sum[y*W+x+P]-sum[(y+P)*W+x]+sum[y*W+x]<.995*P*P) continue;
+    const l=new Float32Array(P*P).fill(NaN);let a=0,b=0,n=0;
+    for(let i=0;i<P*P;i++) {const o=3*((y+(i/P|0))*width+x+i%P),v=.3*film[o]+.59*film[o+1]+.11*film[o+2];if(v>.05) {l[i]=Math.log(v);a+=l[i];b+=l[i]**2;n++;}}
+    a/=n||1;for(let i=0;i<P*P;i++) if(!(l[i]===l[i])) l[i]=a;const wide=Math.sqrt(Math.max(1e-6,b/(n||1)-a*a)),fold=v=>{v=((v%(2*P))+2*P)%(2*P);return v<P ? v|0 : 2*P-1-v|0;};
+    const at=(u,v)=>(l[fold(v)*P+fold(u)]-a)/wide;
+    return (X,Y)=>{const k=.5+.5*Math.sin(X*.021+2*Math.sin(Y*.017)),f=Math.sqrt(k*k+(1-k)*(1-k));return .5*(k*at(X,Y)+(1-k)*at(.6*X+.8*Y+37,.8*X-.6*Y+91))/f;};
+  }
+  return null;
+}
+
 // Seen from nowhere: six more directions to lay the unseen parts out from.
 const beyond=()=>[[0,0,-1],[0,1,.01],[.8,.1,-.6],[-.8,.1,-.6],[1,0,.05],[-1,0,.05],[0,.7,-.7],[0,-1,.01]].map(v=>{
   const l=Math.hypot(...v),view=v.map(x=>x/l),s=Math.hypot(view[0],view[2]),right=[view[2]/s,0,-view[0]/s];
@@ -206,6 +241,8 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
   best=soften(best,1,ring,2);
   const deep=steps(n,ring,i=>best[i]<.35), sure=soften(Float32Array.from(deep,v=>ease(0,BLEND,Math.min(v,BLEND))),1,ring,2);
 
+  // As fine as the film has it, where the picture stays small enough.
+  const sharp=Math.min(...few.map(k=>{const f=views[k].light||views[k].fine||views[k].picture,c=lenses[k];return c.d/c.g*views[k].picture.scale/f.scale;}));
   // Laid out: every triangle as one direction sees it, neighbours by the same one.
   const more=beyond(), ways=[...few.map(k=>lenses[k]),...more], eye=ways.map(c=>[0,1,2].map(a=>c.d*c.view[a]-c.tx*c.right[a]-c.ty*c.up[a]));
   const cost=(k,q)=>{
@@ -240,7 +277,7 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
       if(x<part.x0) part.x0=x;if(x>part.x1) part.x1=x;if(y<part.y0) part.y0=y;if(y>part.y1) part.y1=y;
     }
   }
-  const pieces=[...parts.values()].sort((a,b)=>(b.y1-b.y0)-(a.y1-a.y0));let texel=TEXEL,height=0;
+  const pieces=[...parts.values()].sort((a,b)=>(b.y1-b.y0)-(a.y1-a.y0));let texel=Math.min(COARSE,Math.max(TEXEL,sharp)),height=0;
   for(;;texel*=1.15) {
     let x=PAD,y=PAD,row=0,fits=true;
     for(const b of pieces) {
@@ -248,17 +285,17 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
       if(x+w>WIDTH) {x=PAD;y+=row;row=0;}
       b.x=x+PAD;b.y=y+PAD;x+=w;row=Math.max(row,h);
     }
-    height=4*Math.ceil((y+row+PAD)/4);if(fits && height<=TALLEST) break;
+    height=4*Math.ceil((y+row+PAD)/4);if(fits && height<=(texel<COARSE ? TALL : TALLEST)) break;
   }
 
   // Painted: the soft tone of the place, times what the views' strands add to their own soft tone there.
   const near=own.map(a=>{let b=a.slice();for(let i=0;i<n;i++) for(let c=0;c<3;c++) b[4*i+c]*=b[4*i+3];
     b=soften(b,4,ring,6);for(let i=0;i<n;i++) {const w=b[4*i+3];for(let c=0;c<3;c++) b[4*i+c]=w>1e-5 ? b[4*i+c]/w : tone[4*i+c];}return b;});
-  const sight=few.map(k=>{const f=unpack(views[k].fine||views[k].picture);return {f,c:lens({cam:views[k].cam,picture:f}),m:views[k].picture.scale/f.scale};});
+  const sight=few.map(k=>{const f=unpack(views[k].fine||views[k].picture);return {f,c:lens({cam:views[k].cam,picture:f}),m:views[k].picture.scale/f.scale,...views[k].light && {light:views[k].light,finer:views[k].light.scale/f.scale}};});
   const top1=new Float32Array(n);for(const a of own) for(let i=0;i<n;i++) top1[i]=Math.max(top1[i],a[4*i+3]);
   // Strands that two views show do not lie on each other to a hair: nearly all of a place is the one view's that sees it best.
-  const share=own.map(a=>Float32Array.from({length:n},(_,i)=>top1[i]>1e-3 ? (a[4*i+3]/top1[i])**16 : 0));
-  const size=WIDTH*height, pixels=new Uint8ClampedArray(4*size), done=new Uint8Array(size), film=new Float32Array(3*size), drawn=new Float32Array(size), trust=new Float32Array(size), base=new Float32Array(3*size);
+  const share=own.map(a=>Float32Array.from({length:n},(_,i)=>top1[i]>1e-3 ? (a[4*i+3]/top1[i])**48 : 0));
+  const size=WIDTH*height, pixels=new Uint8ClampedArray(4*size), done=new Uint8Array(size), film=new Float32Array(3*size), drawn=new Float32Array(size), at3=new Float32Array(3*size), trust=new Float32Array(size), base=new Float32Array(3*size);
   const bare=new Float32Array(scalp ? size : 0),skinny=new Uint8ClampedArray(scalp ? 3*size : 0),square=few.map(k=>Float32Array.from(from,i=>cosines[k][i]));
   const uv=new Float32Array(6*count), spot=[0,0,0], where=[0,0,0], order=few.map((_,k)=>k), power=new Float32Array(few.length);
   for(const b of pieces) for(const q of b.list) {
@@ -279,10 +316,18 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
       let r=0,g=0,l=0,sum=0;
       for(const v of top) {
         const s=mix(share[v],1,0);if(!(s>1e-5)) continue;
-        const {f,c,m}=sight[v];place(c,X,Y,Z,spot);
+        const {f,c,light,finer}=sight[v];place(c,X,Y,Z,spot);
         const ix=Math.floor(spot[0]),iy=Math.floor(spot[1]);if(ix<1||iy<1||ix>=f.width-2||iy>=f.height-2) continue;
         const fx=spot[0]-ix,fy=spot[1]-iy,e=4*(iy*f.width+ix),h=e+4*f.width,d=f.data, take=c=>(1-fy)*((1-fx)*d[e+c]+fx*d[e+4+c])+fy*((1-fx)*d[h+c]+fx*d[h+4+c]);
-        const soft=near[v], R=(take(0)+3)/(mix(soft,4,0)+3),G=(take(1)+3)/(mix(soft,4,1)+3),L=(take(2)+3)/(mix(soft,4,2)+3), up=.3*R+.59*G+.11*L;
+        const r0=take(0),g0=take(1),l0=take(2);let more=1;
+        if(light) {                                      // how light it is was kept twice as fine as the colour
+          const a=spot[0]*finer,b=spot[1]*finer,jx=Math.floor(a),jy=Math.floor(b);
+          if(jx>0&&jy>0&&jx<light.width-1&&jy<light.height-1) {
+            const tx=a-jx,ty=b-jy,q=jy*light.width+jx,l=light.luma,w=light.width;
+            more=clamp(((1-ty)*((1-tx)*l[q]+tx*l[q+1])+ty*((1-tx)*l[q+w]+tx*l[q+w+1])+3)/(.299*r0+.587*g0+.114*l0+3),.4,2.2);
+          }
+        }
+        const soft=near[v], R=more*(r0+3)/(mix(soft,4,0)+3),G=more*(g0+3)/(mix(soft,4,1)+3),L=more*(l0+3)/(mix(soft,4,2)+3), up=.3*R+.59*G+.11*L;
         // Scalp and glints between the strands are far lighter than the hair: they are brought near its own tone.
         const hold=up>most ? (most+.2*(up-most))/up : 1, grey=ease(1.8,3,up);
         sum+=s;r+=s*hold*(R+grey*(up-R));g+=s*hold*(G+grey*(up-G));l+=s*hold*(L+grey*(up-L));
@@ -301,8 +346,14 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
         }
         if(sum>1e-6) {bare[o]=ease(.1,.5,skin)*ease(.7,.35,hair/all);skinny.set([R/sum,G/sum,L/sum],3*o);}
       }
-      if(trust[o]<1) drawn[o]=strand(fall(X,Y,Z,where));
+      if(trust[o]<1) {at3[3*o]=X;at3[3*o+1]=Y;at3[3*o+2]=Z;}
     }
+  }
+  // Where nothing was filmed the hair is as curly as where it was: how far the strands that were keep to one direction says so.
+  const curl=winding(film,trust,WIDTH,height), cut=curl>0 ? patchOf(film,trust,WIDTH,height) : null;
+  for(let o=0;o<size;o++) if(done[o] && trust[o]<1) {
+    const plain=strand(fall(at3[3*o],at3[3*o+1],at3[3*o+2],where));
+    drawn[o]=cut ? plain+curl*(1.6*cut(o%WIDTH,o/WIDTH|0)-plain) : plain;
   }
   // The drawn strands differ from one another as much as the filmed ones do.
   let a=0,b=0,c=0,m=1e-9,z=1e-9;
@@ -312,7 +363,7 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
     pixels[4*o+3]=255;if(!done[o]) continue;
     const s=trust[o], d=level*Math.exp(much*drawn[o]);
     // In between the stronger of the two patterns shows, not the mean of both, which would look like mist.
-    for(let c=0;c<3;c++) {const f=film[3*o+c];pixels[4*o+c]=(base[3*o+c]+3)*(s>=1 ? f : s<=0 ? d : Math.exp(s*Math.log(Math.max(.03,f))+(1-s)*Math.log(d)))*under-3;}
+    for(let c=0;c<3;c++) {const f=film[3*o+c];pixels[4*o+c]=(base[3*o+c]+3)*(s<=0 ? d : Math.exp(s*CRISP*Math.log(Math.max(.03,f))+(1-s)*Math.log(d)))*under-3;}
   }
   if(scalp) for(let o=0;o<size;o++) if(bare[o]>0) for(let c=0;c<3;c++) pixels[4*o+c]+=bare[o]*(skinny[3*o+c]-pixels[4*o+c]);
   for(let r=0;r<PAD;r++) {
@@ -328,5 +379,5 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
     if(j===undefined) {ids.set(key,j=out.length);out.push(i);uvs.push(uv[6*q+2*a],uv[6*q+2*a+1]);}
     triangles[3*q+a]=j;
   }}
-  return {triangles,from:out,uvs:Float32Array.from(uvs),atlas:{pixels,width:WIDTH,height},unseen:Float32Array.from(out,i=>1-sure[i]),tone,matt};
+  return {triangles,from:out,uvs:Float32Array.from(uvs),atlas:{pixels,width:WIDTH,height},unseen:Float32Array.from(out,i=>1-sure[i]),tone,matt,curl};
 }

@@ -367,7 +367,7 @@ def frame(job):
         albedo[on] = base.thin_brows(albedo[on], d[on], a.brows, s["tone"])
     if a.eyes:
         on = np.flatnonzero((np.abs(np.abs(d[:, 0]) - base.EYE[0]) < 17) & (np.abs(d[:, 1] - base.EYE[1]) < 11) & (d[:, 2] > -60))
-        albedo[on] = base.paint_eyes(albedo[on], d[on], *base.eyes_at(k, a.fps, a.seed))
+        albedo[on] = base.paint_eyes(albedo[on], d[on], *base.eyes_at(k, a.fps, a.seed), iris=[float(v) for v in a.iris.split(",")], lids=a.lids)
     ways, power, tint, ambient, sky = s["rig"]
     Rl = R if a.motion == "turn" else np.diag([1., -1, -1])      # room light: fixed to the phone, or to the head
     lost, hidden = np.zeros(len(here), np.float32), None
@@ -455,6 +455,8 @@ def main():
     p.add_argument("--hair", choices=strands.STYLES)
     p.add_argument("--dye", help="hair colour as linear B,G,R")
     p.add_argument("--light", choices=("soft", "hard", "side", "room", "top", "window", "cool", "warm"), default="room")
+    p.add_argument("--iris", default=".035,.06,.11", help="blue, green, red, linear")
+    p.add_argument("--lids", choices=["plain", "single", "double"], default="plain")
     p.add_argument("--bare", action="store_true", help="the hair alone on green, without shine or veil: the colour it ought to come out in")
     p.add_argument("--gloss", type=float, default=1, help="how much the hair shines in the lamp's own colour; healthy straight black hair: about 4")
     p.add_argument("--phone", type=float, default=0, help="how much a phone makes of the picture: glare from what is bright, exposure for the face, lifted shadows, hard sharpening")

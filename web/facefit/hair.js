@@ -646,8 +646,8 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   // A parting: skin that many views plainly show between hair, too narrow for the surface to leave open. It is painted as the skin it is, and no hair drawn over it.
   const near=rings(shell.p.length/3,shell.t), rim=fromRim(shell,near,1.2);
   const scalp=Float32Array.from(shell.from,(i,j)=>looks[i]>.15 && shell.p[3*j+1]>5 ? ease(.6,.3,hairy[i]/looks[i])*ease(2,5,looks[i])*ease(.1,.7,rim[j]) : 0);
-  const {triangles,from,uvs,atlas,tone,matt}=paint(shell,views,lenses,cosines,scalp,many ? UNDER : 1), flat=facing(shell.p,shell.t), painted=clock();
-  const ringed=many ? rings(shell.p.length/3,shell.t) : null, work=many ? strandTask(shell,flat,ringed,views,cosines,tone,many,scalp,matt) : null, strands=work ? (elsewhere ?? growStrands)(work.task,work.buffers) : null;
+  const {triangles,from,uvs,atlas,tone,matt,curl}=paint(shell,views,lenses,cosines,scalp,many ? UNDER : 1), flat=facing(shell.p,shell.t), painted=clock();
+  const ringed=many ? rings(shell.p.length/3,shell.t) : null, work=many ? strandTask(shell,flat,ringed,views,cosines,tone,many,scalp,matt,curl) : null, strands=work ? (elsewhere ?? growStrands)(work.task,work.buffers) : null;
   const m=from.length, positions=new Float32Array(3*m), normals=new Float32Array(3*m), seen=new Uint8Array(m);
   from.forEach((i,j)=>{
     for(let k=0;k<3;k++) {positions[3*j+k]=shell.p[3*i+k];normals[3*j+k]=flat[3*i+k];}

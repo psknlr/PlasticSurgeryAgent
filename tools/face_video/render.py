@@ -148,24 +148,37 @@ def eyes_at(k, fps, seed):
     return float(o), look
 
 
-def paint_eyes(rgb, d, wide, look):
+def _iris(x, y, r):
+    """Fibres from the pupil outwards, a light ring round it and a dark one at the rim."""
+    a = np.arctan2(y, x)
+    fibres = 1 + .22 * np.sin(37 * a + 3 * np.sin(5 * a)) * np.sin(23 * a + 1.3) + .15 * np.sin(61 * a)
+    return ((.75 + .35 * np.exp(-((r - 3) / .7) ** 2)) * fibres * (1 - .55 * np.clip((r - 4.7) / .9, 0, 1)))[:, None]
+
+
+def paint_eyes(rgb, d, wide, look, iris=(.035, .06, .11), lids="plain"):
     """Open eyes on the scan's closed lids: d are skin points in mm from the nose tip; rgb linear, blue first."""
     out = rgb.copy()
     for side in (-1, 1):
         x, y = side * (d[:, 0] - side * EYE[0]), d[:, 1] - EYE[1] - .06 * side * (d[:, 0] - side * EYE[0])
         half = np.sqrt(np.clip(1 - (x / 14.0) ** 2, 0, 1))
         top, low = 5.6 * wide * half, -3.4 * wide * half
+        if lids == "single":                               # no crease; flatter, the inner corner covered
+            inner = np.clip(.5 - x / 14, 0, 1)               # x grows outwards
+            top = 4.3 * wide * half ** 1.25 * (1 - .28 * inner ** 2) + .4 * (1 - inner)
         near = (np.abs(x) < 16) & (np.abs(y) < 9) & (d[:, 2] > -60)
         soft = lambda v: np.clip(v / .5 + .5, 0, 1)[:, None]
         ball = soft(np.minimum(top - y, y - low)) * near[:, None]
         r = np.hypot(x - side * look[0], y - .8 - look[1])
         eye = np.array([.62, .64, .66]) * (1 - .35 * (np.abs(x[:, None]) / 14) ** 2)
-        eye = eye + soft(5.7 - r) * (np.array([.035, .06, .11]) * (.6 + .6 * (r[:, None] / 5.7)) - eye)
+        eye = eye + soft(5.7 - r) * (np.array(iris) * _iris(x - side * look[0], y - .8 - look[1], r) - eye)
         eye = eye * (1 - .93 * soft(2.3 - r))
         eye = eye + soft(.9 - np.hypot(x - side * look[0] + 1.8, y - 2.8 - look[1])) * (.9 - eye)
         lash = np.exp(-((y - top) / .8) ** 2) * (half > .05) * near
         out = out + ball * (eye * (1 - .35 * np.exp(-np.clip(top - y, 0, None) / 1.3))[:, None] - out)
         out = out * (1 - .85 * lash[:, None])
+        if lids == "double":                               # a fold runs along the lid
+            fold = np.exp(-((y - top - 2.4 - .8 * half) / .55) ** 2) * (half > .15) * near
+            out = out * (1 - .55 * fold[:, None])
     return out
 
 

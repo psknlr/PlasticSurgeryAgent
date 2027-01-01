@@ -74,14 +74,14 @@ function direction(shell,views,lensOf,cosines) {
 }
 
 /** All that growStrands() needs, as plain data without the pictures' colours where their light alone is there: it can go to a worker, `buffers` with it. */
-export function strandTask(shell,normal,ring,views,cosines,tone,many,scalp=null,matt=1) {
+export function strandTask(shell,normal,ring,views,cosines,tone,many,scalp=null,matt=1,curl=0) {
   const small=views.map(({cam:{f,right,up,view,tx,ty,d,frame:{width,height}},picture,mask,light,fine})=>
     ({cam:{f,right,up,view,tx,ty,d,frame:{width,height}},picture:{...picture,data:null},mask,...light ? {light} : {fine:fine||picture}}));
-  return {task:{shell:{p:shell.p,t:shell.t,from:shell.from},normal,ring,views:small,cosines,tone,many,scalp,matt},buffers:small.map(v=>v.light?.luma.buffer)};
+  return {task:{shell:{p:shell.p,t:shell.t,from:shell.from},normal,ring,views:small,cosines,tone,many,scalp,matt,curl},buffers:small.map(v=>v.light?.luma.buffer)};
 }
 /** Strands over a shell, from what strandTask() gathers: {points (3 a joint), colors (4 a joint, 16 bits, linear), starts (first joint of each strand, and one
  * past the last), seen (how much of each a view saw, 0 to 1)}. */
-export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,seed=7,scalp=null,matt=1}) {
+export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,seed=7,scalp=null,matt=1,curl:winds=0}) {
   const HOLD=.04, lensOf=(v,picture)=>lens({cam:v.cam,picture});
   const n=shell.p.length/3,{p,t,from}=shell,{start,index}=ring;
   const {A,wild,looks,sights}=direction(shell,views,lensOf,cosines);
@@ -129,7 +129,8 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
     }
     field=next;known=more;
   }
-  for(let i=0;i<n;i++) wild[i]=looks[i]>.3 ? wild[i]/looks[i] : .5;
+  let sum=0,told=1e-9;for(let i=0;i<n;i++) if(looks[i]>.3) {sum+=wild[i];told+=looks[i];}
+  for(let i=0;i<n;i++) wild[i]=looks[i]>.3 ? wild[i]/looks[i] : told>1 ? sum/told : .5;            // curly in front, curly behind
 
   // Where: evenly over the shell.
   const rnd=noise(seed),area=new Float64Array(t.length/3+1);
@@ -183,7 +184,7 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
       const wx=next[0]-last[0],wy=next[1]-last[1],wz=next[2]-last[2],l=Math.hypot(wx,wy,wz)||1;
       const sx=(uy*wz-uz*wy)/l,sy=(uz*wx-ux*wz)/l,sz=(ux*wy-uy*wx)/l;     // sideways
       // Hair whose pictures show no direction is curly: it winds, and stands off the outline by more.
-      const frizz=ease(.5,.85,bad),curl=.02+.14*frizz,jolt=.26*frizz,stray=(.06+.5*frizz)*long*long;
+      const frizz=Math.max(ease(.5,.78,bad),.8*winds),curl=.02+.14*frizz,jolt=.26*frizz,stray=(.06+.5*frizz)*long*long;
       const swing=curl*Math.sin(phase+b*STEP*2.4/long)+jolt*(rnd()-.5),lift=curl*Math.cos(turn+b*STEP*2.1/long)+jolt*(rnd()-.5)+stray*ease(.45,1,f);
       points.push(x+swing*sx+lift*ux,y+swing*sy+lift*uy,z+swing*sz+lift*uz);
       // Its colour: the hair's own there, times how much lighter or darker the picture that sees it best has it than what is round it.

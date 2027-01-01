@@ -47,9 +47,9 @@ def main() -> None:
             size = int((x1 - x0) * s), int((y1 - y0) * s)
             rgb = cv2.cvtColor(cv2.resize(im[y0:y1, x0:x1], size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
             t = time.perf_counter()
-            r = task.segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb)))
+            ask = lambda im: np.asarray(task.segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(im))).confidence_masks[-1].numpy_view()).reshape(size[1], size[0]).copy()
+            mask = np.maximum(ask(rgb), ask(cv2.blur(cv2.blur(rgb, (7, 7)), (7, 7))))      # as hair_mask.js asks it
             spent.append(time.perf_counter() - t)
-            mask = np.asarray(r.confidence_masks[-1].numpy_view()).reshape(size[1], size[0])
             out.write(np.dstack([rgb, np.clip(mask * 255 + .5, 0, 255).astype(np.uint8)]).tobytes())
             rows.append({"at": at, "width": size[0], "height": size[1], "x0": x0, "y0": y0, "scale": s})
             at += 4 * size[0] * size[1]

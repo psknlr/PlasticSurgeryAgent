@@ -234,6 +234,7 @@ function solve(A,b,n) {
 }
 
 const FIT=30,BENDS=15,BENT=.1,STIFF=.01;                           // rounds of settling an ear, and of bending it; how unwillingly it bends
+const ASTRAY=1.3;                                              // cm the outline of an ear half hidden may move it
 const SMOOTH=30, HUGS=5;
 export const ZONE=(x,y,z)=>{const c=z+5.6,b=y-1.0;return Math.abs(x)>4 && (c/3.9)**2+(b/4.6)**2<1;};    // where an ear may be, generously
 
@@ -539,6 +540,9 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
       const span=a=>{let l=Infinity,h=-Infinity;for(let k=1;k<a.length;k+=3) {l=Math.min(l,a[k]);h=Math.max(h,a[k]);}return [l,h];}, [l,h]=span(now),[from,to]=span(s.e), k=1.1*(to-from)/(h-l);
       if(k>1) for(let a=1;a<now.length;a+=3) now[a]=l+k*(now[a]-l);
     }
+    // An outline only corrects a place that is about right: one that carries the ear far off was of something else, a strand or the edge of the hair.
+    let off=0;for(let a=0;a<now.length;a+=3) off+=Math.hypot(now[a]-s.now[a],now[a+1]-s.now[a+1],now[a+2]-s.now[a+2])*3/now.length;
+    if(off>(rim.hidden>.33 ? ASTRAY : 2)*u) continue;
     if(!ears[s.side] && rim.hidden>.33) {if(lost) s.now.set(now);continue;}      // of an ear partly under hair, the rest says where it is, not how large
     s.now.set(now);s.B=B;ears[s.side]=true;for(let a=0;a<half;a++) seen[s.from+a]=Math.max(seen[s.from+a],.8);
   }

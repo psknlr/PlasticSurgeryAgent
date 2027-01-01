@@ -10,8 +10,9 @@ const UHD={width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:30}}, HD={wid
 const FINISH="就用这些角度建模", why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
 // Coverage is kept in the camera's frame. A person filming themselves turns the other way.
 const PLANS={sweepFullest:FULLEST,sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
-// Twice the pictures are twice the memory: a computer starts with them, a phone does not. Either can choose.
-const usual=()=>globalThis.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches && !(navigator.deviceMemory<8) ? FINEST : DENSE;
+// More pictures are more memory: a computer starts with 162, a phone with 81. 326 take over two gigabytes, where a phone closes the page.
+const roomy=()=>!!globalThis.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches && !(navigator.deviceMemory<8);
+const usual=()=>roomy() ? FINEST : DENSE;
 const TURN={
   user:{front:"front",right:"faceLeft",left:"faceRight",low:"faceUp",high:"faceDown"},
   environment:{front:"front",right:"right",left:"left",low:"down",high:"up"},
@@ -76,14 +77,14 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepLens").disabled=$("sweepGuide").disabled=busy;
     text("sweepRecord",$("sweepGuide").checked ? "对准后自动录制" : "开始录制");text("sweepFinish",FINISH);
     $("sweepOutline").hidden=true;text("sweepSay","");
-    for(const [id,p] of Object.entries(PLANS)) {$(id).disabled=busy;$(id).setAttribute("aria-pressed",String(plan===p));}
+    for(const [id,p] of Object.entries(PLANS)) {$(id).disabled=busy || p===FULLEST && !roomy();$(id).setAttribute("aria-pressed",String(plan===p));}
     $("sweepLens").setAttribute("aria-pressed",String(facing==="environment"));
     text("sweepLensText",facing==="user" ? "前置自拍" : "后置由他人拍摄");
     video.hidden=!live;$("sweepIdle").hidden=live;
     $("sweepStage").classList.toggle("live",live);
     if(!busy) {
       text("sweepSignal","录一段转头视频，直接得到三维模型");
-      const time=plan===FULLEST ? "约 40 秒，两侧都慢慢转到正侧面；建议用电脑，计算时间约为 81 张的三倍。" : plan===FINEST ? "约 30 秒，越慢越清晰，计算时间约为 81 张的两倍。" : plan===DENSE ? "约 20 秒，越慢越清晰。" : "约 15 秒。";
+      const time=plan===FULLEST ? "约 40 秒，两侧都慢慢转到正侧面；精度与 162 张相近，计算时间更长。" : plan===FINEST ? "约 30 秒，越慢越清晰，计算时间约为 81 张的两倍。" : plan===DENSE ? "约 20 秒，越慢越清晰。" : "约 15 秒。";
       text("sweepHint",facing==="user" ? "固定手机，先看镜头，再慢慢向左、向右转头，最后抬头、低头。"+time :
         "请受拍者保持不动，由拍摄者拿着手机绕脸走半圈，再从高处和低处各拍一下。"+time);
       gauge(null);
@@ -205,6 +206,7 @@ export function createSweepPanel($,page,tools=loadTools) {
   $("sweepStop").onclick=stop;
   $("sweepLens").onclick=()=>{facing=facing==="user"?"environment":"user";show("idle");};
   for(const [id,p] of Object.entries(PLANS)) $(id).onclick=()=>{plan=p;show("idle");};
+  if(!roomy()) $("sweepFullest").textContent+="（限电脑）";
   show("idle");
   // Leaving the page ends filming; reading a file and building carry on.
   return {hide(){if(phase==="live" || phase==="loading" && media) stop();},

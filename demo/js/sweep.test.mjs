@@ -337,6 +337,12 @@ test("162 images on request, and from the start on a computer with enough memory
   globalThis.matchMedia=()=>({matches:true});t.after(()=>delete globalThis.matchMedia);
   assert.equal(panel(t).el.sweepFinest.attrs["aria-pressed"],"true");
 });
+test("326 images are offered where there is memory for them, and not on a phone",t=>{
+  assert.equal(panel(t).el.sweepFullest.disabled,true);
+  globalThis.matchMedia=()=>({matches:true});t.after(()=>delete globalThis.matchMedia);
+  const {el}=panel(t);assert.equal(el.sweepFullest.disabled,false);el.sweepFullest.onclick();
+  assert.equal(el.sweepFullest.attrs["aria-pressed"],"true");assert.match(el.sweepHint.textContent,/162 张相近/);
+});
 
 test("stopping releases the camera and a late result changes nothing",async t=>{
   const {el,log,control,release}=panel(t,{fail:"wait"});

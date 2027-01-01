@@ -167,6 +167,16 @@ test("views turned past the last landmarks are placed by the skin, one after the
   assert.ok(gap(refined.positions)<1.1*gap(without.positions));
 });
 
+test("a view near the profile whose landmarks were put in the wrong place is put right by the skin",async()=>{
+  const timed=frames.map((f,i)=>({...f,time:i===4 ? 8000 : i===3 ? 7000 : 100*i}));timed[3].time=7900;
+  const wrong={...photograph(-74,0),landmarks:photograph(-50,0).landmarks,true:-74,time:8300}, between=[-48,-64].map((yaw,k)=>({...photograph(yaw,0),true:yaw,time:7500+650*k}));
+  const cage=fitViews(model,[...timed,...between,wrong]), off=c=>Math.abs(c.angle-cage.cams.find(c=>c.frame===timed[0]).angle+74);
+  assert.ok(off(cage.cams.find(c=>c.frame===wrong))>15,"the landmarks say something else");
+  const refined=await refineFace(cage,flat(interpolating(cage).positions),cage.cams.map(c=>c.frame.crop)), c=refined.cams.find(c=>c.frame.true===-74), front=refined.cams.find(c=>c.frame===timed[0]);
+  assert.ok(Math.abs(c.angle-front.angle+74)<2.5,String(c.angle-front.angle));assert.equal(c.frame.landmarks,null);
+  assert.ok(refined.cams.find(c=>c.frame.true===-64).frame.landmarks,"good ones are kept");
+});
+
 test("one call reconstructs a face from its views and says what it rests on",async()=>{
   const messages=[];
   const {dense,texture,stats}=await reconstruct({model,weights:null,frames,usePrior:false,size:128},m=>messages.push(m));

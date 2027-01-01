@@ -877,34 +877,52 @@ const between=(a,b)=>{                                 // the turn that takes on
   const angle=Math.acos(Math.max(-1,Math.min(1,(M[0]+M[4]+M[8]-1)/2))),s=2*Math.sin(angle)||1;
   return [(M[7]-M[5])/s*angle,(M[2]-M[6])/s*angle,(M[3]-M[1])/s*angle];
 };
-/** Places the `beyond` frames {crop, time, ...} among the cameras, in place of none; resolves to {cams,images} with those that could be. */
+// Near a profile the detector still finds landmarks, but may put them where the face is not, above all when hair hangs beside it. From STEEP
+// (the sine of the angle) on, and wherever a view stands apart from those before and after it, the skin is asked instead.
+const STEEP=.8;
+/** Which of the views ({cam, time}, all with landmarks) have a place that is not to be relied on. */
+export function doubtful(views) {
+  const row=[...views].sort((a,b)=>a.time-b.time), far=(a,b)=>b && Math.abs(a.time-b.time)<700 && Math.hypot(...between(a.cam.R,b.cam.R))>.1+.0012*Math.abs(a.time-b.time);
+  const steep=k=>Math.abs(k.cam.R[6]), apart=new Set(row.filter((k,i)=>steep(k)>.6 && (far(k,row[i-1]) || far(k,row[i+1]))));
+  // There has to be something to start from on either side: if nothing better, the least steep.
+  const out=new Set();
+  for(const side of [1,-1]) {
+    const own=row.filter(k=>side*k.cam.R[6]>.6).sort((a,b)=>apart.has(a)-apart.has(b) || steep(a)-steep(b));
+    own.forEach((k,i)=>{if(i && (apart.has(k) || steep(k)>STEEP)) out.add(k);});
+  }
+  return out;
+}
+/** Places the `beyond` frames {crop, time, ...} among the cameras, and those anew whose landmarks are in doubt; gives {cams,images} with those that could be. */
 function onward(cams,images,beyond,p,levels,fine) {
   const normal=vertexNormals(p,levels[fine].triangles),triangles=levels[1].triangles,many=levels[1].n;
   for(const c of cams) c.centre=centre(c);
-  const placed=cams.map((cam,k)=>({cam,img:images[k],time:cam.of.frame.time})).filter(k=>Number.isFinite(k.time));
-  const sides=placed.filter(k=>Math.abs(k.cam.R[6])>.6).map(k=>({...k,seen:visibility(k.cam,p,normal,triangles)})), left=beyond.slice(), got=[];
+  const timed=cams.map((cam,k)=>({cam,img:images[k],time:cam.of.frame.time})).filter(k=>Number.isFinite(k.time)), doubt=doubtful(timed), placed=timed.filter(k=>!doubt.has(k));
+  const sides=placed.filter(k=>Math.abs(k.cam.R[6])>.6).map(k=>({...k,seen:visibility(k.cam,p,normal,triangles)})), left=[...beyond,...[...doubt].map(k=>({...k.cam.of.frame,landmarks:null,own:k}))], got=[], moved=new Set();
   while(left.length && sides.length) {
     // The one that is closest in time to a view that has its place.
     let who=0,from=null,gap=Infinity;
     left.forEach((f,i)=>{for(const k of sides) {const d=Math.abs(k.time-f.time);if(d<gap) {gap=d;who=i;from=k;}}});
     const [frame]=left.splice(who,1);if(gap>1500) break;
-    const img=frame.pyramid ?? pyramid(unpack(frame.crop)), way=Math.sign(frame.time-from.time)||1;
+    const img=frame.own?.img ?? frame.pyramid ?? pyramid(unpack(frame.crop)), way=Math.sign(frame.time-from.time)||1;
     // The turn so far, from the view before that one.
     const back=[...placed,...sides].filter(k=>way*(from.time-k.time)>30 && way*(from.time-k.time)<700).sort((a,b)=>way*(b.time-a.time))[0];
-    const rate=back ? between(back.cam.R,from.cam.R).map(v=>v*gap/Math.abs(from.time-back.time)) : [0,0,0], moved=back ? from.cam.T.map((v,k)=>(v-back.cam.T[k])*gap/Math.abs(from.time-back.time)) : [0,0,0];
+    const rate=back ? between(back.cam.R,from.cam.R).map(v=>v*gap/Math.abs(from.time-back.time)) : [0,0,0], slid=back ? from.cam.T.map((v,k)=>(v-back.cam.T[k])*gap/Math.abs(from.time-back.time)) : [0,0,0];
     let best=null;
-    for(const bold of BOLD) {
-      const base={...from.cam,of:undefined};
-      const start=turned(base,rate.map(v=>v*bold),[bold*moved[0],bold*moved[1],-bold*moved[2]],1);
+    for(const bold of frame.own ? [...BOLD,null] : BOLD) {                      // at last from where its landmarks put it
+      const base={...(bold===null ? frame.own.cam : from.cam),of:undefined};
+      const start=turned(base,rate.map(v=>v*bold),[bold*slid[0],bold*slid[1],-bold*slid[2]],1);
       const r=resect(start,img,sides,p,normal,triangles,many);
       if(r && (!best || r.count*r.like>best.count*best.like)) best=r;
       if(best && best.like>.6 && best.count>120) break;
     }
+    if(frame.own) moved.add(frame.own.cam);
     if(!best || best.count<60 || best.like<.3) continue;
-    const cam={...best.cam,of:{frame,xy:[],f:best.cam.f,view:[0,0,1]}};cam.centre=centre(cam);
+    const same=frame.own && Math.hypot(...between(frame.own.cam.R,best.cam.R))<.06;           // then its landmarks are right as well
+    const cam={...best.cam,of:same ? frame.own.cam.of : {frame,xy:[],f:best.cam.f,view:[0,0,1]}};cam.centre=centre(cam);
     got.push({cam,img});sides.push({cam,img,time:frame.time,seen:visibility(cam,p,normal,triangles)});
   }
-  return {cams:cams.concat(got.map(g=>g.cam)),images:images.concat(got.map(g=>g.img))};
+  const kept=cams.map((c,k)=>k).filter(k=>!moved.has(cams[k]));
+  return {cams:kept.map(k=>cams[k]).concat(got.map(g=>g.cam)),images:kept.map(k=>images[k]).concat(got.map(g=>g.img))};
 }
 
 // ---- ears, jaw and neck -----------------------------------------------------------------------------------------------------
@@ -963,7 +981,7 @@ async function refine(cage,control,images,progress,prior,beyond) {
     p=refineTo(levels,p,fine,next);like&&=refineTo(levels,like,fine,next);fine=next;
     progress(round/ROUNDS.length);
     await pause();
-    if(round===ONWARD && beyond.length) try {({cams,images}=onward(cams,images,beyond,p,levels,fine));} catch { /* Without them, as before. */ }
+    if(round===ONWARD) try {({cams,images}=onward(cams,images,beyond,p,levels,fine));} catch { /* Without them, as before. */ }
     const settled=settle(cams,images,level,p,levels,fine,round===0);
     if(!settled) {
       if(round<2) return null;

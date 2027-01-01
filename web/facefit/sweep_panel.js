@@ -10,9 +10,26 @@ const UHD={width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:30}}, HD={wid
 const FINISH="就用这些角度建模", why=e=>e?.message || "处理失败，请检查浏览器版本和可用内存。";
 // Coverage is kept in the camera's frame. A person filming themselves turns the other way.
 const PLANS={sweepFullest:FULLEST,sweepFinest:FINEST,sweepDense:DENSE,sweepFast:FAST};
-// More pictures are more memory: a computer starts with 162, a phone with 81. 326 take over two gigabytes, where a phone closes the page.
+// A phone, or a computer with little memory: there the work is done one thing after the other (fit.js).
 const small=()=>!!globalThis.matchMedia?.("(pointer: coarse)")?.matches || globalThis.navigator?.deviceMemory<8;
-const usual=()=>globalThis.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches && !small() ? FINEST : DENSE;
+
+// A browser short of memory closes the page without a word to it. So the number of photographs in work is noted in the browser while it
+// lasts, nothing else, and not while the page is out of sight, where it may be closed for other reasons. A note found on arrival says
+// that so many were too many: the next smaller number is set, until another is chosen.
+const NOTE="plasticraft.sweep";
+export function createMemory(store) {
+  const read=()=>{try {return JSON.parse(store?.getItem(NOTE)) || {};} catch {return {};}};
+  const write=note=>{try {if(Object.keys(note).length) store?.setItem(NOTE,JSON.stringify(note));else store?.removeItem(NOTE);} catch { /* Then without. */ }};
+  const byMost=most=>Object.values(PLANS).find(p=>p.most===most);
+  const was=read(), plans=Object.values(PLANS);
+  let at=null, fell=null, plan=byMost(was.use) ?? FULLEST;
+  if(byMost(was.working)) {fell=byMost(was.working);plan=plans[Math.min(plans.indexOf(fell)+1,plans.length-1)];write({use:plan.most});}
+  const save=()=>write({...plan!==FULLEST && {use:plan.most},...at && {working:at.most}});
+  return {plan,fell,
+    choose(p) {plan=p;at=null;save();},
+    begin(p) {at=p;save();},end() {if(at) {at=null;save();}},
+    sight(seen,p) {at=seen ? p : null;save();}};
+}
 const TURN={
   user:{front:"front",right:"faceLeft",left:"faceRight",low:"faceUp",high:"faceDown"},
   environment:{front:"front",right:"right",left:"left",low:"down",high:"up"},
@@ -36,7 +53,8 @@ const loadTools=async()=>{
 
 /** The panel's controller. `page` supplies what it shares with the photograph modes: consent, voice, the preview. */
 export function createSweepPanel($,page,tools=loadTools) {
-  let phase="idle", token=0, facing="user", plan=usual(), media=null, enough=false, ready=null, ok=false, large=false;
+  const memory=createMemory(page.store);
+  let phase="idle", token=0, facing="user", plan=memory.plan, media=null, enough=false, ready=null, ok=false, large=false;
   let guide=null, look=null;                          // the outline's judge while filming with it, and what it last said
   const text=(id,v)=>{$(id).textContent=v||"";};
   const video=$("sweepVideo");
@@ -77,7 +95,7 @@ export function createSweepPanel($,page,tools=loadTools) {
     $("sweepLens").disabled=$("sweepGuide").disabled=busy;
     text("sweepRecord",$("sweepGuide").checked ? "对准后自动录制" : "开始录制");text("sweepFinish",FINISH);
     $("sweepOutline").hidden=true;text("sweepSay","");
-    for(const [id,p] of Object.entries(PLANS)) {$(id).disabled=busy || p===FULLEST && small();$(id).setAttribute("aria-pressed",String(plan===p));}
+    for(const [id,p] of Object.entries(PLANS)) {$(id).disabled=busy;$(id).setAttribute("aria-pressed",String(plan===p));}
     $("sweepLens").setAttribute("aria-pressed",String(facing==="environment"));
     text("sweepLensText",facing==="user" ? "前置自拍" : "后置由他人拍摄");
     video.hidden=!live;$("sweepIdle").hidden=live;
@@ -94,8 +112,9 @@ export function createSweepPanel($,page,tools=loadTools) {
     release(media);media=null;
     video.srcObject=null;video.classList.toggle("mirrored",false);
   }
-  function stop() {token++;off();if(phase!=="idle") {page.voice.disable();show("idle");}}
+  function stop() {token++;off();memory.end();if(phase!=="idle") {page.voice.disable();show("idle");}}
 
+  const rest=()=>{ready?.then(({estimator})=>estimator.close(),()=>{});ready=null;};
   async function build(sweep,buildFace,mine) {
     const state=sweep.state();
     if(!state.ready) throw Error(!state.count ? "没有找到清晰的人脸。请在光线均匀处重拍，让整张脸入镜。" :
@@ -103,7 +122,9 @@ export function createSweepPanel($,page,tools=loadTools) {
       "缺少"+(state.right<LEAST?"左转":"右转")+"的画面。两侧都要转到，中间不要跳过。");
     show("building");
     text("sweepSignal","正在生成三维模型…");
-    const result=await buildFace([...sweep.frames(),...sweep.beyond.frames()],message=>{if(mine===token) text("sweepHint",message);},false);
+    // The faces are found: what found them goes before the heavy part begins, and comes back from the browser's own store when it is needed.
+    rest();
+    const result=await buildFace([...sweep.frames(),...sweep.beyond.frames()],message=>{if(mine===token) text("sweepHint",message);},false,{lean:small()});
     if(mine!==token) return;
     show("idle");
     await page.present(result,"视频 · ");
@@ -115,8 +136,10 @@ export function createSweepPanel($,page,tools=loadTools) {
     ok=enough=large=false;guide=look=null;notice();
     show("loading");
     text("sweepSignal","正在准备识别组件…");text("sweepHint","首次使用需下载约 16 MB，之后会快很多。");
+    memory.begin(plan);
     try {await work(mine);}
     catch(e) {if(mine===token) {off();show("idle");notice(why(e));}}
+    finally {if(phase==="idle") memory.end();}
   }
   const current=mine=>mine===token;
 
@@ -205,11 +228,12 @@ export function createSweepPanel($,page,tools=loadTools) {
   $("sweepGuide").onchange=()=>show(phase);
   $("sweepStop").onclick=stop;
   $("sweepLens").onclick=()=>{facing=facing==="user"?"environment":"user";show("idle");};
-  for(const [id,p] of Object.entries(PLANS)) $(id).onclick=()=>{plan=p;show("idle");};
-  if(small()) $("sweepFullest").textContent+="（限电脑）";
+  for(const [id,p] of Object.entries(PLANS)) $(id).onclick=()=>{plan=p;memory.choose(p);notice();show("idle");};
   show("idle");
+  if(memory.fell) notice("上次用 "+memory.fell.most+" 张时浏览器中途关闭了页面，可能是内存不足，"+(plan===memory.fell ? "请关闭其他页面后重试。" : "已自动改为 "+plan.most+" 张，请重新录制或导入。"));
   // Leaving the page ends filming; reading a file and building carry on.
-  return {hide(){if(phase==="live" || phase==="loading" && media) stop();},
+  return {hide(){if(phase==="live" || phase==="loading" && media) stop();else if(phase!=="idle") memory.sight(false);},
+    seen(){if(phase!=="idle") memory.sight(true,plan);},
     stop,active:()=>phase!=="idle",
-    close(){stop();ready?.then(({estimator})=>estimator.close(),()=>{});ready=null;}};
+    close(){stop();rest();}};
 }

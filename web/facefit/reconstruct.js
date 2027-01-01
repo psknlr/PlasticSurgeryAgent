@@ -5,11 +5,12 @@ import {denseSurface,experiment} from "./shape.js?v=side1";
 import {refineFace} from "./photometric.js?v=side1";
 import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=side1";
 import {fromOne} from "./prior.js?v=side1";
-import {lookOf} from "./relief.js?v=side1";
+import {lookedAt,lookOf} from "./relief.js?v=side1";
 import {growHair,hairless} from "./hair.js?v=side1";
 import {wholeHead} from "./head.js?v=side1";
 import {measureSides,colourSides} from "./sides.js?v=side1";
 import {paintSkin} from "./side_skin.js?v=side1";
+import {unpack} from "./compact.js?v=side1";
 
 const threes=t=>Array.from({length:t.length/3},(_,i)=>[t[3*i],t[3*i+1],t[3*i+2]]);
 // One photograph: the template's mesh, moved to where the statistics put this face.
@@ -23,8 +24,8 @@ function alone(model,prior,frame) {
  * With `prior` (prior.js) what the views show poorly is filled in as faces are, and a single frame is enough for a guess;
  * `kernel` (kernel.js) is the same work done faster. `aside(skin,size,begun)`, where given, has the skin's look (relief.js) made elsewhere and calls begun() when that is under way.
  * `relief` is the size of the picture of its fine relief and `strands` how many hairs are drawn; 0 leaves them out. `comb(task,buffers,begun)`, where given,
- * has them drawn elsewhere, while this goes on. */
-export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior=null,kernel=null,size=1024,relief=0,strands=0},progress=()=>{},aside=null,comb=null) {
+ * has them drawn elsewhere, while this goes on. `spend`: the pictures are nobody else's, and go as soon as nothing more is read from them. */
+export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior=null,kernel=null,size=1024,relief=0,strands=0,spend=false},progress=()=>{},aside=null,comb=null) {
   const clock=()=>performance.now(), times={}, start=clock();
   progress("正在拟合多视角人脸特征…");
   const lone=frames.length===1 && prior ? alone(model,prior,frames[0]) : null, cage=lone?.cage ?? fitWithPrior(model,frames,usePrior?weights:null);
@@ -59,6 +60,13 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
     Object.assign(stats,{refined:true,views:refined.cams.length,supported:refined.supported,focal:refined.focal,
       medianReprojectionPx:refined.medianReprojectionPx});
   }
+  if(spend) {
+    const read=new Set([...lookedAt(skin.cams)].map(c=>c.frame));
+    for(const f of new Set([...frames,...beyond,...cage.cams.map(c=>c.frame),...skin.cams.map(c=>c.frame)])) {
+      if(f.crop && !(read.has(f) && !f.close)) {const {width,height,x0,y0,scale}=f.crop;f.crop={width,height,x0,y0,scale};}
+      if(!read.has(f)) delete f.close;
+    }
+  }
   const heads=[...frames,...beyond].filter(f=>f.head), near=heads.filter(f=>f.landmarks);
   if(near.length && hairless(near.map(f=>f.head.mask))) for(const f of heads) f.head={...f.head,mask:new Uint8Array(f.head.mask.length)};
   // The colours need nothing of the hair nor it of them: with a helper to hand they are made side by side.
@@ -82,6 +90,7 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   if(painting) {look=await painting;times.texture+=clock()-t;t=clock();}
   const {texture}=look;stats.relief=look.relief ? {turns:look.relief.turns} : null;
   let head=null;
+  for(const v of beside) if(v.fine) v.fine=unpack(v.fine);
   progress("正在测量耳朵和颈部…");
   // Ears and neck as the views show them, on a stand-in for the rest: the face stands without it.
   try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),

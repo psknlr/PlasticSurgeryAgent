@@ -16,14 +16,14 @@ self.onmessage=async({data:{job,skin,size,hairs}})=>{
     if(skin) {const look=lookOf(skin,size);hand({result:look},[look.texture.pixels.buffer,look.texture.seen.buffer,look.relief?.pixels.buffer]);return;}
     if(hairs) {const strands=growStrands(hairs);hand({result:strands},[strands.points.buffer,strands.colors.buffer]);return;}
     const [kernel,prior]=await Promise.all([loadKernel(),loadPrior()]);
-    // Four cores or more: the colours in a second worker, whose pictures of the face are needed nowhere else by then.
-    const aside=navigator.hardwareConcurrency>=4 ? (skin,size,onBegun)=>{
+    // Four cores or more, and room for it: the colours in a second worker, whose pictures of the face are needed nowhere else by then.
+    const aside=!job.lean && navigator.hardwareConcurrency>=4 ? (skin,size,onBegun)=>{
       const bare={...skin,cams:skin.cams.map(c=>({...c,of:null,frame:{...c.frame,head:outline(c.frame.head)}}))};
       return assign(helper(),{skin:bare,size},bare.cams.flatMap(c=>[...buffersOf(c.frame.crop),...buffersOf(c.frame.close)]),()=>lookOf(bare,size),undefined,{onBegun,patience:4000});
     } : null;
     // And the single hairs in a third, while the ears and neck are measured here.
     const comb=aside && ((task,buffers,onBegun)=>assign(helper(),{hairs:task},buffers,()=>growStrands(task),undefined,{onBegun,patience:4000}));
-    const result=await reconstruct({...job,kernel,prior},text=>self.postMessage({progress:text}),aside,comb);
+    const result=await reconstruct({...job,kernel,prior,spend:true},text=>self.postMessage({progress:text}),aside,comb);
     const {texture,relief,hair,head}=result;
     hand({result},[texture.pixels.buffer,texture.seen.buffer,relief?.pixels.buffer,hair?.atlas.pixels.buffer,hair?.strands?.points.buffer,hair?.strands?.colors.buffer,head?.positions.buffer,head?.map?.pixels.buffer]);
   } catch(e) {self.postMessage({error:e?.message || "处理失败，请检查可用内存。"});}

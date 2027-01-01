@@ -132,6 +132,13 @@ test("blank skin gives no evidence: the landmark fit is returned as it was, neve
   assert.equal(dense.positions.length,28881);
 });
 
+test("where there is no room for all the pictures it goes on with every second of them, and says so",async()=>{
+  const plain=Array.from({length:8},()=>frames).flat().map(f=>({...f,crop:{...f.crop,data:new Uint8ClampedArray(4*W*H).fill(140)}}));
+  let asked=0;Object.defineProperty(plain[50].crop,"data",{get(){if(!asked++) throw RangeError("Array buffer allocation failed");return new Uint8ClampedArray(4*W*H).fill(140);}});
+  const {stats}=await reconstruct({model,weights:null,frames:plain,usePrior:false,size:64});
+  assert.ok(asked>0);assert.equal(stats.thinned,2);assert.equal((await reconstruct({model,weights:null,frames:plain.slice(0,11),usePrior:false,size:64})).stats.thinned,undefined);
+});
+
 test("views close together all take part, and a smeared one is left out without ending the refinement",async()=>{
   const more=[...frames,...[1.5,3,-1.5,-3].map(yaw=>photograph(yaw,0))];
   assert.equal(fitViews(model,more).cams.length,more.length,"none is dropped for being near another");

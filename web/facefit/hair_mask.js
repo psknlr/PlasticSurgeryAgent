@@ -1,6 +1,7 @@
 // Which pixels of a head are hair: MediaPipe's hair segmenter, on the device, from the files this site serves.
 import {spread} from "./hair.js?v=side1";
 import {smaller} from "./crop.js?v=side1";
+import {unpack} from "./compact.js?v=side1";
 
 export const ENOUGH=12;                                // fewer views than this cannot outline a head of hair
 const asset=name=>new URL(name,import.meta.url).href;
@@ -25,7 +26,7 @@ export async function findHair(frames,progress=()=>{},load=open) {
       progress("正在识别头发…");
       segmenter=await load();
       for(const [i,f] of chosen.entries()) {
-        const picture=smaller(f.picture), {data,width,height}=picture;
+        const picture=smaller(unpack(f.picture)), {data,width,height}=picture;
         const {confidenceMasks}=segmenter.segment(new ImageData(data,width,height)), last=confidenceMasks.at(-1);
         const mask=Uint8Array.from(last.getAsFloat32Array(),v=>Math.max(0,Math.min(255,Math.round(255*v))));
         confidenceMasks.forEach(m=>m.close());

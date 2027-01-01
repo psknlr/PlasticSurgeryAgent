@@ -125,7 +125,8 @@ test("the face window stays inside the photograph and keeps large faces to a bou
 // ------------------------------------------------------------------------------------------------ the panel
 const html=readFileSync(new URL("../../web/facefit/index.html",import.meta.url),"utf8");
 const flush=async(n=6)=>{for(let i=0;i<n;i++) await new Promise(resolve=>setImmediate(resolve));};
-function panel(t,{views=turn(),fail,facing,size=[1080,1920]}={}) {
+const shelf=(held={})=>({held,getItem:k=>held[k] ?? null,setItem(k,v){held[k]=v;},removeItem(k){delete held[k];}});
+function panel(t,{views=turn(),fail,facing,size=[1080,1920],store=null}={}) {
   const el=Object.fromEntries([...html.matchAll(/\bid="(sweep[^"]*|reach[^"]*)"/g)].map(m=>{
     const node={style:{},attrs:{},classList:{toggle(name,on){this[name]=!!on;}},setAttribute(k,v){this.attrs[k]=v;},play:async()=>{},click(){this.clicked=true;}};
     return [m[1],node];
@@ -158,9 +159,9 @@ function panel(t,{views=turn(),fail,facing,size=[1080,1920]}={}) {
         return sweepOf(views);
       },
     },
-    async buildFace(frames,progress,prior){log.built.push(frames);progress("…");assert.equal(prior,false);return {glb:"glb",stats:{views:frames.length}};},
+    async buildFace(frames,progress,prior,how){log.built.push(frames);log.how=how;log.held=store?.getItem("plasticraft.sweep");progress("…");assert.equal(prior,false);return {glb:"glb",stats:{views:frames.length}};},
   });
-  const page={consent:false,authorize(run){this.consent=true;run();},consented(){return this.consent;},cueFor:()=>"face",
+  const page={consent:false,store,authorize(run){this.consent=true;run();},consented(){return this.consent;},cueFor:()=>"face",
     busy:on=>log.busy.push(on),present:async(r,origin)=>{log.shown.push([r,origin]);},
     voice:{state:false,on(){return this.state;},toggle(){this.state=!this.state;},disable(){this.state=false;},cue:k=>log.cues.push(k)}};
   const control=createSweepPanel(id=>el[id],page,tools);
@@ -170,7 +171,7 @@ function panel(t,{views=turn(),fail,facing,size=[1080,1920]}={}) {
 
 test("one take goes from the camera to the preview with no further tap, and the camera is off before the build",async t=>{
   const {el,log}=panel(t,{views:turn().map(v=>({...v,time:2.5*v.time}))});   // slow enough to wait for the profiles and to go on without them
-  el.sweepRecord.onclick();await flush();
+  el.sweepDense.onclick();el.sweepRecord.onclick();await flush();
   assert.equal(log.requests[0].audio,false);
   assert.equal(log.built.length,1);
   assert.ok(log.built[0].length>=18);
@@ -277,10 +278,12 @@ test("a refused camera and an unreadable file leave the panel ready for the othe
   }
 });
 
-test("81 images is the default, the quick mode is one press away, and neither changes while filming",async t=>{
+test("326 images is the default, the other modes are one press away, and none changes while filming",async t=>{
   const {el,log,choose}=panel(t);
-  assert.equal(el.sweepDense.attrs["aria-pressed"],"true");
+  assert.match(html,/id="sweepFullest" aria-pressed="true"/);assert.equal(el.sweepFullest.attrs["aria-pressed"],"true");
   choose({size:1e6});await flush();
+  assert.deepEqual(log.plan,FULLEST);
+  el.sweepDense.onclick();choose({size:1e6});await flush();
   assert.deepEqual(log.plan,DENSE);
   el.sweepFast.onclick();
   assert.deepEqual([el.sweepFast.attrs["aria-pressed"],el.sweepDense.attrs["aria-pressed"]],["true","false"]);
@@ -322,7 +325,7 @@ test("filming asks for the profile before it turns to the other side, and goes o
   assert.equal(sweep.state().next,"left","not yet turned to the profile");
   sweep.offer({...view(62),time:t+=5000});assert.equal(sweep.state().next,"low");
 });
-test("162 images on request, and from the start on a computer with enough memory",async t=>{
+test("162 images on request",async t=>{
   const {el,log,choose}=panel(t);
   el.sweepFinest.onclick();
   assert.deepEqual([el.sweepFinest,el.sweepDense,el.sweepFast].map(b=>b.attrs["aria-pressed"]),["true","false","false"]);
@@ -334,15 +337,36 @@ test("162 images on request, and from the start on a computer with enough memory
   const path=turnSlowly(), sweep=createSweep(FINEST);
   for(const v of path) sweep.offer(v);
   assert.ok(sweep.frames().length>=150,String(sweep.frames().length));
-  globalThis.matchMedia=q=>({matches:/fine/.test(q)});t.after(()=>delete globalThis.matchMedia);
-  assert.equal(panel(t).el.sweepFinest.attrs["aria-pressed"],"true");
 });
-test("326 images are offered where there is memory for them, and not on a phone",t=>{
+test("326 images on a phone as on a computer; a phone does one thing after the other",async t=>{
   t.after(()=>delete globalThis.matchMedia);
-  globalThis.matchMedia=q=>({matches:/coarse/.test(q)});assert.equal(panel(t).el.sweepFullest.disabled,true);
-  globalThis.matchMedia=q=>({matches:/fine/.test(q)});
-  const {el}=panel(t);assert.equal(el.sweepFullest.disabled,false);el.sweepFullest.onclick();
-  assert.equal(el.sweepFullest.attrs["aria-pressed"],"true");assert.match(el.sweepHint.textContent,/162 张相近/);
+  for(const phone of [true,false]) {
+    globalThis.matchMedia=q=>({matches:(phone ? /coarse/ : /fine/).test(q)});
+    const {el,log,choose}=panel(t);assert.equal(el.sweepFullest.attrs["aria-pressed"],"true");assert.equal(el.sweepFullest.disabled,false);
+    assert.match(el.sweepHint.textContent,/162 张相近/);
+    choose({size:1e6});await flush();assert.deepEqual([log.plan,log.how],[FULLEST,{lean:phone}]);
+    assert.equal(log.closed,true,"what finds the faces is put away before the building");
+  }
+});
+test("a page that was closed in the middle of its work starts with fewer images the next time and says so",async t=>{
+  const store=shelf(), KEY="plasticraft.sweep";
+  const first=panel(t,{store});first.choose({size:1e6});await flush();
+  assert.deepEqual(JSON.parse(first.log.held),{working:326});assert.deepEqual(store.held,{},"nothing stays when it went well");
+  // The same, but the page is gone before the end: what was noted stays.
+  store.setItem(KEY,first.log.held);
+  const again=panel(t,{store});
+  assert.equal(again.el.sweepFinest.attrs["aria-pressed"],"true");assert.match(again.el.sweepNotice.textContent,/326.*162/);
+  assert.deepEqual(JSON.parse(store.held[KEY]),{use:162});
+  const later=panel(t,{store});assert.equal(later.el.sweepFinest.attrs["aria-pressed"],"true");assert.ok(!later.el.sweepNotice.textContent);
+  store.setItem(KEY,JSON.stringify({use:162,working:162}));assert.equal(panel(t,{store}).el.sweepDense.attrs["aria-pressed"],"true");
+  later.el.sweepFullest.onclick();assert.deepEqual(store.held,{},"chosen again, it is the start again");
+  // Out of sight a page may be closed for other reasons, and leaving it is no failure.
+  const busy=panel(t,{store,fail:"wait"});busy.choose({size:1e6});await flush();assert.deepEqual(JSON.parse(store.held[KEY]),{working:326});
+  busy.control.hide();assert.deepEqual(store.held,{});busy.control.seen();assert.deepEqual(JSON.parse(store.held[KEY]),{working:326});
+  busy.control.close();assert.deepEqual(store.held,{});busy.release();await flush();
+  // A browser that keeps nothing, or something else under that name, changes nothing.
+  const shut={getItem(){throw Error();},setItem(){throw Error();},removeItem(){throw Error();}};
+  for(const s of [shut,shelf({[KEY]:"{"}),shelf({[KEY]:'{"working":7}'})]) assert.equal(panel(t,{store:s}).el.sweepFullest.attrs["aria-pressed"],"true");
 });
 
 test("stopping releases the camera and a late result changes nothing",async t=>{

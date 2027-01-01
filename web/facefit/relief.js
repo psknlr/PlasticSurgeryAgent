@@ -7,7 +7,7 @@
 // Pure, on typed arrays. Units and cameras are the fitted face's.
 import {hierarchy,neighbours,textureAt,vertexNormals} from "./surface.js?v=side1";
 import {visibilityOf} from "./photometric.js?v=side1";
-import {fuse} from "./fit_texture.js?v=side1";
+import {fuse,painted} from "./fit_texture.js?v=side1";
 import {unpack} from "./compact.js?v=side1";
 
 const LINEAR=Float32Array.from({length:256},(_,i)=>{const v=i/255;return v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4;});
@@ -108,13 +108,19 @@ function level(M,q,known,size,rounds) {
   return h;
 }
 
+const MOST=48, some=(views,most=MOST)=>Array.from({length:Math.min(most,views.length)},(_,k)=>views[Math.floor(k*Math.max(1,views.length/most))]);
+// What is close by is as large as it was filmed; views without such a picture are left out where enough have one.
+const nearest=cams=>{const close=cams.filter(c=>c.frame.close);return close.length>=20 ? close : cams;};
+/** The views whose pictures of the face lookOf() reads; those of the others can go. */
+export const lookedAt=cams=>new Set([...painted(cams),...some(nearest(cams))]);
+
 /** mesh: {positions (flat, level 3), triangles (the cage's)}, uvs of the cage; views: refined cameras whose frame has `close` (or else `crop`), a
  * picture of the face as large as it was filmed. Resolves to {size, slopes (2 numbers a texel, along the texture's axes), known, turns (the
  * share of the light's changes that the turning explains)}, or null when there is too little to go by. */
-export function readRelief({positions:p,cage,uvs},views,size=1024,most=48,rounds=60) {
+export function readRelief({positions:p,cage,uvs},views,size=1024,most=MOST,rounds=60) {
   const levels=hierarchy(cage),{triangles:t}=levels[3],normal=vertexNormals(p,t),uv=textureAt(levels,uvs,3),n=p.length/3,ring=neighbours(levels[3]);
   if(views.length<8) return null;
-  const step=Math.max(1,views.length/most),cams=Array.from({length:Math.min(most,views.length)},(_,k)=>views[Math.floor(k*step)]);
+  const cams=some(views,most);
   const seen=cams.map(({f,right,up,view,tx,ty,d,frame})=>{
     const cam={f,cx:frame.width/2,cy:frame.height/2,R:[...right,...up,...view],T:[tx,ty,d]};
     const cos=visibilityOf(cam,p,normal,levels[1].triangles,true),near=new Uint8Array(n);
@@ -227,9 +233,7 @@ export function lookOf({fine,...skin},size,progress=()=>{}) {
   const texture=fuse(skin,size,progress);let relief=null;
   if(fine) {
     progress("正在读取皮肤细纹…");
-    // What is close by is as large as it was filmed; views without such a picture are left out where enough have one.
-    const close=skin.cams.filter(c=>c.frame.close);
-    try {relief=readRelief(fine,close.length>=20 ? close : skin.cams,fine.size);} catch { /* The colours stand without it. */ }
+    try {relief=readRelief(fine,nearest(skin.cams),fine.size);} catch { /* The colours stand without it. */ }
   }
   return {texture,relief:relief && relief.turns>LEAST ? {...reliefPicture(relief),turns:relief.turns} : null};
 }

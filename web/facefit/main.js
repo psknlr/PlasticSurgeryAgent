@@ -620,7 +620,7 @@ export function main(createSession, sweepTools) {
       origin+stats.views+(filming ? " 个角度 · " : " 张拟合照 · ")+
       (stats.refined ? "已按皮肤细节校正，"+Math.round(100*stats.supported)+"% 的表面有多角度依据" :
         "仅按面部特征点拟合，形状较粗略，建议补充角度后重建")+
-      (stats.hair ? " · 含头发" : "")+
+      (stats.thinned ? " · 本机内存不足，已自动减少照片" : "")+(stats.hair ? " · 含头发" : "")+
       (stats.usedPrior?" · 已应用统计先验":stats.priorRequested?" · 统计先验未采用":"")+(stats.experiment?"":" · 形变模型未加载"));
     $("tabs").hidden=true; $("captureArea").hidden=$("sweepArea").hidden=true; $("review").hidden=false;
     $("review").scrollIntoView?.({block:"start"});
@@ -718,7 +718,7 @@ export function main(createSession, sweepTools) {
   $("archive").onclick=()=>build(true);
   $("back").onclick=()=>{ back(); $(filming ? "sweepArea" : "captureArea").scrollIntoView({block:"start"}); };
   document.addEventListener("visibilitychange",()=>{
-    if (!document.hidden) return;
+    if (!document.hidden) return sweeper.seen();
     voice.disable();
     if (stream || waiting) stop();
     sweeper.hide();
@@ -731,7 +731,7 @@ export function main(createSession, sweepTools) {
   video.onloadeddata=controls;
   video.onresize=()=>{ if (stream) {text("pixel",video.videoWidth+" × "+video.videoHeight);box();} };
   new ResizeObserver(()=>{ box(); if (!filming && !$("head").hidden) drawTarget(mesh,active()); }).observe($("stage"));
-  const sweeper=createSweepPanel($,{authorize,present,voice,consented:()=>consent,cueFor:seen=>poseCue(seen,false,true),
+  const sweeper=createSweepPanel($,{authorize,present,voice,consented:()=>consent,cueFor:seen=>poseCue(seen,false,true),store:(()=>{try {return localStorage;} catch {return null;}})(),
     busy:on=>{ if (sweepBusy!==on) { sweepBusy=on; controls(); } }},sweepTools);
   $("boot").hidden=true; $("studio").hidden=false;
   render();

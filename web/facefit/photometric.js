@@ -6,7 +6,7 @@
 // Camera: x = (right.p+tx)/depth, y = (up.p+ty)/depth, depth = d-view.p, y up; pixels are f*x and f*y from the centre.
 // Units are the canonical template's, about a centimetre. Nothing here knows a true length.
 import {startKernel} from "./kernel.js?v=side1";
-import {unpack} from "./compact.js?v=side1";
+import {halfColour} from "./compact.js?v=side1";
 import {laid,likeliest} from "./prior.js?v=side1";
 import {follow,hierarchy,neighbours,refineTo,unfold,vertexNormals} from "./surface.js?v=side1";
 
@@ -36,22 +36,27 @@ function detail({data,width,height,...rest},r,gain=3) {
   return {data:out,width,height,...rest};
 }
 
-/** What matching needs of a view, from an RGBA crop {data,width,height,x0,y0,scale}: grey detail at three sizes and
- * the colours at half size. (x0,y0) is the crop's corner in the photograph, scale its pixels per photograph pixel. */
-export function pyramid({data,width,height,x0,y0,scale},radius=4) {
-  if(K) return quick({data,width,height,x0,y0,scale},radius);
-  const grey=new Uint8Array(width*height);
-  for(let i=0,k=0;i<grey.length;i++,k+=4) grey[i]=(77*data[k]+150*data[k+1]+29*data[k+2]+128)>>8;
-  const levels=[{data:grey,width,height,x0,y0,scale}];
-  for(let k=0;k<2;k++) {
-    const l=levels[k], w=l.width>>1,h=l.height>>1, half=new Uint8Array(w*h), from=l.data;
-    for(let y=0;y<h;y++) for(let x=0,i=2*y*l.width,j=y*w;x<w;x++,i+=2,j++)
-      half[j]=(from[i]+from[i+1]+from[i+l.width]+from[i+l.width+1]+2)>>2;
-    levels.push({data:half,width:w,height:h,x0,y0,scale:l.scale/2});
-  }
-  const out=levels.map(l=>detail(l,radius));
-  out.color=halved(data,width,levels[1]);
+/** What matching needs of a view, from a crop {data (RGBA), width, height, x0, y0, scale} or one kept small (compact.js): grey detail at three sizes and
+ * the colours at half size, which one kept small is asked for each time: hundreds of them take much room and little work. (x0,y0) is the crop's
+ * corner in the photograph, scale its pixels per photograph pixel. */
+export function pyramid(picture,radius=4) {
+  const {data,luma,width,height,x0,y0,scale}=picture, out=K ? quick(picture,radius) : slow(picture,radius);
+  if(luma) Object.defineProperty(out,"color",{get:()=>halfColour(picture)});
+  else out.color=halved(data,width,{width:width>>1,height:height>>1,x0,y0,scale:scale/2});
   return out;
+}
+function slow({data,luma,width,height,x0,y0,scale},radius) {
+  const grey=luma ?? new Uint8Array(width*height);
+  if(!luma) for(let i=0,k=0;i<grey.length;i++,k+=4) grey[i]=(77*data[k]+150*data[k+1]+29*data[k+2]+128)>>8;
+  const levels=[{data:grey,width,height,x0,y0,scale}];
+  for(let k=0;k<2;k++) levels.push(half(levels[k]));
+  return levels.map(l=>detail(l,radius));
+}
+function half({data:from,width,height,x0,y0,scale},out=new Uint8Array((width>>1)*(height>>1))) {
+  const w=width>>1, h=height>>1;
+  for(let y=0;y<h;y++) for(let x=0,i=2*y*width,j=y*w;x<w;x++,i+=2,j++)
+    out[j]=(from[i]+from[i+1]+from[i+width]+from[i+width+1]+2)>>2;
+  return {data:out,width:w,height:h,x0,y0,scale:scale/2};
 }
 function halved(data,width,{width:w,height:h,...rest}) {
   const color=new Uint8Array(3*w*h), row=4*width;
@@ -63,16 +68,19 @@ function halved(data,width,{width:w,height:h,...rest}) {
   return {width:w,height:h,...rest,data:color};
 }
 // The same by the kernel, the levels staying in its memory: each has `at`, its address, in place of data.
-function quick({data,width,height,x0,y0,scale},radius,gain=3) {
+function quick({data,luma,width,height,x0,y0,scale},radius,gain=3) {
   const out=[0,1,2].map(k=>({width:width>>k,height:height>>k,x0,y0,scale:scale/2**k}));
   let size=0;for(const l of out) size+=l.width*l.height;
-  K.array("rgba",Uint8Array,data.length);K.array("greys",Uint8Array,size);K.array("sums",Int32Array,width);
+  if(!luma) K.array("rgba",Uint8Array,data.length);
+  K.array("greys",Uint8Array,size);K.array("sums",Int32Array,width);
   for(const l of out) l.at=K.room(l.width*l.height+4);
-  const from=K.array("rgba",Uint8Array,data.length), grey=K.array("greys",Uint8Array,size).byteOffset, sums=K.array("sums",Int32Array,width).byteOffset;
-  from.set(data);
-  K.greys(from.byteOffset,width,height,grey);
+  const greys=K.array("greys",Uint8Array,size), grey=greys.byteOffset, sums=K.array("sums",Int32Array,width).byteOffset;
+  if(luma) {
+    greys.set(luma);
+    let level={data:greys.subarray(0,luma.length),width,height},from=luma.length;
+    for(let k=1;k<3;k++) {const n=out[k].width*out[k].height;level=half(level,greys.subarray(from,from+n));from+=n;}
+  } else {const from=K.array("rgba",Uint8Array,data.length);from.set(data);K.greys(from.byteOffset,width,height,grey);}
   let at=grey;for(const l of out) {K.detail(at,l.width,l.height,radius,gain,l.at,sums);at+=l.width*l.height;}
-  out.color=halved(data,width,out[1]);
   return out;
 }
 
@@ -903,7 +911,7 @@ function onward(cams,images,beyond,p,levels,fine) {
     let who=0,from=null,gap=Infinity;
     left.forEach((f,i)=>{for(const k of sides) {const d=Math.abs(k.time-f.time);if(d<gap) {gap=d;who=i;from=k;}}});
     const [frame]=left.splice(who,1);if(gap>1500) break;
-    const img=frame.own?.img ?? frame.pyramid ?? pyramid(unpack(frame.crop)), way=Math.sign(frame.time-from.time)||1;
+    const img=frame.own?.img ?? frame.pyramid ?? pyramid(frame.crop), way=Math.sign(frame.time-from.time)||1;
     // The turn so far, from the view before that one.
     const back=[...placed,...sides].filter(k=>way*(from.time-k.time)>30 && way*(from.time-k.time)<700).sort((a,b)=>way*(b.time-a.time))[0];
     const rate=back ? between(back.cam.R,from.cam.R).map(v=>v*gap/Math.abs(from.time-back.time)) : [0,0,0], slid=back ? from.cam.T.map((v,k)=>(v-back.cam.T[k])*gap/Math.abs(from.time-back.time)) : [0,0,0];
@@ -918,7 +926,7 @@ function onward(cams,images,beyond,p,levels,fine) {
     if(frame.own) moved.add(frame.own.cam);
     if(!best || best.count<60 || best.like<.3) continue;
     const same=frame.own && Math.hypot(...between(frame.own.cam.R,best.cam.R))<.06;           // then its landmarks are right as well
-    const cam={...best.cam,of:same ? frame.own.cam.of : {frame,xy:[],f:best.cam.f,view:[0,0,1]}};cam.centre=centre(cam);
+    const cam={...best.cam,of:same ? frame.own.cam.of : {frame:{...frame,own:null},xy:[],f:best.cam.f,view:[0,0,1]}};cam.centre=centre(cam);
     got.push({cam,img});sides.push({cam,img,time:frame.time,seen:visibility(cam,p,normal,triangles)});
   }
   const kept=cams.map((c,k)=>k).filter(k=>!moved.has(cams[k]));
@@ -936,7 +944,7 @@ const BESIDE=[[2,.45,3],[1,.25,3],[1,.15,2.5]];
 export function refineBeside({positions,triangles,free,first},views,u,kernel=null) {
   K=startKernel(kernel);
   try {
-    const n=positions.length/3, ring=neighbours({triangles,n}), rest=Float64Array.from(positions), images=views.map(v=>pyramid(unpack(v.fine||v.picture)));
+    const n=positions.length/3, ring=neighbours({triangles,n}), rest=Float64Array.from(positions), images=views.map(v=>pyramid(v.fine||v.picture));
     const cams=views.map(v=>camera({...v.cam,frame:v.cam.frame})), sure=new Float32Array(n);let p=rest.slice();
     for(const [level,most,stiff] of BESIDE) {
       const normal=vertexNormals(p,triangles), seen=look(cams,p,normal,triangles).map((cos,k)=>{
@@ -978,7 +986,7 @@ export function refineBeside({positions,triangles,free,first},views,u,kernel=nul
  * photographs show too little or the answer is not one a face and a camera can give. */
 export async function refineFace(cage,control,images,progress=()=>{},{prior=null,kernel=null,beyond=[]}={}) {
   K=startKernel(kernel);
-  try {return await refine(cage,control,images.map(v=>v.color ? v : pyramid(unpack(v))),progress,prior,beyond);} finally {K=null;}
+  try {return await refine(cage,control,images.map(v=>Array.isArray(v) ? v : pyramid(v)),progress,prior,beyond);} finally {K=null;}
 }
 async function refine(cage,control,images,progress,prior,beyond) {
   const levels=hierarchy(cage.triangles), rest=[control];
@@ -988,7 +996,7 @@ async function refine(cage,control,images,progress,prior,beyond) {
     p=refineTo(levels,p,fine,next);like&&=refineTo(levels,like,fine,next);fine=next;
     progress(round/ROUNDS.length);
     await pause();
-    if(round===ONWARD) try {({cams,images}=onward(cams,images,beyond,p,levels,fine));} catch { /* Without them, as before. */ }
+    if(round===ONWARD) try {({cams,images}=onward(cams,images,beyond,p,levels,fine));} catch(e) {if(e instanceof RangeError) throw e; /* No room: fewer of all, rather than none of the sides. Otherwise without them, as before. */ }
     const settled=settle(cams,images,level,p,levels,fine,round===0);
     if(!settled) {
       if(round<2) return null;

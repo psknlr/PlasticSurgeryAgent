@@ -17,6 +17,7 @@ const settled=(target,good,bad=["error"],limit=15000)=>new Promise((resolve,reje
 });
 
 // A head turned on past where landmarks are found: what there is round the place where they were last. All kept small, there being many.
+const small=picture=>picture && pack(picture), same=picture=>picture;
 const PROFILES=170;                                   // ms between two of them that both keep a picture of the head
 function aside(sweep,source,width,height,time,seen,{tall,head,close,light:hairs}) {
   const slot=sweep.aside?.({time,sharpness:seen.sharpness});
@@ -27,7 +28,7 @@ function aside(sweep,source,width,height,time,seen,{tall,head,close,light:hairs}
   if(!crop) {sweep.beyond.drop(slot);return seen;}
   Object.assign(slot,{width,height,role:"capture",crop:pack(crop)});
   const alone=(key,gap)=>!sweep.beyond.frames().some(k=>k[key] && k!==slot && Math.abs(k.time-time)<gap);
-  if(alone("picture",PROFILES)) slot.picture=cutHead(source,landmarks,width,height,head);
+  if(alone("picture",PROFILES)) slot.picture=small(cutHead(source,landmarks,width,height,head));
   if(close && crop.scale<.85 && alone("close",3*PROFILES)) slot.close=pack(cutTurned(source,landmarks,width,height,close));
   if(hairs && slot.picture?.scale<.85 && alone("light",2*PROFILES)) slot.light=light(cutHead(source,landmarks,width,height,hairs));
   return seen;
@@ -47,7 +48,7 @@ export function take(sweep,estimator,source,width,height,time,{tall,head,close,l
     else {
       const near=slot.crop.scale<.85;
       Object.assign(slot,{width,height,role:"capture"});
-      if(!sweep.frames().some(k=>k.picture && k!==slot && separation(k,slot)<HEADS)) slot.picture=cutHead(source,seen.landmarks,width,height,head);
+      if(!sweep.frames().some(k=>k.picture && k!==slot && separation(k,slot)<HEADS)) slot.picture=(close ? small : same)(cutHead(source,seen.landmarks,width,height,head));
       // The skin's finest detail and the hair's lines, as large as they were filmed, where that is more than the pictures above hold.
       const alone=key=>!sweep.frames().some(k=>k[key] && k!==slot && separation(k,slot)<LARGE);
       if(close && near && alone("close")) slot.close=pack(cutFace(source,seen.landmarks,width,height,close));

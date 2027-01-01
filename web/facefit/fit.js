@@ -120,7 +120,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
 
 // Reconstruction in a worker keeps the page responsive. A browser without module workers does it here.
 async function compute(job,onProgress) {
-  const pictures=[...job.frames,...job.beyond||[]].flatMap(f=>[...buffersOf(f.crop),f.head?.picture.data.buffer,f.head?.mask.buffer,f.head?.fine?.data.buffer,...buffersOf(f.close),...buffersOf(f.head?.light)]);
+  const pictures=[...job.frames,...job.beyond||[]].flatMap(f=>[...buffersOf(f.crop),f.head?.picture.data.buffer,f.head?.mask.buffer,...buffersOf(f.head?.fine),...buffersOf(f.close),...buffersOf(f.head?.light)]);
   return assign(helper(),{job},pictures,async()=>{
     const [{reconstruct},{loadKernel},{loadPrior}]=await Promise.all([import("./reconstruct.js?v=side1"),import("./kernel.js?v=side1"),import("./prior.js?v=side1")]);
     const [kernel,prior]=await Promise.all([loadKernel(),loadPrior()]);
@@ -143,7 +143,8 @@ async function withCrops(frames) {
   return out;
 }
 
-export async function buildFace(frames,onProgress=()=>{},usePrior=false) {
+/** `lean`: one thing after the other, where the device has little memory. */
+export async function buildFace(frames,onProgress=()=>{},usePrior=false,{lean=false}={}) {
   onProgress("正在读取各角度的面部细节…");
   const [response,m]=await Promise.all([
     fetch(new URL("./canonical_face.json",import.meta.url),{mode:"same-origin",redirect:"error"}),weights().catch(()=>null)]);
@@ -154,7 +155,7 @@ export async function buildFace(frames,onProgress=()=>{},usePrior=false) {
     ({yaw,pitch,width,height,role,crop,time,sharpness,...close && {close},...head && {head},landmarks:landmarks?.length ? landmarks.map(({x,y})=>({x,y})) : null}));
   // Those without landmarks are of a head turned further than any are found (sweep.js).
   const views=all.filter(v=>v.landmarks), beyond=all.filter(v=>!v.landmarks);
-  const {dense,texture,relief,hair,head,stats}=await compute({model,weights:m,frames:views,beyond,usePrior,relief:1024,strands:STRANDS},onProgress);
+  const {dense,texture,relief,hair,head,stats}=await compute({model,weights:m,frames:views,beyond,usePrior,lean,relief:1024,strands:STRANDS},onProgress);
   onProgress("正在导出 GLB…");
   const image=await encodeTexture(texture);
   return {glb:encodeFace(dense,{...texture,image},stats,hair && {...hair,image:await encodeTexture(hair.atlas)},

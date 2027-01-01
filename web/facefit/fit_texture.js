@@ -123,6 +123,8 @@ function sources(cams) {
   const main=[...new Set(chosen)], rest=cams.map((c,i)=>({i,yaw:c.angle,pitch:c.pitch})).filter(({i})=>!main.includes(i) && fault[i]<.5);
   return {views:main.map(i=>({cam:cams[i],fault:fault[i]})),more:spread(rest,MORE).map(({i})=>({cam:cams[i],fault:fault[i]}))};
 }
+/** The views whose pictures the texture is made of. */
+export const painted=cams=>{const {views,more}=sources(cams);return [...views,...more].map(v=>v.cam);};
 const step=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
 const RIM=[127,162,21,54,103,67,109,10,338,297,332,284,251,389,356];   // the face's edge over forehead and temples
 

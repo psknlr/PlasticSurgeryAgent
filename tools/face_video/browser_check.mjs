@@ -1,8 +1,8 @@
 // The published page in a real Chrome, from a video to a downloaded model: once by importing the file, once by
 // "filming" it through a pretend camera. Checks what Node cannot: decoding, the detector's WebAssembly, the worker
 // under the page's own content policy, and the preview.
-//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,fullest,photo | --ways guide [--phone]] [--hair] [--old]
-// DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
+//   node tools/face_video/browser_check.mjs --site DIST --dir DIR [--chrome google-chrome] [--limit 90] [--ways file,live,fast,finest,fullest,filmed,photo | --ways guide [--phone]] [--hair] [--old]
+// filmed is live with 326 photographs; --phone is a phone's screen and its touch. DIR holds render.py's video.mp4. Writes DIR/browser_file.json and browser_live.json (meshes for score.py),
 // screenshots, and prints times; with --hair the video has some and the model must too, --sides
 // asks for both ears and the neck measured, --shows that the single hairs and a relief on the skin reach the screen, and --styles tries every hairstyle on and pictures it. Needs Chrome and ffmpeg, no npm package.
 import {createServer} from "node:http";
@@ -47,16 +47,17 @@ if(o.ways==="guide") {
 }
 // One frame from the middle of the front view, for the page's guess from a single photograph.
 execFileSync("ffmpeg",["-y","-loglevel","error","-i",join(dir,"video.mp4"),"-frames:v","1","-q:v","2",join(work,"photo.jpg")]);
-// The most memory the page's own process and its workers held: they share one process.
+// The memory the page's own process and its workers hold: they share one process. `own` leaves out what it only maps, as the browser's program.
 const profile=join(work,"profile");
 const held=()=>{
-  let most=0;
+  let all=0,own=0;
   for(const p of readdirSync("/proc")) if(/^\d+$/.test(p)) try {
     const line=readFileSync(`/proc/${p}/cmdline`,"utf8");
     if(!line.includes("--type=renderer") || !line.includes(profile)) continue;
-    most=Math.max(most,Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${p}/status`,"utf8"))?.[1]||0)/1024);
+    const status=readFileSync(`/proc/${p}/status`,"utf8"), of=key=>Number(new RegExp(key+":\\s+(\\d+)").exec(status)?.[1]||0)/1024;
+    if(of("VmRSS")>all) {all=of("VmRSS");own=of("RssAnon");}
   } catch { /* gone meanwhile */ }
-  return Math.round(most);
+  return [Math.round(all),Math.round(own)];
 };
 let failed=0;
 try {
@@ -165,25 +166,28 @@ try {
     return wrong;
   };
   for(const m of ["Page","Runtime","Log","Network","DOM"]) await send(m+".enable");
-  if(o.phone) await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
+  if(o.phone) {
+    await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
+    await send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
+  }
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:work});
 
   for(const way of o.ways.split(",")) {     // the last two: the file again, in the other modes
-    const from=complaints.length;let peak=0;
-    const watch=setInterval(()=>{peak=Math.max(peak,held());},250);
+    const from=complaints.length;let peak=0,stage="page";const most={};   // by stage, in megabytes of its own
+    const watch=setInterval(()=>{const [all,own]=held();peak=Math.max(peak,all);most[stage]=Math.max(most[stage]||0,own);},250);
     try {
       await send("Page.navigate",{url:home});
       await until(`!document.getElementById("studio")?.hidden && !!document.getElementById("sweepRecord")`,"the page");
       if(way==="file") await shot("browser_page.png");
-      await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest",fullest:"sweepFullest"}[way]||"sweepDense"}").click()`);
-      if(way==="live") await ask(`document.getElementById("sweepGuide").click()`);   // the outline is on unless unticked
+      await ask(`document.getElementById("${{fast:"sweepFast",finest:"sweepFinest",fullest:"sweepFullest",filmed:"sweepFullest"}[way]||"sweepDense"}").click()`);
+      if(way==="live" || way==="filmed") await ask(`document.getElementById("sweepGuide").click()`);   // the outline is on unless unticked
       if(way==="guide") {
         await shot("guide_ready.png");
       }
       const start=Date.now();
-      await ask(`document.getElementById("${way==="live" || way==="guide"?"sweepRecord":"sweepImport"}").click()`);
+      await ask(`document.getElementById("${way==="live" || way==="filmed" || way==="guide"?"sweepRecord":"sweepImport"}").click()`);
       await ask(`(()=>{const a=document.getElementById("agree");a.checked=true;a.onchange();document.getElementById("yes").click();})()`);
-      if(way!=="live" && way!=="guide") {
+      if(way!=="live" && way!=="filmed" && way!=="guide") {
         const {root}=await send("DOM.getDocument"), {nodeId}=await send("DOM.querySelector",{nodeId:root.nodeId,selector:"#sweepFile"});
         await send("DOM.setFileInputFiles",{nodeId,files:[way==="photo" ? join(work,"photo.jpg") : join(dir,"video.mp4")]});
       }
@@ -196,6 +200,7 @@ try {
         seen=await ask(look);
         if(seen.says!==said) story.push(((Date.now()-start)/1000).toFixed(1)+"s "+(said=seen.says));
         for(const [stage,name] of Object.entries({refine:/比对|镜头与面部/,texture:/光照|纹理/,hair:/重建头发/,head:/耳朵和颈部/,file:/准备本机|写入|导出/})) if(name.test(seen.says)) began[stage]??=((Date.now()-start)/1000).toFixed(1);
+        stage=Object.keys(began).at(-1) || (/生成三维|推测面部/.test(seen.says) ? "build" : "look");
         if(way==="guide" && seen.guide && told.at(-1)?.[1]!==seen.guide[1]) {
           told.push(seen.guide);
           if(!told.slice(0,-1).some(g=>g[1]===seen.guide[1])) await shot(`guide_${told.length}.png`);
@@ -231,7 +236,7 @@ try {
       if(o.styles && way==="file") failed+=await tryStyles();
       if(o.shows && mesh.strands && mesh.relief) {const seen=await shows(bytes);console.log(JSON.stringify({percentOfThePictureChangedBy:seen}));if(!(seen.hairs>3 && seen.relief>1.5)) {failed++;console.error("hairs or relief do not show");}}
       const guess=way==="photo", refined=guess ? /Guessed from one/.test(mesh.extras.geometry) : /skin detail/.test(mesh.extras.geometry), plain=!o.old && !(mesh.extras.learned && mesh.extras.compiled);
-      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,painted:!!mesh.head?.map,strands:mesh.strands ? mesh.strands.positions.length/3 : 0,relief:!!mesh.relief,MB:Math.round(bytes.length/1e5)/10,
+      console.log(JSON.stringify({way,seconds:total/1000,building:building?(start+total-building)/1000:null,began,peakMB:peak,ownMB:most,page:seen.done,refined,learned:mesh.extras.learned,compiled:mesh.extras.compiled,hair:Math.round(100*seenHair)/100,preview:!failedPreview,sides:mesh.head?.measured,painted:!!mesh.head?.map,strands:mesh.strands ? mesh.strands.positions.length/3 : 0,relief:!!mesh.relief,MB:Math.round(bytes.length/1e5)/10,
         facts:await ask(`document.getElementById("model").shadowRoot.querySelector("#facts").textContent`)}));
       // The dense mode must build from the views it shows as kept, not from a few of them.
       const views=Number(/(\d+) 个角度/.exec(seen.done)?.[1]), few=way==="file" && !(views>=60) || way==="finest" && !(views>=100) || way==="fullest" && !(views>=200), bald=o.hair && !guess && !(seenHair>.3), coarse=!o.old && !guess && (o.hair && !mesh.strands || way!=="fast" && !mesh.relief), headless=!mesh.head || o.sides && !mesh.head.map, m=mesh.head?.measured, unmeasured=o.sides && !(m?.left && m.right && m.neck>.5);

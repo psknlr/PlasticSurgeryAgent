@@ -3,8 +3,8 @@
 // for every person, kept apart from the reconstruction. The styles (styles.js) grow on the same head.
 //
 // Units on the template's head: about a centimetre, x to the subject's left, y up, z out of the face.
-import {surfaceNets,facing} from "./hair.js?v=four1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=four1";
+import {surfaceNets,facing} from "./hair.js?v=side1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=side1";
 
 export const clamp=(v,a,b)=>v<a?a:v>b?b:v, mix=(a,b,t)=>a+t*(b-a);
 export const ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
@@ -416,7 +416,7 @@ export function tuck(hair,skins,u) {
 /** Keeps the scalp clear of the hair over it, by a quarter of a centimetre where there is room: surfaces that touch show
  * through one another. Moves the head's corners, not the hair's. */
 export function clear(bust,hair,u,room=.25) {
-  const {positions:p,first,drop,under}=bust, {positions:h,normals:up}=hair, plain=head().p, rim=openEdge(h,hair.triangles);
+  const {positions:p,normals:N,first,drop,under}=bust, {positions:h,normals:up}=hair, plain=head().p, rim=openEdge(h,hair.triangles);
   const to=finder(h,Array.from({length:h.length/3},(_,i)=>i),1*u), toRim=finder(h,Array.from({length:h.length/3},(_,i)=>i).filter(i=>rim.has(i)),1*u);let moved=0;
   for(let pass=0;pass<3;pass++) for(let i=0;i<first;i++) {
     if(drop?.[i] || under?.[i] || plain[3*i+1]<along(HAIRLINE,degrees(plain[3*i],plain[3*i+2]))-1.5) continue;
@@ -430,6 +430,8 @@ export function clear(bust,hair,u,room=.25) {
       s+=e;for(let k=0;k<3;k++) {n[k]+=e*up[3*q+k];gap+=e*(h[3*q+k]-p[3*i+k])*up[3*q+k];}
     }
     const l=Math.hypot(...n);if(!(l>.3*s)) continue;
+    // At its lower edge the hair's own surface turns under and in: to keep clear of that would be to come out.
+    if((n[0]*N[3*i]+n[1]*N[3*i+1]+n[2]*N[3*i+2])<.25*l) continue;
     gap/=s;if(gap>=want || gap<-1.6*u) continue;
     for(let k=0;k<3;k++) p[3*i+k]-=(want-gap)*n[k]/l;
     moved++;
@@ -447,7 +449,7 @@ export const toneOf=(pixels,size,uvs)=>i=>{
 };
 /** The whole head round a fitted face, for the file. model: the template's points, flat; positions, uvs, triangles: the
  * face's, flat; texture: {pixels,size}; hair: growHair's result or null, whose edge is let down onto the skin. */
-export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null,colour=null}) {
+export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},hair,measure=null,colour=null,paint=null}) {
   const warp=fitHead(model,positions), tone=toneOf(pixels,size,uvs);
   let own=null;
   if(hair) {
@@ -466,7 +468,9 @@ export function wholeHead({model,positions,uvs,triangles,texture:{pixels,size},h
     tuck(hair,[bust,{positions,normals:vertexNormals(positions,triangles)}],warp.size);
     if(clear(bust,hair,warp.size)) bust.normals=facing(bust.positions,bust.all);
   }
-  return {...compact(bust,grain.span),grain,measured:sides?.measured||{left:false,right:false,neck:0}};
+  let map=null;
+  if(paint && colour) try {map=paint(bust,{positions,triangles},hair ? [hair] : [],warp.size,grain,LEVEL);} catch { /* The corners' tones stand. */ }
+  return {...compact(bust,grain.span),...map && painted(bust,map),grain,measured:sides?.measured||{left:false,right:false,neck:0}};
 }
 /** Carries what lies near a face along when the face is moved: f(the face's points now, the points to write). */
 export function carrier(face,points,u) {
@@ -500,6 +504,17 @@ export function compact({positions,normals,indices,colors,uvs,seen},span) {
   const take=(a,k,f=v=>v)=>Float32Array.from({length:k*corners.length},(_,o)=>f(a[k*corners[o/k|0]+o%k]));
   return {positions:take(positions,3),normals:take(normals,3),triangles,colors:take(colors,3,mixed),uvs:take(uvs,2,v=>v/span),seen:take(seen,1)};
 }
+/** What a painted head has in a file besides: corners doubled at the seams of its picture, after the others, and where all of them lie in it.
+ * map: {pixels,width,height,layout} (side_skin.js). */
+function painted({positions,normals,indices,all,drop,seen},{layout:{uvs,from,triangles,own},...map}) {
+  const seat=used(indices), extra=new Map(), out=[], n=seat.size;
+  for(let q=0;q<all.length;q+=3) {
+    if(drop?.[all[q]] || drop?.[all[q+1]] || drop?.[all[q+2]]) continue;
+    for(let k=0;k<3;k++) {const i=triangles[q+k];if(i<own) {out.push(seat.get(i));continue;}if(!extra.has(i)) extra.set(i,n+extra.size);out.push(extra.get(i));}
+  }
+  const corners=[...seat.keys(),...extra.keys()], take=(a,k)=>Float32Array.from({length:k*corners.length},(_,o)=>a[k*from[corners[o/k|0]]+o%k]);
+  return {positions:take(positions,3),normals:take(normals,3),seen:take(seen,1),triangles:Uint32Array.from(out),places:Float32Array.from({length:2*corners.length},(_,o)=>uvs[2*corners[o>>1]+o%2]),corners:n,map};
+}
 // ---- where hair grows -------------------------------------------------------------------------------------------------
 export const degrees=(x,z)=>Math.atan2(Math.abs(x),z+5.7)*180/Math.PI;
 export const HAIRLINE=[[0,8.9],[14,8.9],[26,8.4],[38,7.4],[46,5.6],[56,4.6],[63,3.2],[67,.8],[70,.6],[74,3.9],[95,4.9],[108,3.4],[116,-.5],[128,-4],[150,-5.4],[180,-5.6]];
@@ -518,7 +533,7 @@ export const thick=(x,y,z)=>.05+.95*ease(-.1,2.3,inside(x,y,z));
  * takes hair along. shape: the file's head {positions, normals}. A file with another set of corners changes nothing. */
 export function asMeasured(bust,warp,shape) {
   const seat=used(bust.indices), {p}=head();
-  if(3*seat.size!==shape.positions.length) return warp;
+  if(seat.size!==(shape.corners ?? shape.positions.length/3)) return warp;
   const CELL=1, REACH=2.4, low=[-15,-19,-20], size=[31,36,33], sum=new Float32Array(size[0]*size[1]*size[2]), move=new Float32Array(3*sum.length);
   for(const [i,k] of seat) {
     const w=i<bust.first ? ease(6.8,4.8,p[3*i+1]) : 1;     // above, the file's head was drawn in under its own hair

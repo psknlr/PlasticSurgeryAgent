@@ -48,7 +48,7 @@ CODE = (
     "style.css", "credits.txt", "card.pdf", "voice.js", "voice_clips.js",
     "shape.js", "shape_prior.json", "generator.html", "generator.js",
     "surface.js", "photometric.js", "crop.js", "reconstruct.js", "reconstruct_worker.js",
-    "sweep.js", "video.js", "sweep_panel.js", "hair.js", "hair_paint.js", "hair_mask.js", "head.js", "sides.js", "eyes.js",
+    "sweep.js", "video.js", "sweep_panel.js", "hair.js", "hair_paint.js", "hair_mask.js", "head.js", "sides.js", "side_skin.js", "eyes.js",
     "styles.js", "wig.js", "kernel.js", "kernel.wasm", "prior.js", "face_prior.bin", "handover.js", "guide.js", "relief.js", "strands.js", "compact.js",
 )
 ASSETS = {

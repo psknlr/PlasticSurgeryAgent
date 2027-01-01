@@ -1,6 +1,6 @@
 // The outline that helps someone film themselves: how large the face should be and where, when it has been there long
 // enough to begin, and whether the head turns too fast. It only looks at what the detector says; pictures never come here.
-import {separation} from "./policy.js?v=four1";
+import {separation} from "./policy.js?v=side1";
 
 // The face from its hairline to its chin, as the detector's box has it: about what a phone sees at 45 cm. That is large
 // enough for the skin to be seen, and leaves room for the hair and for a head seen from the side, which is wider.

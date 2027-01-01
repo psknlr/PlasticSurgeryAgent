@@ -6,7 +6,7 @@ export async function loadKernel(bytes=null) {
   try {
     if(!module) {
       if(!bytes) {
-        const r=await fetch(new URL("./kernel.wasm?v=four1",import.meta.url),{mode:"same-origin",redirect:"error",credentials:"omit"});
+        const r=await fetch(new URL("./kernel.wasm?v=side1",import.meta.url),{mode:"same-origin",redirect:"error",credentials:"omit"});
         if(!r.ok) return null;
         bytes=await r.arrayBuffer();
       }

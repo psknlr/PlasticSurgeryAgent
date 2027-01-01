@@ -7,11 +7,12 @@ modules run unchanged; only decoding differs outside a browser.
 |---|---|
 | `render.py` | Renders a 13 s, 1080 × 1920 H.264 video of a turning head (or of a phone moving round one), with highlights, motion blur, exposure drift and sensor noise, and writes the true cameras and surface |
 | `detect.py` | Finds landmarks in every frame, with the model file the page loads |
-| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--live` ends as filming does, `--guide` with the outline as well; `--plain` leaves the compiled loops out |
+| `run.mjs` | Picks frames and reconstructs with the page's modules, as the page does (81 views, `--finest` for 162, `--fullest` for 326, or `--fast`), takes the stills of the guided mode (`--stills 9`) or a single one (`--one`); `--live` ends as filming does, `--guide` with the outline as well; `--plain` leaves the compiled loops out |
 | `hair.py`, `segment.py`, `score_hair.py` | Synthetic hair of known shape, its masks from the page's model, and how far the model's hair is from it |
 | `score.py` | Distance from every vertex to the true surface, after the best similarity |
 | `studio.py`, `skin.py` | The same film as close to a real one as this bench gets: 4K, skin with furrows, pores, wrinkles and freckles down to 0.1 mm, tens of thousands of fine hairs, a lit room, an unsteady hand (needs numba) |
 | `score_fine.py` | How much of the skin's fine relief and colour is right, by the size of the detail (0.2 to 6 mm) |
+| `score_profile.py` | From the side: how far the line of the profile is from the true one, part by part, the shape of nose, mouth, cheek, jaw, ears and neck, and the skin and its marks beside the face |
 | `score_strands.py` | The angle between the model's strands and the true ones |
 | `score_skin.py` | Whether hair is painted on the forehead, and how steep the borders between views are, from the texture alone |
 | `browser_check.mjs` | The published page in a real Chrome, by file and by a pretend camera, to a downloaded model (CI job `capture-page`) |
@@ -35,6 +36,53 @@ aside, and `--below DEGREES` keeps the camera under the face, so that no picture
 
 `--light side` puts a window beside the head and a lamp behind it, `--shine 3` makes the skin oily enough to clip to
 white, and `--brows light|thin` gives fairer or thinner eyebrows.
+
+## Seen from the side, and 326 photographs, 1 January 2027
+
+The detector of faces loses a turning head about 70 degrees from the front. Until now the film ended there for the page, so it
+never saw a true profile. `render.py` and `studio.py` turn as far as asked with `--turn 86`; `score_profile.py` measures what is seen
+from the side: `line`, millimetres between the true line of the profile and the model's, and its parts; `shape`, from the
+true skin to the model; `skin`, how much of the marks 0.5 to 3 mm wide is right (1 is the same).
+
+Views past the last landmarks are kept by time (`sweep.js`, `aside`) and placed by the skin (`photometric.js`, `onward`): all 48 of
+48 on `p1` and on `p2`, which has one hard lamp, 0.3 to 0.9 degrees from the true direction.
+
+Five rendered heads, made for this comparison (`v1` to `v5`: short hair, bald under one hard lamp, two with long hair, light from
+a side; with clutter, shake, and a camera that moves):
+
+| mean of 5 heads | before | 162 | 326 |
+|---|---|---|---|
+| Line of the profile: forehead, mm | 0.25 | 0.26 | 0.27 |
+| bridge of the nose, mm | 0.15 | 0.16 | 0.14 |
+| tip of the nose, mm | 0.21 | 0.15 | 0.14 |
+| lips, mm | 0.21 | 0.16 | 0.16 |
+| chin, mm | 0.16 | 0.16 | 0.17 |
+| under the jaw, mm | 1.43 | 0.40 | 0.41 |
+| Shape: nose, mm | 0.60 | 0.61 | 0.62 |
+| mouth, mm | 0.17 | 0.17 | 0.17 |
+| cheek, mm | 0.26 | 0.26 | 0.25 |
+| jaw, mm | 0.42 | 0.32 | 0.32 |
+| neck, mm | 1.46 | 1.31 | 1.30 |
+| ears (not hidden by hair), mm | 1.82 | 1.60 | 1.76 |
+| Skin detail: face, 0 to 1 | 0.75 | 0.81 | 0.81 |
+| beside the face, 0 to 1 | 0.05 | 0.50 | 0.49 |
+| ears (not hidden by hair), 0 to 1 | 0.03 | 0.34 | 0.33 |
+
+Faults seen on `v1` to `v4` were mended afterwards, so for those heads the figures are no longer blind: hair was seen on the shaded cheek of the bald
+`v2`; beside the long hair of `v3` the detector put landmarks up to 22 degrees wrong, which carried the profile views with them (the skin now says
+where every view from 53 degrees on stands); the dark line under the jaw is now drawn to its outline in the side views; an ear took the
+shadow behind it for its rim, or stood out far more than the other; what was matched beside the face left bumps at the jaw and a step at the skull, and is now
+taken in broad forms; and the outline of an ear half under hair carried it onto the cheek. `v5` was first measured after the first of these, and its ears are under hair.
+
+326 photographs are no better than 162 on these heads. What counts is that the profile is seen at all. The ears carry the film's skin now, but their shape is
+no closer than before: nearer on one of the three heads that show them, further off on two. No real person has been measured.
+
+**326 on every device.** The page starts with 326 on phones and computers. Pictures are kept small from the camera on (`compact.js`), what is matched of
+their colours is read when asked for, a picture goes as soon as nothing more is read from it, what finds the faces is closed before the building,
+and a phone does one step after the other. In Chrome on a CI machine set up like a phone, the whole page peaked at 2.0 GB for a 4K file (2.2 before; 81 photographs
+took 1.9 to 2.0 before) and at 1.7 to 2.1 GB for a full HD camera, built in 53 and 45 seconds. Where there is no room for all photographs every second one is used, then every
+fourth, and the result says so. A browser that closes the page for want of memory loses the recording, because none is stored; only the number of photographs in
+work is noted in the browser while the page is at it, and the next visit starts one step lower and says so. No real phone has been tried.
 
 ## Four times the pixels: single hairs and fine skin, 31 December 2026
 
@@ -292,7 +340,7 @@ also end with a light fairing (`fair` in `photometric.js`), chosen on `d1`, `d2`
 So 162 views are no closer than 81 here, nor sharper: the median angle to the true surface was 8.8 degrees with both
 before fairing, and the texture's fine contrast was the same. They cost about 2.3 times the calculation (24 against 10.6 s,
 two runs side by side) and twice the memory. A real video is noisier than these; whether it gains is not known. The
-page starts with 162 on a computer and with 81 on a phone.
+page then started with 162 on a computer and with 81 on a phone; since 1 January 2027 it starts with 326 on both.
 
 The fairing moves the surface by 0.1 mm on average. On `d1` and `d4` it took the median angle from 7.8 to 7.4 and from
 10.5 to 10.1 degrees without changing the distance, and over the seven videos above from 8.75 to 8.25; ten times as much brought the distance up by 0.01 to 0.02 mm, a

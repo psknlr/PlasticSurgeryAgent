@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f3f6f5">
   <title>PlastiCraft · 三维面部采集</title>
-  <link rel="stylesheet" href="./static/facefit/style.css?v=four1">
-  <script type="module" src="./static/facefit/main.js?v=four1"></script>
+  <link rel="stylesheet" href="./static/facefit/style.css?v=side1">
+  <script type="module" src="./static/facefit/main.js?v=side1"></script>
 </head>
 <!-- Third-party notices: static/facefit/credits.txt -->
 <body>
@@ -68,8 +68,9 @@
     <section id="sweepArea" class="panel camera sweep" aria-label="视频建模">
       <div class="lensBar"><span>建模精度</span>
         <div class="lenses" role="group" aria-label="建模精度">
+          <button type="button" id="sweepFullest" aria-pressed="true">极致 · 326 张</button>
           <button type="button" id="sweepFinest" aria-pressed="false">精细 · 162 张</button>
-          <button type="button" id="sweepDense" aria-pressed="true">标准 · 81 张</button>
+          <button type="button" id="sweepDense" aria-pressed="false">标准 · 81 张</button>
           <button type="button" id="sweepFast" aria-pressed="false">快速 · 约 20 张</button></div></div>
       <div class="stage" id="sweepStage">
         <video id="sweepVideo" playsinline muted hidden></video>

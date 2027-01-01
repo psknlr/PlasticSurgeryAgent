@@ -3,7 +3,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {hierarchy,neighbours,refineTo,apply,textureAt,flat,vertexNormals} from "../../web/facefit/surface.js";
+import {hierarchy,neighbours,refineTo,apply,textureAt,flat,vertexNormals,unfold} from "../../web/facefit/surface.js";
 import {fitViews,interpolating,subdivide} from "../../web/facefit/fit_geometry.js";
 import {pyramid,refineFace} from "../../web/facefit/photometric.js";
 import {loadKernel} from "../../web/facefit/kernel.js";
@@ -132,6 +132,13 @@ test("blank skin gives no evidence: the landmark fit is returned as it was, neve
   assert.equal(dense.positions.length,28881);
 });
 
+test("where there is no room for all the pictures it goes on with every second of them, and says so",async()=>{
+  const plain=Array.from({length:8},()=>frames).flat().map(f=>({...f,crop:{...f.crop,data:new Uint8ClampedArray(4*W*H).fill(140)}}));
+  let asked=0;Object.defineProperty(plain[50].crop,"data",{get(){if(!asked++) throw RangeError("Array buffer allocation failed");return new Uint8ClampedArray(4*W*H).fill(140);}});
+  const {stats}=await reconstruct({model,weights:null,frames:plain,usePrior:false,size:64});
+  assert.ok(asked>0);assert.equal(stats.thinned,2);assert.equal((await reconstruct({model,weights:null,frames:plain.slice(0,11),usePrior:false,size:64})).stats.thinned,undefined);
+});
+
 test("views close together all take part, and a smeared one is left out without ending the refinement",async()=>{
   const more=[...frames,...[1.5,3,-1.5,-3].map(yaw=>photograph(yaw,0))];
   assert.equal(fitViews(model,more).cams.length,more.length,"none is dropped for being near another");
@@ -151,6 +158,30 @@ test("a soft, grainy view that shows only its coarser detail is kept, not thrown
   const cage=fitViews(model,frames.map((f,i)=>i===3 || i===8 ? soften(f) : f));
   const refined=await refineFace(cage,flat(interpolating(cage).positions),cage.cams.map(c=>pyramid(c.frame.crop)));
   assert.equal(refined?.cams.length,frames.length);
+});
+
+test("views turned past the last landmarks are placed by the skin, one after the other, and a picture of nothing is not",async()=>{
+  // As sweep.js hands them over: without landmarks or an angle, only when they were taken. The head turns on from 56 to 84 degrees and back.
+  const timed=frames.map((f,i)=>({...f,time:i===4 ? 8000 : i===3 ? 7000 : 100*i})), turns=[63,70,77,84,80,73,66];
+  const beyond=turns.map((yaw,k)=>{const {landmarks,yaw:_,pitch,...v}=photograph(-yaw,0);return {...v,true:-yaw,time:8100+100*k};}), blank={...beyond[3],crop:photograph(0,0,false).crop,true:null,time:8850};
+  timed[3].time=7900;
+  const cage=fitViews(model,timed), control=flat(interpolating(cage).positions), crops=cage.cams.map(c=>c.frame.crop);
+  const refined=await refineFace(cage,control,crops,undefined,{beyond:[...beyond,blank]}), placed=refined.cams.filter(c=>!c.frame.landmarks);
+  assert.equal(placed.length,turns.length);assert.ok(placed.every(c=>c.frame.true!==null));
+  const front=refined.cams.find(c=>c.frame===timed[0]);
+  for(const c of placed) assert.ok(Math.abs(c.angle-front.angle-c.frame.true)<2.5,`${c.frame.true}: ${c.angle-front.angle}`);
+  const without=await refineFace(cage,control,crops);
+  assert.ok(gap(refined.positions)<1.1*gap(without.positions));
+});
+
+test("a view near the profile whose landmarks were put in the wrong place is put right by the skin",async()=>{
+  const timed=frames.map((f,i)=>({...f,time:i===4 ? 8000 : i===3 ? 7000 : 100*i}));timed[3].time=7900;
+  const wrong={...photograph(-74,0),landmarks:photograph(-50,0).landmarks,true:-74,time:8300}, between=[-48,-64].map((yaw,k)=>({...photograph(yaw,0),true:yaw,time:7500+650*k}));
+  const cage=fitViews(model,[...timed,...between,wrong]), off=c=>Math.abs(c.angle-cage.cams.find(c=>c.frame===timed[0]).angle+74);
+  assert.ok(off(cage.cams.find(c=>c.frame===wrong))>15,"the landmarks say something else");
+  const refined=await refineFace(cage,flat(interpolating(cage).positions),cage.cams.map(c=>c.frame.crop)), c=refined.cams.find(c=>c.frame.true===-74), front=refined.cams.find(c=>c.frame===timed[0]);
+  assert.ok(Math.abs(c.angle-front.angle+74)<2.5,String(c.angle-front.angle));assert.equal(c.frame.landmarks,null);
+  assert.ok(refined.cams.find(c=>c.frame.true===-64).frame.landmarks,"good ones are kept");
 });
 
 test("one call reconstructs a face from its views and says what it rests on",async()=>{
@@ -292,4 +323,15 @@ test("fine slopes come from light that changes as the head turns, marks do not b
   assert.ok(read(true).turns<.12);
   const lid=Math.round((model.uvs[159][1]+model.uvs[145][1])/2*size-.5)*size+Math.round((model.uvs[33][0]+model.uvs[133][0])/2*size-.5);
   assert.equal(good.slopes[2*lid],0);
+});
+
+test("a surface pushed over itself is opened again in the shape it had, and the rest of it does not move",()=>{
+  const size=21, rest=new Float64Array(3*size*size), triangles=[], id=(x,y)=>y*size+x;
+  for(let y=0;y<size;y++) for(let x=0;x<size;x++) {rest.set([x,y,.3*Math.sin(x/3)],3*id(x,y));if(x && y) triangles.push(id(x-1,y-1),id(x,y-1),id(x,y),id(x-1,y-1),id(x,y),id(x-1,y));}
+  const ring=neighbours({triangles:Uint32Array.from(triangles),n:size*size}), p=rest.map((v,k)=>k%3===2 ? v+2 : v);
+  for(const [x,y] of [[10,10],[11,10],[10,11]]) p[3*id(x,y)]-=2.5;          // three corners dragged past their neighbours
+  const before=p.slice();
+  assert.ok(unfold(p,rest,triangles,ring)>0);assert.equal(unfold(p,rest,triangles,ring),0);
+  assert.ok(Math.abs(p[3*id(10,10)]-10)<.9 && Math.abs(p[3*id(10,10)+2]-rest[3*id(10,10)+2]-2)<.05);
+  assert.deepEqual(p.slice(0,30),before.slice(0,30));
 });

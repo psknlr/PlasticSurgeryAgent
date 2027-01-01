@@ -1,7 +1,7 @@
 // Local-only review of a normalized face. No ruler, diagnostic overlays or device storage.
 import * as T from "../vendor/three/three.min.js";
-import { parseTwinGlb } from "../js/twin_evidence.js?v=four1";
-import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=four1";
+import { parseTwinGlb } from "../js/twin_evidence.js?v=side1";
+import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=side1";
 
 const active = new WeakMap();
 const views = {
@@ -318,7 +318,7 @@ function attachMorph($, geometry, experiment, draw) {
 export async function showModel(element, glb, stats = {}) {
   active.get(element)?.();
   const root = element.shadowRoot || element.attachShadow({ mode: "open" });
-  let disposed = false, frame = 0, bitmap, hairBitmap, grainBitmap, reliefBitmap, renderer, controls, observer, wig;
+  let disposed = false, frame = 0, bitmap, hairBitmap, grainBitmap, mapBitmap, reliefBitmap, renderer, controls, observer, wig;
   const owned = [];
   function dispose() {
     if (disposed) return;
@@ -333,6 +333,7 @@ export async function showModel(element, glb, stats = {}) {
     bitmap?.close();
     hairBitmap?.close();
     grainBitmap?.close();
+    mapBitmap?.close();
     reliefBitmap?.close();
     root.replaceChildren();
     active.delete(element);
@@ -349,14 +350,15 @@ export async function showModel(element, glb, stats = {}) {
     bitmap = await createImageBitmap(g.albedo, { premultiplyAlpha: "none" });
     if (g.hair && !disposed) hairBitmap = await createImageBitmap(g.hair.albedo, { premultiplyAlpha: "none" });
     if (g.head && !disposed) grainBitmap = await createImageBitmap(g.head.albedo, { premultiplyAlpha: "none" });
+    if (g.head?.map && !disposed) mapBitmap = await createImageBitmap(g.head.map, { premultiplyAlpha: "none" });
     if (g.relief && !disposed) reliefBitmap = await createImageBitmap(g.relief, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
-    if (disposed) { bitmap.close(); hairBitmap?.close(); grainBitmap?.close(); reliefBitmap?.close(); return dispose; }
+    if (disposed) { bitmap.close(); hairBitmap?.close(); grainBitmap?.close(); mapBitmap?.close(); reliefBitmap?.close(); return dispose; }
     root.innerHTML = template;
     const $ = (selector) => root.querySelector(selector);
     const canvas = $("canvas");
     renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     // The styles come with the page's own code; a preview works without them.
-    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=four1", import.meta.url)).catch(() => null);
+    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=side1", import.meta.url)).catch(() => null);
     if (disposed) return dispose;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     const geometry = new T.BufferGeometry(), texture = new T.Texture(bitmap);
@@ -426,13 +428,20 @@ export async function showModel(element, glb, stats = {}) {
         clay: new T.MeshStandardMaterial({ color: 0xe0dacf, roughness: .82 }),
         coverage: new T.MeshBasicMaterial({ vertexColors: true }),
       };
+      const plain = looks.color;                         // for a head without the hair's marks (wig.js)
+      if (mapBitmap) {
+        const skin = new T.Texture(mapBitmap);
+        owned.push(skin, plain);
+        Object.assign(skin, { colorSpace: T.SRGBColorSpace, flipY: false, anisotropy: texture.anisotropy, needsUpdate: true });
+        looks.color = new T.MeshBasicMaterial({ map: skin });
+      }
       owned.push(...Object.values(looks));
       // Blue where the video placed it, grey where it is a guess.
       const found = new T.Color(0x3f7fc4), guess = new T.Color(0x9aa5a2), mixed = new T.Color(), sure = new Float32Array(h.positions.length);
       for (let i = 0; i < sure.length / 3; i++) mixed.lerpColors(guess, found, h.observed?.[i] || 0).toArray(sure, 3 * i);
       const own = shape.attributes.color, evidence = new T.BufferAttribute(sure, 3);
       const show = (id) => shape.setAttribute("color", id === "coverage" ? evidence : own);
-      head = { mesh: new T.Mesh(shape, looks.color), looks, show, sure, grain: h.grain, shape: h, measured: h.measured };
+      head = { mesh: new T.Mesh(shape, looks.color), looks, plain, show, sure, grain: h.grain, shape: h, measured: h.measured };
       follows(shape);
       shape.computeBoundingSphere();
       whole.union(shape.boundingSphere);

@@ -2,7 +2,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {agreedMasks,growHair,headWindow,spread,surfaceNets,facing} from "../../web/facefit/hair.js";
+import {agreedMasks,growHair,headWindow,spread,surfaceNets,facing,hairless} from "../../web/facefit/hair.js";
+import {pack} from "../../web/facefit/compact.js";
 import {hierarchy,refineTo,flat} from "../../web/facefit/surface.js";
 import {encodeFace} from "../../web/facefit/fit.js";
 import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
@@ -72,6 +73,15 @@ test("outlines give back the hair they were drawn from, painted in its colour, a
   assert.ok(hair.triangles.every(i=>i<m) && hair.uvs.every(v=>v>=0&&v<=1));
 });
 
+test("the large pictures of the hair may be kept small",()=>{
+  const large=({picture:{data,width:w,height:h,...rest}})=>{
+    const out=new Uint8ClampedArray(16*w*h);for(let y=0;y<2*h;y++) for(let x=0;x<2*w;x++) out.set(data.subarray(4*((y>>1)*w+(x>>1)),4*((y>>1)*w+(x>>1))+4),4*(2*y*w+x));
+    return {...rest,data:out,width:2*w,height:2*h,scale:2*rest.scale};
+  };
+  const [a,b]=[v=>v,pack].map(keep=>growHair(face,views.map(v=>({...v,fine:keep(large(v))})),{strands:200}));
+  assert.ok(a && b);assert.equal(a.positions.length,b.positions.length);
+  let d=0;for(let i=0;i<a.atlas.pixels.length;i++) d+=Math.abs(a.atlas.pixels[i]-b.atlas.pixels[i]);assert.ok(d/a.atlas.pixels.length<2,String(d/a.atlas.pixels.length));
+});
 test("one wrong mask is outvoted; a head without hair gives none",()=>{
   const wrong=views.map((v,i)=>i===6?{...v,mask:new Uint8Array(W*H)}:v), good=growHair(face,views), bad=growHair(face,wrong);
   assert.ok(Math.abs(bad.triangles.length/good.triangles.length-1)<.25);
@@ -128,6 +138,11 @@ test("the head window holds the hair and stays in the picture; views are spread 
   assert.ok(few[0]===-40 && few.at(-1)===40 && few.slice(1).every((y,i)=>y-few[i]<=14));
 });
 
+test("a shaded cheek in a few masks does not give a bald head hair",()=>{
+  const masks=Array.from({length:32},(_,k)=>Uint8Array.from({length:10000},(_,i)=>k%8===0 && i<1500 || i<80 ? 255 : 0));
+  assert.equal(hairless(masks),true);assert.equal(hairless(views.map(v=>v.mask)),false);assert.equal(growHair(face,views.map(v=>({...v,mask:new Uint8Array(v.mask.length)}))),null);
+});
+
 test("the file carries hair as a second mesh in the face's units, and reads back",async()=>{
   const mesh={positions:model.positions,triangles:model.triangles,uvs:model.uvs}, jpg=new Uint8Array([255,216,255,217,0]);
   const hair={positions:Float32Array.from([0,9,0,1,9,0,0,10,0]),normals:Float32Array.from([0,1,0,0,1,0,0,1,0]),uvs:new Float32Array(6),
@@ -147,6 +162,12 @@ test("the file carries hair as a second mesh in the face's units, and reads back
   assert.equal(all.strands.colors[3],1);
   assert.ok(Math.abs(all.strands.positions[1]-all.hair.positions[1])<1e-6);
   assert.equal(all.relief.type,"image/jpeg");assert.equal(all.head.grain,1);assert.ok(!g.relief && !g.strands);
+  assert.equal(all.head.map,null);
+  // A head painted from the views: its own picture, and beside it the tones and the grain of one without the hair's marks.
+  const four=a=>Float32Array.from([...a,...a.subarray(0,a.length/3)]), skin=new Uint8Array([255,216,1,255,217]);
+  const painted=parseTwinGlb(await encodeFace(mesh,texture,{},hair,{...head,colors:new Float32Array(9).fill(.5),positions:four(head.positions),normals:four(head.normals),seen:four(head.seen),places:new Float32Array(8).fill(.25),corners:3,map:{image:skin}}).arrayBuffer()).head;
+  assert.equal(painted.corners,3);assert.equal(painted.positions.length,12);assert.deepEqual(Array.from(painted.colors),[...Array(9).fill(.5),0,0,0]);
+  assert.deepEqual([painted.map.size,painted.albedo.size],[skin.length,jpg.length]);assert.equal(painted.uvs[0],.25);
 });
 
 test("a head is joined to the face: under its edge, closed all round, with ears, and it moves with the face",async()=>{

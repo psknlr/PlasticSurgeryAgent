@@ -36,8 +36,10 @@ def main() -> None:
         base_options=tasks.BaseOptions(model_asset_buffer=a.model.read_bytes()), output_confidence_masks=True))
     cap, rows, spent, at = cv2.VideoCapture(str(a.dir / "video.mp4")), [], [], 0
     with open(a.dir / "heads.bin", "wb") as out:
+        last = None
         for face in lm["frames"]:
             im = cap.read()[1]
+            face = last = face or last           # a head that has turned too far for landmarks is where it was last found
             if face is None:
                 rows.append(None)
                 continue

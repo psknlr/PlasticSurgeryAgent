@@ -3,6 +3,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {agreedMasks,growHair,headWindow,spread,surfaceNets,facing,hairless} from "../../web/facefit/hair.js";
+import {pack} from "../../web/facefit/compact.js";
 import {hierarchy,refineTo,flat} from "../../web/facefit/surface.js";
 import {encodeFace} from "../../web/facefit/fit.js";
 import {parseTwinGlb} from "../../plasticraft/api/static/js/twin_evidence.js";
@@ -72,6 +73,15 @@ test("outlines give back the hair they were drawn from, painted in its colour, a
   assert.ok(hair.triangles.every(i=>i<m) && hair.uvs.every(v=>v>=0&&v<=1));
 });
 
+test("the large pictures of the hair may be kept small",()=>{
+  const large=({picture:{data,width:w,height:h,...rest}})=>{
+    const out=new Uint8ClampedArray(16*w*h);for(let y=0;y<2*h;y++) for(let x=0;x<2*w;x++) out.set(data.subarray(4*((y>>1)*w+(x>>1)),4*((y>>1)*w+(x>>1))+4),4*(2*y*w+x));
+    return {...rest,data:out,width:2*w,height:2*h,scale:2*rest.scale};
+  };
+  const [a,b]=[v=>v,pack].map(keep=>growHair(face,views.map(v=>({...v,fine:keep(large(v))})),{strands:200}));
+  assert.ok(a && b);assert.equal(a.positions.length,b.positions.length);
+  let d=0;for(let i=0;i<a.atlas.pixels.length;i++) d+=Math.abs(a.atlas.pixels[i]-b.atlas.pixels[i]);assert.ok(d/a.atlas.pixels.length<2,String(d/a.atlas.pixels.length));
+});
 test("one wrong mask is outvoted; a head without hair gives none",()=>{
   const wrong=views.map((v,i)=>i===6?{...v,mask:new Uint8Array(W*H)}:v), good=growHair(face,views), bad=growHair(face,wrong);
   assert.ok(Math.abs(bad.triangles.length/good.triangles.length-1)<.25);

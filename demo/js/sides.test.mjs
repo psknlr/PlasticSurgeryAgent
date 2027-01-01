@@ -4,7 +4,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {asMeasured,fitHead,head,headNote,makeBust,wholeHead} from "../../web/facefit/head.js";
-import {measureSides,colourSides,agree} from "../../web/facefit/sides.js";
+import {measureSides,colourSides,agree,throat} from "../../web/facefit/sides.js";
 import {layout,paintSkin} from "../../web/facefit/side_skin.js";
 import {depthMap,facing,lens} from "../../web/facefit/hair.js";
 import {denseSurface} from "../../web/facefit/shape.js";
@@ -76,6 +76,15 @@ test("ears and neck come from the pictures, and what no picture shows stays an e
   way(9.3,1,-6,at);warp(9.3,1,-6,at0);assert.ok(at[2]-at0[2]>.3,"hair by the ear moves "+(at[2]-at0[2]));
   way(0,15,-6,at);warp(0,15,-6,at0);assert.ok(Math.hypot(at[0]-at0[0],at[1]-at0[1],at[2]-at0[2])<.02);
   assert.equal(asMeasured(bust,warp,{positions:new Float32Array(9),normals:new Float32Array(9)}),warp);
+});
+
+test("the line down the throat is drawn to its outline in the views from the side, and stays where none shows it",()=>{
+  const line=[...kept].filter(i=>i<first && Math.abs(p[3*i])<.5 && p[3*i+1]<-10 && p[3*i+1]>-13.5 && p[3*i+2]>-3.5), n=plain.positions.length/3, free=Float32Array.from({length:n},(_,i)=>i<first && !plain.under[i] ? 1 : 0);
+  const far=q=>line.reduce((s,i)=>s+Math.abs(q[3*i+2]-real[3*i+2]),0)/line.length, near=Float64Array.from(real,(v,i)=>v+.3*(plain.positions[i]-v)), start=()=>({positions:near.slice(),triangles:plain.all,first,free,held:new Float32Array(n)});
+  const a=start(), share=throat(a,face,[-88,-82,-76,-70,70,76,82,88].map(y=>look(y,0)),warp.size);
+  assert.ok(share>.3 && far(near)>.3 && far(a.positions)<.12,`${share}: ${far(near)} -> ${far(a.positions)}`);
+  for(let i=0;i<n;i++) if(!free[i]) assert.equal(a.positions[3*i+2],near[3*i+2]);
+  const b=start();assert.equal(throat(b,face,turn.filter(([y])=>Math.abs(y)<60).map(v=>look(...v)),warp.size),0);assert.deepEqual(b.positions,near);
 });
 
 test("the skin beside the face is painted with the marks the pictures show, and its picture folds round the head without a gap",()=>{

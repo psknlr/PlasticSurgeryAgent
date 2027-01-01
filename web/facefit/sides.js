@@ -685,6 +685,51 @@ export function runOn(seen,plain,ring,rounds=260,fade=.004,exact=.8) {
   return c.map((v,k)=>{const i=k/3|0,w=seen[4*i+3];return Math.min(1,mix(v*(plain[k]+.02)-.02,seen[4*i+k%3],exact*w));});
 }
 
+// From the chin back to the throat and down the neck, centimetres on the generic head; nothing for the rest of it.
+const DOWN=.5, along=(x,y,z)=>Math.abs(x)<2.2 && y<-8.9 && y>-15 && z>-3.6 ? Math.max(0,Math.min(5.6,3.5-z))+Math.max(0,-9.8-y) : -1;
+/** The line under the jaw and down the throat, drawn to where the views from the side show it against the room behind: no light falls there, and no
+ * view looks at it. Moves `positions` in place; free: how far each corner may go. Gives the share of the line that was found. */
+export function throat({positions:p,triangles,first,free,held},face,views,u) {
+  const plain=head().p, n=p.length/3, sides=evenly(views.filter(v=>Math.abs(v.yaw)>62 && Math.abs(v.pitch)<16),16);
+  if(sides.length<4) return 0;
+  const looks=sides.map(v=>{const f=v.fine||v.picture;return {v,f,c:lens({cam:v.cam,picture:f}),low:lens(v),m:v.picture.scale/f.scale};});
+  const arc=Float32Array.from({length:n},(_,i)=>i<first && free[i]>.3 ? along(plain[3*i],plain[3*i+1],plain[3*i+2]) : -1), rims=[];for(let i=0;i<first;i++) if(arc[i]>=0) rims.push(i);
+  const WAYS=Math.ceil(11/DOWN), ring=neighbours({triangles,n}), at=[0,0,0];let share=0;
+  for(const about of [.6,.45,.3,.2]) {
+    const normal=vertexNormals(p,triangles), parts=Array.from({length:WAYS},()=>[]);
+    looks.forEach(({v,f,c,low,m},k)=>{
+      const w=v.picture.width,h=v.picture.height, body=depthMap(low,p,triangles,w,h,1).data, front=depthMap(low,face.positions,face.triangles,w,h,1).data, solid=(x,y)=>{const o=y*w+x;return body[o]<Infinity || front[o]<Infinity;};
+      for(const i of rims) {
+        const a=normal[3*i],b=normal[3*i+1],d=normal[3*i+2];if(Math.abs(a*c.view[0]+b*c.view[1]+d*c.view[2])>.4) continue;
+        let nx=a*c.right[0]+b*c.right[1]+d*c.right[2],ny=-(a*c.up[0]+b*c.up[1]+d*c.up[2]);const l=Math.hypot(nx,ny);nx/=l;ny/=l;
+        place(low,p[3*i],p[3*i+1],p[3*i+2],at);const far=.16*low.g*u/at[2]+1.5, X=Math.round(at[0]+far*nx),Y=Math.round(at[1]+far*ny), x1=Math.round(at[0]-2*nx),y1=Math.round(at[1]-2*ny);
+        const reach=Math.ceil(.9*low.g*u/at[2])+2;if(Math.min(at[0],at[1])<reach || at[0]>w-reach-1 || at[1]>h-reach-1) continue;
+        if(solid(X,Y) || !solid(x1,y1) || v.mask[y1*w+x1]>90 || v.mask[Y*w+X]>90) continue;
+        // The corner may lie a little within the outline of the model as it is: how far is part of what is measured.
+        let own=0;while(own<far && solid(Math.round(at[0]+(own+.25)*nx),Math.round(at[1]+(own+.25)*ny))) own+=.25;own*=at[2]/(low.g*u);
+        place(c,p[3*i],p[3*i+1],p[3*i+2],at);const cm=c.g*u/at[2], from=Math.round(-.8*cm), count=Math.round(1.6*cm), line=new Float32Array(3*count), W=4*f.width;
+        for(let q=0;q<count;q++) for(let e=-4;e<=4;e+=2) {const o=Math.round(at[1]+(from+q)*ny+e*nx)*W+4*Math.round(at[0]+(from+q)*nx-e*ny);if(o>=0 && o<f.data.length) for(let r=0;r<3;r++) line[3*q+r]+=f.data[o+r]/5;}
+        let best=0,where=0;
+        for(let q=4;q<count-4;q++) {
+          let s=0,t=60;for(let r=0;r<3;r++) {let g=0;for(let e=1;e<=3;e++) {g+=line[3*(q+e)+r]-line[3*(q-e)+r];t+=(line[3*(q+e)+r]+line[3*(q-e)+r])/6;}s+=Math.abs(g)/3;}
+          s=Math.min(.6,s/t)*Math.exp(-((((from+q)/cm-own)/about)**2));if(s>best) {best=s;where=(from+q)/cm-own;}
+        }
+        if(best>.04) parts[Math.min(WAYS-1,arc[i]/DOWN|0)].push({t:where/l,s:best,k});
+      }
+    });
+    // What most views say of each stretch. The room behind moves past as the head turns, the skin's edge does not.
+    const said=parts.map(l=>{if(new Set(l.map(s=>s.k)).size<4) return null;const t=l.map(s=>s.t).sort((a,b)=>a-b), mid=t[t.length>>1];return {t:mid,wide:t[Math.floor(.75*t.length)]-t[Math.floor(.25*t.length)]};});
+    const offset=new Float32Array(n),weight=new Float32Array(n);share=said.filter(s=>s && s.wide<.3).length/WAYS;
+    for(let i=0;i<n;i++) {
+      const x=Math.abs(plain[3*i]);
+      if(arc[i]>=0 && x<1.2) {const s=said[Math.min(WAYS-1,arc[i]/DOWN|0)];if(s && s.wide<.4) {offset[i]=s.t*u;weight[i]=1/(1+(s.wide/.15)**2);}}
+      else if(arc[i]<0 || x>2) weight[i]=(1-free[i])*30+.1+held[i];
+    }
+    const to=follow(p,p,normal,offset,weight,ring,2,.05*u,40,2);for(let i=0;i<n;i++) if(free[i]) for(let k=0;k<3;k++) p[3*i+k]+=free[i]*(to[3*i+k]-p[3*i+k]);
+  }
+  return share;
+}
+
 /** What wholeHead asks for: bends its joined plain head to what the views show. Returns null when they show nothing.
  * Resolves to {positions, seen, measured: {left, right (the person's own), neck: the share of its front and sides}}. */
 export function measureSides(views,haired,kernel=null) {
@@ -700,6 +745,7 @@ export function measureSides(views,haired,kernel=null) {
       const finer=refineBeside({positions,triangles:bust.all,free:bent.free,first:bust.first},views,u,kernel);
       positions=finer.positions;for(let i=0;i<seen.length;i++) seen[i]=Math.max(seen[i],Math.min(1,finer.sure[i]));
     } catch { /* It stands as it was. */ }
+    try {const line=Float64Array.from(positions);throat({positions:line,triangles:bust.all,first:bust.first,free:bent.free,held:seen},face,views,u);positions=Float32Array.from(line);} catch { /* It stands as it was. */ }
     let all=0,found=0;
     for(let i=0;i<bust.first;i++) if(!bust.under[i] && p[3*i+1]<-5 && p[3*i+1]>-14 && n[3*i+2]>-.3) {all++;found+=seen[i];}
     return {positions,seen,measured:{left,right,neck:Math.round(100*found/all)/100}};

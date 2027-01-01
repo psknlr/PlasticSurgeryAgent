@@ -47,6 +47,36 @@ true skin to the model; `skin`, how much of the marks 0.5 to 3 mm wide is right 
 Views past the last landmarks are kept by time (`sweep.js`, `aside`) and placed by the skin (`photometric.js`, `onward`): all 48 of
 48 on `p1` and on `p2`, which has one hard lamp, 0.3 to 0.9 degrees from the true direction.
 
+Five rendered heads, made for this comparison (`v1` to `v5`: short hair, bald under one hard lamp, two with long hair, light from
+a side; with clutter, shake, and a camera that moves):
+
+| mean of 5 heads | before | 162 | 326 |
+|---|---|---|---|
+| Line of the profile: forehead, mm | 0.25 | 0.26 | 0.26 |
+| bridge of the nose, mm | 0.15 | 0.16 | 0.14 |
+| tip of the nose, mm | 0.21 | 0.15 | 0.15 |
+| lips, mm | 0.21 | 0.16 | 0.17 |
+| chin, mm | 0.16 | 0.16 | 0.17 |
+| under the jaw, mm | 1.43 | 0.30 | 0.29 |
+| Shape: nose, mm | 0.60 | 0.61 | 0.61 |
+| mouth, mm | 0.17 | 0.17 | 0.17 |
+| cheek, mm | 0.26 | 0.26 | 0.26 |
+| jaw, mm | 0.42 | 0.30 | 0.28 |
+| neck, mm | 1.46 | 1.25 | 1.24 |
+| ears (not hidden by hair), mm | 1.82 | 1.52 | 1.46 |
+| Skin detail: face, 0 to 1 | 0.75 | 0.82 | 0.81 |
+| beside the face, 0 to 1 | 0.05 | 0.50 | 0.50 |
+| ears (not hidden by hair), 0 to 1 | 0.03 | 0.32 | 0.33 |
+
+Faults seen on `v1` to `v4` were mended afterwards, so for those heads the figures are no longer blind: hair was seen on the shaded cheek of the bald
+`v2`; beside the long hair of `v3` the detector put landmarks up to 22 degrees wrong, which carried the profile views with them (the skin now says
+where every view from 53 degrees on stands); the dark line under the jaw is now drawn to its outline in the side views; and an ear took the
+shadow behind it for its rim. `v5` is blind: it was first measured after all of that but the last, and its ears are under hair.
+
+326 photographs are no better than 162 on these heads. What counts is that the profile is seen at all. In Chrome on a CI machine, a 4K film
+took 54 seconds to build from 326 and 2.2 GB at the peak, against 42 seconds and 2.1 GB from 162 (before this, 162 took about 30), so a phone is not offered 326.
+Ears are still the weakest part: their rims can lie a few millimetres from where the film shows them. No real person has been measured.
+
 ## Four times the pixels: single hairs and fine skin, 31 December 2026
 
 The page asks the camera for 4K, four times the pixels of the full HD it asked for before, and takes what it gets. The matching

@@ -107,10 +107,10 @@ export function hairline(hair,views,face,{pixels:skin,size}) {
           const z=shares[a];if(!(z>.002*most)) continue;
           const {f,c,m,low,mask,hair:tint,light}=few[a],g=gains[a],d=f.data;
           place(c,X,Y,Z,at);const ix=Math.floor(at[0]),iy=Math.floor(at[1]);if(ix<0||iy<0||ix>=f.width-1||iy>=f.height-1) continue;
-          const fx=at[0]-ix,fy=at[1]-iy,e=4*(iy*f.width+ix),h=e+4*f.width, of=over ? sure(mask,low,Math.round(at[0]*m),Math.round(at[1]*m))*(d[e]+d[e+1]+d[e+2]<2.4*light ? 1 : 0) : 0;
-          all+=z;hairy+=z*of;
+          const fx=at[0]-ix,fy=at[1]-iy,e=4*(iy*f.width+ix),h=e+4*f.width, X2=Math.round(at[0]*m),Y2=Math.round(at[1]*m), sureHair=over ? sure(mask,low,X2,Y2)*(d[e]+d[e+1]+d[e+2]<2.4*light ? 1 : 0) : 0, of=mask[Math.min(low.height-1,Y2)*low.width+Math.min(low.width-1,X2)]/255;
+          all+=z;hairy+=z*sureHair;
           for(let b=0;b<3;b++) {
-            let by=mix(g,3,b);if(of && bare<.5) by+=of*(tint[b]-by);
+            let by=mix(g,3,b);by+=of*(tint[b]-by);
             sum[b]+=z*by*((1-fy)*((1-fx)*d[e+b]+fx*d[e+4+b])+fy*((1-fx)*d[h+b]+fx*d[h+4+b]));
           }
         }

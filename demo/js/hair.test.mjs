@@ -258,3 +258,24 @@ test("where hair meets the forehead the skin is painted as it was filmed",async(
   const none={pixels:plain(),size:S};hairline(hair,[views[0]].map(v=>({...v,mask:v.mask.slice().fill(255)})),mesh,none)(none,mesh);
   assert.ok(none.pixels.every(Number.isFinite));
 });
+
+test("a cheek in deep shadow is not taken for hair, and hair stays hair",async()=>{
+  const {plainSkin}=await import("../../web/facefit/hair.js");
+  // Busy hair, smooth skin; from one side the segmenter also calls the lower face hair.
+  let seed=1;const noise=()=>(seed=seed*16807%2147483647)/2147483647;
+  const filmed=views.map(v=>{
+    const data=v.picture.data.slice(),mask=v.mask.slice();let wrong=0;
+    for(let i=0;i<mask.length;i++) {
+      if(mask[i]>127) {const f=.5+noise();for(let c=0;c<3;c++) data[4*i+c]*=f;}
+      else if(data[4*i]===200 && v.yaw<-45) {for(let c=0;c<3;c++) data[4*i+c]*=.35;mask[i]=230;wrong++;}
+    }
+    return {...v,picture:{...v.picture,data},mask,wrong,hair:v.mask};
+  });
+  const cleared=plainSkin(face,filmed);
+  cleared.forEach((v,k)=>{
+    const {hair,wrong}=filmed[k];let left=0,kept=0,all=0;
+    for(let i=0;i<hair.length;i++) if(hair[i]>127) {all++;if(v.mask[i]>127) kept++;} else if(v.mask[i]>127) left++;
+    assert.ok(kept>.93*all,"hair stays hair: "+v.yaw+" "+kept/all);
+    if(wrong) assert.ok(left<.25*wrong,"the shadow goes: "+v.yaw+" "+left/wrong);
+  });
+});

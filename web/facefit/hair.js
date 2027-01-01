@@ -433,6 +433,64 @@ function reading(table,{data,width:w,height:h},at=null) {
   const out=new Float32Array(w*h);for(let y=0,i=0;y<h;y++) for(let x=0;x<w;x++,i++) out[i]=from[(y>>1)*W+(x>>1)];
   return out;
 }
+/** Masks without the shaded skin that the segmenter took for hair. A place on the face that most of the views which see it call skin is skin, and
+ * where the picture there is as smooth as skin and not as busy as the hair is, nothing hangs in front of it either. New masks, the given ones untouched. */
+export function plainSkin(face,views) {
+  const {positions:p,triangles:t}=face,n=p.length/3,N=facing(p,t),at=[0,0,0],says=Array.from({length:n},()=>[]);
+  const sights=views.map(v=>{
+    const c=lens(v),{width:w,height:h}=v.picture,depth=depthMap(c,p,t,w,h,2),eye=[0,1,2].map(a=>c.d*c.view[a]-c.tx*c.right[a]-c.ty*c.up[a]);
+    for(let i=0;i<n;i++) {
+      const x=p[3*i],y=p[3*i+1],z=p[3*i+2],a=eye[0]-x,b=eye[1]-y,e=eye[2]-z,cos=(a*N[3*i]+b*N[3*i+1]+e*N[3*i+2])/Math.hypot(a,b,e);if(cos<.3) continue;
+      place(c,x,y,z,at);const X=Math.round(at[0]),Y=Math.round(at[1]);if(X<0||Y<0||X>=w||Y>=h||at[2]>depthAt(depth,at[0],at[1])+.4) continue;
+      says[i].push(v.mask[Y*w+X]/255);
+    }
+    return {c,w,h};
+  });
+  // Hair in three views of ten may be a lock that lies over it there, or a shadow: below that it is plain skin.
+  const skin=Float32Array.from(says,l=>l.length<6 ? 0 : ease(.6,.3,l.sort((a,b)=>a-b)[Math.floor(.3*l.length)]));
+  const soft=[],busy=views.map(({picture:{data,width:w,height:h}},k)=>{
+    const c=sights[k].c,r=Math.max(2,Math.round(.25*c.g/c.d)),l=new Float32Array(w*h);for(let i=0;i<l.length;i++) l[i]=Math.log(.3*data[4*i]+.59*data[4*i+1]+.11*data[4*i+2]+8);
+    const m=boxed(l,w,h,r);soft.push(boxed(l,w,h,1));const d=boxed(l.map((v,i)=>(v-m[i])**2),w,h,r);return d.map(Math.sqrt);
+  });
+  const some=[];views.forEach(({mask},k)=>{for(let i=k%37;i<mask.length;i+=37) if(mask[i]>230) some.push(busy[k][i]);});
+  const usual=some.sort((a,b)=>a-b)[some.length>>1]||1;
+  return views.map((v,k)=>{
+    const {c,w,h}=sights[k],mask=v.mask.slice(),z=new Float32Array(w*h).fill(Infinity),q=new Float32Array(3*n);
+    for(let i=0;i<n;i++) {place(c,p[3*i],p[3*i+1],p[3*i+2],at);q.set(at,3*i);}
+    const on=new Float32Array(w*h);
+    for(let o=0;o<t.length;o+=3) {
+      const [i,j,l]=[3*t[o],3*t[o+1],3*t[o+2]],ux=q[j]-q[i],uy=q[j+1]-q[i+1],vx=q[l]-q[i],vy=q[l+1]-q[i+1],det=ux*vy-vx*uy;if(Math.abs(det)<1e-9) continue;
+      for(let y=Math.max(0,Math.ceil(Math.min(q[i+1],q[j+1],q[l+1])));y<=Math.min(h-1,Math.max(q[i+1],q[j+1],q[l+1]));y++) for(let x=Math.max(0,Math.ceil(Math.min(q[i],q[j],q[l])));x<=Math.min(w-1,Math.max(q[i],q[j],q[l]));x++) {
+        const a=((x-q[i])*vy-(y-q[i+1])*vx)/det,b=((y-q[i+1])*ux-(x-q[i])*uy)/det;if(a<-1e-6||b<-1e-6||a+b>1+1e-6) continue;
+        const d=q[i+2]+a*(q[j+2]-q[i+2])+b*(q[l+2]-q[i+2]),r=y*w+x;if(d<z[r]) {z[r]=d;on[r]=(1-a-b)*skin[i/3]+a*skin[j/3]+b*skin[l/3];}
+      }
+    }
+    // From there on to the jaw and the neck, which few views see: as far as the picture stays smooth and no edge is crossed.
+    const plain=new Uint8Array(w*h),l=soft[k],front=[],T=.05;
+    for(let i=0;i<plain.length;i++) if(on[i]>.5 && busy[k][i]<.55*usual) {plain[i]=1;front.push(i);}
+    while(front.length) {
+      const i=front.pop(),x=i%w,y=i/w|0;if(x<1||y<1||x>=w-1||y>=h-1) continue;
+      for(const j of [i-1,i+1,i-w,i+w]) if(!plain[j] && busy[k][j]<.55*usual && Math.abs(l[j]-l[i])<T) {plain[j]=1;front.push(j);}
+    }
+    if(plain.some(v=>v)) {
+      // Stubble and the jaw's own edge leave specks and threads: what is mostly plain skin round it is skin.
+      const r=Math.max(2,Math.round(.35*c.g/c.d)),round=boxed(Float32Array.from(plain),w,h,r),hair=boxed(Float32Array.from(mask,(v,i)=>v>127 && !plain[i] ? 1 : 0),w,h,r);
+      for(let i=0;i<plain.length;i++) {
+        if(!plain[i]) {if(busy[k][i]<usual && (round[i]>.55 || round[i]>.15 && hair[i]<.35)) plain[i]=1;}
+        else if(hair[i]>.5) plain[i]=0;
+      }
+    }
+    for(let i=0;i<mask.length;i++) if(plain[i]) mask[i]=0;
+    return {...v,mask,plain};
+  });
+}
+// The mean over squares of 2r+1.
+function boxed(a,w,h,r) {
+  const row=new Float32Array(w*h),out=new Float32Array(w*h);
+  for(let y=0;y<h;y++) for(let x=-r,s=0,m=0;x<w;x++) {if(x+r<w) {s+=a[y*w+x+r];m++;}if(x>r) {s-=a[y*w+x-r-1];m--;}if(x>=0) row[y*w+x]=s/m;}
+  for(let x=0;x<w;x++) for(let y=-r,s=0,m=0;y<h;y++) {if(y+r<h) {s+=row[(y+r)*w+x];m++;}if(y>r) {s-=row[(y-r-1)*w+x];m--;}if(y>=0) out[y*w+x]=s/m;}
+  return out;
+}
 const CERTAIN=Float32Array.from({length:256},(_,m)=>Math.max(-2.2,Math.min(2.2,Math.log((m+12)/(267-m)))));
 const settle=(mask,say,near)=>{const m=CERTAIN[mask],c=near>.2 || say<0 ? say : say*ease(.03,.2,near);return 1/(1+Math.exp(-2*(m+1.25*(c+.6*Math.min(0,m)*(c>0 ? 0 : 1)))));};
 /** Masks settled with the colours of all the views together. A segmenter that sees one small picture misses hair behind a jaw and
@@ -454,7 +512,7 @@ export function agreedMasks(views,rounds=2,grow=4) {
         for(let y=0;y<H;y++) for(let x=0,s=0;x<W+R;x++) {if(x<W) s+=share[y*W+x];if(x>2*R) s-=share[y*W+x-2*R-1];if(x>=R) row[y*W+x-R]=s;}
         for(let x=0;x<W;x++) for(let y=0,s=0;y<H+R;y++) {if(y<H) s+=row[y*W+x];if(y>2*R) s-=row[(y-2*R-1)*W+x];if(y>=R) near[(y-R)*W+x]=s/(2*R+1)**2;}
       }
-      for(let i=0;i<n;i++) out[i]=255*settle(mask[i],say[i],near[block[i]]);
+      for(let i=0;i<n;i++) out[i]=views[k].plain?.[i] ? 0 : 255*settle(mask[i],say[i],near[block[i]]);
       return out;
     });
   }

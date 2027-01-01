@@ -6,7 +6,7 @@ import {refineFace} from "./photometric.js?v=front1";
 import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=front1";
 import {fromOne} from "./prior.js?v=front1";
 import {lookedAt,lookOf} from "./relief.js?v=front1";
-import {growHair,hairless} from "./hair.js?v=front1";
+import {growHair,hairless,plainSkin} from "./hair.js?v=front1";
 import {hairline} from "./hairline.js?v=front1";
 import {wholeHead} from "./head.js?v=front1";
 import {measureSides,colourSides} from "./sides.js?v=front1";
@@ -70,6 +70,12 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   }
   const heads=[...frames,...beyond].filter(f=>f.head), near=heads.filter(f=>f.landmarks);
   if(near.length && hairless(near.map(f=>f.head.mask))) for(const f of heads) f.head={...f.head,mask:new Uint8Array(f.head.mask.length)};
+  // A cheek in deep shadow is no hair, though one picture alone can look like it.
+  else if(refined && frames.some(f=>f.head)) try {
+    const cams=refined.cams.filter(c=>c.frame.head), mid=hierarchy(cage.triangles)[2];
+    if(cams.length>=12) plainSkin({positions:refined.positions.slice(0,3*mid.n),triangles:mid.triangles},cams.map(cam=>({cam,yaw:cam.angle,pitch:cam.pitch,...cam.frame.head})))
+      .forEach(({mask,plain},k)=>{cams[k].frame.head={...cams[k].frame.head,mask,plain};});
+  } catch { /* The masks as they are. */ }
   // The colours need nothing of the hair nor it of them: with a helper to hand they are made side by side.
   let painting=null;
   if(aside && refined && frames.some(f=>f.head)) await new Promise(go=>{painting=aside(skin,size,go);painting.then(go,go);});

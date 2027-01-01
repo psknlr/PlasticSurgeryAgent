@@ -72,17 +72,60 @@ export function strand([turn,along,round]) {
   return 1.9*sum;
 }
 
+// ---- the hair's own colour -----------------------------------------------------------------------------------------------
+// A phone's picture of hair is not its colour. Over it lie a veil (light scattered in the lens, shadows lifted by the phone) and the hair's shine, which has
+// the lamp's colour and not the hair's: on black hair both are far stronger than the hair itself, and a mean of it all is gray.
+const LINEAR=Float32Array.from({length:256},(_,v)=>(v/=255)<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4), shown=v=>255*(v<=.0031308 ? 12.92*Math.max(0,v) : 1.055*v**(1/2.4)-.055);
+const DARK=1.15;                                      // how much lighter matt hair is than the darkest quarter of its strands
+/** The veil over a view: what its darkest places (pupils, nostrils, gaps in the hair) still show, in linear light. */
+function veilOf({picture:{data,width,height}}) {
+  const count=new Uint32Array(256);let n=0;
+  for(let y=1;y<height;y+=2) for(let x=1;x<width;x+=2) {const o=4*(y*width+x);if(data[o+3]===0) continue;count[Math.min(data[o],data[o+1],data[o+2])]++;n++;}
+  let v=0;for(let s=0;v<255 && (s+=count[v])<.0015*n;v++);
+  return .9*LINEAR[v];
+}
+/** How the hair's own colour is made up, [r,g,b] with a lightness of 1, and how far it is from gray (0 to 1): from the lightnesses at which it is purest. */
+function hueOf(views,veils) {
+  const bins=Array.from({length:40},()=>[0,0,0,0]);let all=0;
+  views.forEach(({picture:{data,width,height},mask},k)=>{
+    for(let i=0;i<width*height;i+=3) {
+      if(mask[i]<216) continue;const l=lum(data,4*i);if(l>235) continue;
+      const b=bins[Math.min(39,Math.log2(1+l)*5|0)];for(let c=0;c<3;c++) b[c]+=LINEAR[data[4*i+c]]-veils[k];b[3]++;all++;
+    }
+  });
+  const pure=bins.filter(b=>b[3]>.02*all && lum(b,0)>0).map(b=>{const l=lum(b,0);return {hue:[0,1,2].map(c=>Math.max(.02,b[c]/l)),n:b[3]};});
+  const far=({hue})=>1-Math.min(...hue)/Math.max(...hue);pure.sort((a,b)=>far(b)-far(a));
+  const sum=[0,0,0];let m=1e-9;for(const {hue,n} of pure) {if(m>.35*all) break;for(let c=0;c<3;c++) sum[c]+=n*hue[c];m+=n;}
+  const hue=sum.map(v=>v/m);return {hue,far:m>1 ? far({hue}) : 0};
+}
+/** A place's own colour (linear, no veil any more) from its mean [r,g,b] and its darkest strands' lightness. */
+function unshone(r,g,b,dark,{hue,far},out) {
+  const l=Math.max(1e-5,.3*r+.59*g+.11*b), matt=Math.min(1,DARK*Math.max(0,dark)/l), k=1+ease(.45,.18,l)*(matt-1);
+  // Gray and black hair: shine lies on the strands that catch it, and those beside them stay dark.
+  out[0]=r*k;out[1]=g*k;out[2]=b*k;
+  const colourful=ease(.3,.55,far);if(!colourful) return out;
+  // Hair with a colour: what is not of its colour is shine. r,g,b = a*hue + s.
+  let hh=0,h1=0,hm=0,m1=0;[r,g,b].forEach((v,c)=>{hh+=hue[c]**2;h1+=hue[c];hm+=hue[c]*v;m1+=v;});
+  const s=clamp((hh*m1-h1*hm)/(3*hh-h1*h1),0,.8*l), a=Math.max(0,(hm-s*h1)/hh);
+  for(let c=0;c<3;c++) out[c]+=colourful*(a*hue[c]-out[c]);
+  return out;
+}
+
 // ---- what the views show ---------------------------------------------------------------------------------------------------
-// Each view's own low tones at the corners it sees, [r,g,b,weight]; hair only, a little inside its outline.
-function lowTones(p,from,n,view,camera,cosine) {
-  const {picture:{data,width,height},mask}=view, w=width>>2,h=height>>2, a=new Float32Array(4*w*h), own=new Float32Array(4*n), at=[0,0,0];
+// Each view's own low tones at the corners it sees, [r,g,b,weight]; hair only, a little inside its outline. `pure`: the same as the hair's own colour.
+function lowTones(p,from,n,view,camera,cosine,veil,hue) {
+  const {picture:{data,width,height},mask}=view, w=width>>2,h=height>>2, raw=new Float32Array(4*w*h), own=new Float32Array(4*n), at=[0,0,0];
+  const a=raw, light=new Float32Array(4*w*h), pure=new Float32Array(4*n), least=new Float32Array(4*w*h).fill(9), is=[0,0,0];
   for(let y=1;y<4*h-1;y++) for(let x=1;x<4*w-1;x++) {
     const i=y*width+x;if(mask[i]<216) continue;
     const o=4*((y>>2)*w+(x>>2)), l=lum(data,4*i);
     if(l>235) continue;                               // burnt out: no colour left
-    for(let c=0;c<3;c++) a[o+c]+=data[4*i+c];a[o+3]++;
+    for(let c=0;c<3;c++) {a[o+c]+=data[4*i+c];light[o+c]+=LINEAR[data[4*i+c]]-veil;}a[o+3]++;
+    let v=.3*LINEAR[data[4*i]]+.59*LINEAR[data[4*i+1]]+.11*LINEAR[data[4*i+2]]-veil;
+    for(let q=0;q<4;q++) if(v<least[o+q]) {const t=least[o+q];least[o+q]=v;v=t;}         // the four darkest of sixteen
   }
-  for(let r=0;r<2;r++) for(const by of [4,4*w]) {
+  for(let o=0;o<a.length;o+=4) {const m=a[o+3];light[o+3]=m<4 ? 0 : m*(least[o]+least[o+1]+least[o+2]+least[o+3])/4;}
+  for(const a of [raw,light]) for(let r=0;r<2;r++) for(const by of [4,4*w]) {
     const b=a.slice();
     for(let i=0;i<a.length;i++) {let s=0;for(let q=-3;q<=3;q++) s+=b[i+q*by]||0;a[i]=s;}
   }
@@ -93,8 +136,9 @@ function lowTones(p,from,n,view,camera,cosine) {
     const q=Y*width+X, on=ease(150,235,Math.min(mask[q],mask[q-3],mask[q+3],mask[q-3*width],mask[q+3*width]));
     const o=4*(Math.min(h-1,Y>>2)*w+Math.min(w-1,X>>2));if(!(a[o+3]>200) || !on) continue;
     for(let c=0;c<3;c++) own[4*i+c]=a[o+c]/a[o+3];own[4*i+3]=on*ease(.08,.55,cos)*cos;
+    const m=a[o+3];unshone(light[o]/m,light[o+1]/m,light[o+2]/m,light[o+3]/m,hue,is);for(let c=0;c<3;c++) pure[4*i+c]=shown(is[c]);pure[4*i+3]=own[4*i+3];
   }
-  return own;
+  return {own,pure};
 }
 // One tone for every corner. The head turned under the light, so each view has the hair in another shade: a gain for each
 // view first, then a mean in which a glint or a mask's mistake counts for little.
@@ -151,7 +195,11 @@ const beyond=()=>[[0,0,-1],[0,1,.01],[.8,.1,-.6],[-.8,.1,-.6],[1,0,.05],[-1,0,.0
  * the picture is cut. */
 export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
   const few=spread(views.map((v,k)=>({k,yaw:v.yaw,pitch:v.pitch})),20).map(v=>v.k), {t,p,from}=shell, n=p.length/3, count=t.length/3, at=[0,0,0];
-  const ring=rings(n,t), N=facing(p,t), own=few.map(k=>lowTones(p,from,n,views[k],lenses[k],cosines[k])), tone=tones(own,n,ring);
+  const ring=rings(n,t), N=facing(p,t), veils=few.map(k=>veilOf(views[k])), hue=hueOf(few.map(k=>views[k]),veils);
+  const low=few.map((k,a)=>lowTones(p,from,n,views[k],lenses[k],cosines[k],veils[a],hue)), own=low.map(v=>v.own), tone=tones(low.map(v=>v.pure),n,ring);
+  // What share of the light on the hair was its own: where much of it was shine, so is the difference between the strands.
+  let told=0,was=1e-9;low.forEach(({own,pure})=>{for(let i=0;i<n;i++) {const w=own[4*i+3];if(w) {told+=w*lum(pure,4*i);was+=w*lum(own,4*i);}}});
+  const matt=clamp(told/was,.3,1), most=1.15+.65*matt**2;
   // How surely a place was filmed, going down over a few corners towards what was not.
   let best=new Float32Array(n);
   own.forEach((a,k)=>{for(let i=0;i<n;i++) {const c=cosines[few[k]][from[i]], v=a[4*i+3] ? ease(.12,.5,c)*Math.min(1,a[4*i+3]/(ease(.08,.55,c)*c+1e-6)) : 0;if(v>best[i]) best[i]=v;}});
@@ -236,7 +284,7 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
         const fx=spot[0]-ix,fy=spot[1]-iy,e=4*(iy*f.width+ix),h=e+4*f.width,d=f.data, take=c=>(1-fy)*((1-fx)*d[e+c]+fx*d[e+4+c])+fy*((1-fx)*d[h+c]+fx*d[h+4+c]);
         const soft=near[v], R=(take(0)+3)/(mix(soft,4,0)+3),G=(take(1)+3)/(mix(soft,4,1)+3),L=(take(2)+3)/(mix(soft,4,2)+3), up=.3*R+.59*G+.11*L;
         // Scalp and glints between the strands are far lighter than the hair: they are brought near its own tone.
-        const hold=up>1.8 ? (1.8+.2*(up-1.8))/up : 1, grey=ease(1.8,3,up);
+        const hold=up>most ? (most+.2*(up-most))/up : 1, grey=ease(1.8,3,up);
         sum+=s;r+=s*hold*(R+grey*(up-R));g+=s*hold*(G+grey*(up-G));l+=s*hold*(L+grey*(up-L));
       }
       for(let c=0;c<3;c++) base[3*o+c]=mix(tone,4,c);
@@ -280,5 +328,5 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
     if(j===undefined) {ids.set(key,j=out.length);out.push(i);uvs.push(uv[6*q+2*a],uv[6*q+2*a+1]);}
     triangles[3*q+a]=j;
   }}
-  return {triangles,from:out,uvs:Float32Array.from(uvs),atlas:{pixels,width:WIDTH,height},unseen:Float32Array.from(out,i=>1-sure[i]),tone};
+  return {triangles,from:out,uvs:Float32Array.from(uvs),atlas:{pixels,width:WIDTH,height},unseen:Float32Array.from(out,i=>1-sure[i]),tone,matt};
 }

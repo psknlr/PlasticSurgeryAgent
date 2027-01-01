@@ -74,14 +74,14 @@ function direction(shell,views,lensOf,cosines) {
 }
 
 /** All that growStrands() needs, as plain data without the pictures' colours where their light alone is there: it can go to a worker, `buffers` with it. */
-export function strandTask(shell,normal,ring,views,cosines,tone,many,scalp=null) {
+export function strandTask(shell,normal,ring,views,cosines,tone,many,scalp=null,matt=1) {
   const small=views.map(({cam:{f,right,up,view,tx,ty,d,frame:{width,height}},picture,mask,light,fine})=>
     ({cam:{f,right,up,view,tx,ty,d,frame:{width,height}},picture:{...picture,data:null},mask,...light ? {light} : {fine:fine||picture}}));
-  return {task:{shell:{p:shell.p,t:shell.t,from:shell.from},normal,ring,views:small,cosines,tone,many,scalp},buffers:small.map(v=>v.light?.luma.buffer)};
+  return {task:{shell:{p:shell.p,t:shell.t,from:shell.from},normal,ring,views:small,cosines,tone,many,scalp,matt},buffers:small.map(v=>v.light?.luma.buffer)};
 }
 /** Strands over a shell, from what strandTask() gathers: {points (3 a joint), colors (4 a joint, 16 bits, linear), starts (first joint of each strand, and one
  * past the last), seen (how much of each a view saw, 0 to 1)}. */
-export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,seed=7,scalp=null}) {
+export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,seed=7,scalp=null,matt=1}) {
   const HOLD=.04, lensOf=(v,picture)=>lens({cam:v.cam,picture});
   const n=shell.p.length/3,{p,t,from}=shell,{start,index}=ring;
   const {A,wild,looks,sights}=direction(shell,views,lensOf,cosines);
@@ -196,7 +196,7 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
           const {c:lens,f:pic,g}=sights[best];place(lens,x,y,z,spot);const X=Math.round(spot[0]),Y=Math.round(spot[1]);
           if(X>1&&Y>1&&X<pic.width-2&&Y<pic.height-2) {const o=2*((Y/g.cell|0)*g.w+(X/g.cell|0)),m=g.mean[o],apart=Math.sqrt(Math.max(0,g.mean[o+1]-m*m));
             // Strands differ from their neighbours as much as they do in the picture; which is which at one spot matters less.
-            much=Math.exp(clamp(.5*(lightAt(pic,Y*pic.width+X)-m)+MIX*apart*own,-1,1));shown++;}
+            much=Math.exp(clamp(matt*(.5*(lightAt(pic,Y*pic.width+X)-m)+MIX*apart*own),-1,.1+.9*matt*matt));shown++;}
         }
         {const j=3*i,off=(x-p[j])*N[j]+(y-p[j+1])*N[j+1]+(z-p[j+2])*N[j+2];much*=1-.62*ease(0,-.9,off);}                    // what lies under other hair is darker
         for(let k=0;k<3;k++) c[k]=65535*LINEAR(c[k]*much);

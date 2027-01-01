@@ -579,6 +579,14 @@ export function bend(bust,cloud,u,haired=false,views=[]) {
   return {positions:Float32Array.from(out),seen,ears,free};
 }
 
+/** How far what a picture shows at each corner of the skin is that skin, 0 to 1. Behind the ears the neck is as wide as necks are unless the
+ * views have placed it: there the room behind could be taken for it. */
+export function placed({seen,first,skinTriangles}) {
+  const ring=neighbours({triangles:skinTriangles,n:first}), plain=head().p;let near=Float32Array.from({length:first},(_,i)=>Math.min(1,seen[i]));
+  for(let k=0;k<4;k++) near=near.map((v,i)=>{let s=0;for(let a=ring.start[i];a<ring.start[i+1];a++) s+=ring.weight[a]*near[ring.index[a]];return .5*v+.5*s;});
+  return near.map((v,i)=>mix(1,ease(.02,.2,v),ease(-6.5,-8,plain[3*i+2])));
+}
+
 /** The colours of the ears, the neck and the sides of the head as the views show them, on the finished head: a flat array
  * [r,g,b,sure] by corner, 0 to 1. Each view is first brought to the light of the face's own texture, `tone(landmark)`;
  * what hair, a collar or the face covers is left out. `solids`: [{positions,triangles}] that may hide the skin. */
@@ -623,7 +631,7 @@ export function colourBeside(views,bust,face,solids,tone,u) {
       if(own[o-5]===Infinity || own[o+5]===Infinity || own[o-4*w]===Infinity || own[o+4*w]===Infinity) continue;      // the background shines in
       if(at[2]>Math.max(own[o],own[o+1],own[o+w],own[o+w+1])+(ear ? .12 : .3)*u) continue;
       const by=ear ? 2 : 5;if(Math.max(v.mask[o],v.mask[o-by],v.mask[o+by],v.mask[o-by*w],v.mask[o+by*w])>(ear ? 110 : 60)) continue;
-      cast(data,4*o,c2);if(usualCast && (Math.hypot(c2[0]-usualCast[0],c2[1]-usualCast[1])>OFF || c2[0]<usualCast[0]-.03)) continue;   // a collar, or what is behind
+      cast(data,4*o,c2);if(usualCast && (Math.hypot(c2[0]-usualCast[0],c2[1]-usualCast[1])>OFF || c2[0]<usualCast[0]-.03 || c2[0]-c2[1]<usualCast[0]-usualCast[1]-.05)) continue;   // a collar, or what is behind
       place(close,p[3*i],p[3*i+1],p[3*i+2],a2);
       const X=Math.floor(a2[0]),Y=Math.floor(a2[1]);if(X<0||Y<0||X>=w2-1||Y>=h2-1) continue;
       const q=4*(Y*w2+X),fx=a2[0]-X,fy=a2[1]-Y,left=ease(-3.5,3.5,p[3*i]/u);let top=0;
@@ -704,6 +712,7 @@ export function colourSides(views) {
     const n=bust.positions.length/3,{first,cover,dye,gap,deep,colors,seen:shaped}=bust, plain=bust.bare;
     // An ear whose shape was not found is not where the pictures show one.
     for(let i=first;i<n;i++) if(!(shaped[i]>0)) seen[4*i+3]=0;
+    const sure=placed(bust);for(let i=0;i<first;i++) seen[4*i+3]*=sure[i];
     for(let i=0;i<n;i++) if(cover[i]) cover[i]*=1-mix(1,ease(1.5,3,gap[i]),deep[i])*ease(.1,.6,seen[4*i+3]);   // bare skin was seen there, not a gap in the hair
     const ring=neighbours({triangles:bust.all,n}), done=runOn(seen,plain,ring);
     // Where it meets the face it takes the face's own tone, and gives that up over the next few centimetres.

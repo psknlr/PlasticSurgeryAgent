@@ -415,8 +415,8 @@ function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
 
 /** Where an ear that hair half hides sits: the ordinary ear `now` (`T` its triangles), moved, turned and sized until what is seen of it lies on what
  * the pictures show as skin beside the head, and not on hair or on the room. Seen skin that no ear explains counts against it, and so does a place
- * or size that is far from the ordinary. solid: the head and face without ears, {p,t}. Resolves to the ear's corners, or null where too little is seen. */
-export function seated(views,{now,T,mid,side},solid,u) {
+ * or size that is far from the ordinary. rival: the ear as it was measured, if it was; it stays unless this one does much better. solid: the head and face without ears, {p,t}. Resolves to the ear's corners, or null where too little is seen. */
+export function seated(views,{now,T,mid,side},solid,u,rival=null) {
   const way=side ? -1 : 1, n=now.length/3, at=[0,0,0], c2=[0,0], looks=[];
   const able=views.filter(v=>Math.abs(v.pitch)<14 && way*v.yaw>-16 && way*v.yaw<80);
   let root=Infinity;for(let a=0;a<n;a++) root=Math.min(root,way*now[3*a]);
@@ -440,7 +440,9 @@ export function seated(views,{now,T,mid,side},solid,u) {
   }
   if(looks.length<4 || looks.reduce((s,l)=>s+l.room/l.cm**2,0)<1.5) return null;
   const E=new Float64Array(3*n), q=new Float32Array(3*n);
-  const put=([out,up,back,size,turn,lean])=>{
+  const put=m=>{
+    if(!m) return rival;
+    const [out,up,back,size,turn,lean]=m;
     const k=1+size,co=Math.cos(turn),si=Math.sin(turn),cl=Math.cos(lean),sl=Math.sin(lean);
     for(let a=0;a<n;a++) {
       let x=way*now[3*a]-root,y=(now[3*a+1]-mid[1])*k,z=(now[3*a+2]-mid[2])*k;x*=k;
@@ -466,6 +468,7 @@ export function seated(views,{now,T,mid,side},solid,u) {
       }
       all+=s/cm**2;
     }
+    if(!m) return -all/looks.length;
     const [out,up,back,size,turn,lean]=m;
     return -all/looks.length+.30*(out/.8)**2+.30*(up/.9)**2+.30*(back/.9)**2+.35*(size/.14)**2+.25*(turn/.35)**2+.25*(lean/.25)**2;
   };
@@ -477,6 +480,7 @@ export function seated(views,{now,T,mid,side},solid,u) {
     }
     for(let k=0;k<6;k++) step[k]*=.55;
   }
+  if(rival && !(least<cost(null)-1)) return null;       // an ear that was measured stays, unless this one says much better what is seen
   return Float64Array.from(put(best));
 }
 
@@ -622,7 +626,11 @@ export function bend(bust,cloud,u,haired=false,views=[],face=null) {
   // An ear that hair half hides is set where the skin that is seen of it lies.
   if(haired && views.length && face) {
     const solid={p:Float32Array.from([...p,...face.positions]),t:Uint32Array.from([...skinT,...Array.from(face.triangles,i=>i+first)])};
-    for(const s of shapes) if(!ears[s.side]) {const to=seated(views,s,solid,u);if(to) {s.now=to;for(let a=0;a<half;a++) seen[s.from+a]=.3;}}
+    for(const s of shapes) {
+      let from=s;if(ears[s.side]) {const B=new Float64Array(3*M),now=s.now.slice();plainly(B,s.at);bent(s.e,s.mid,B,u,now);from={...s,now};}
+      const to=seated(views,from,solid,u,ears[s.side] ? s.now : null);if(!to) continue;
+      s.now=to;ears[s.side]=false;for(let a=0;a<half;a++) seen[s.from+a]=.3;
+    }
   }
   // Now that the ears have their place, the skin close to them is looked at as well.
   const bits=[];for(const s of shapes) for(let a=0;a<half;a++) bits.push(s.now[3*a],s.now[3*a+1],s.now[3*a+2]);

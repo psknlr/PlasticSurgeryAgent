@@ -1,7 +1,7 @@
-import {unpack} from "./compact.js?v=front1";
-import { dot, normals, project } from "./fit_geometry.js?v=front1";
-import { eyeFaults } from "./eyes.js?v=front1";
-import { spread } from "./hair.js?v=front1";
+import {unpack} from "./compact.js?v=real1";
+import { dot, normals, project } from "./fit_geometry.js?v=real1";
+import { eyeFaults } from "./eyes.js?v=real1";
+import { spread } from "./hair.js?v=real1";
 
 // Barycentric rasterizer in pixel-centre coordinates.
 function raster(size,a,b,c,visit) {

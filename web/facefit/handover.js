@@ -1,7 +1,7 @@
 // Work handed to a worker with its pictures. They move instead of being copied, which would need their room twice; so
 // they are handed over only once the worker has said that it is there, and a worker that never starts costs nothing.
 export const helper=()=>{
-  try {return new Worker(new URL("./reconstruct_worker.js?v=front1",import.meta.url),{type:"module"});} catch {return null;}
+  try {return new Worker(new URL("./reconstruct_worker.js?v=real1",import.meta.url),{type:"module"});} catch {return null;}
 };
 const PATIENCE=20000;
 /** Resolves to the worker's result, or to here()'s when it does not start. onBegun is called once the worker has the task:

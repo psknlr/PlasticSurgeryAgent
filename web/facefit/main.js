@@ -1,7 +1,7 @@
 // Browser-only capture. JPEG pixels and result blobs stay in memory on this tab.
-import { createVoice, instruction, phrases, poseCue } from "./voice.js?v=front1";
-import { cameraDenied, openCamera, release } from "./camera.js?v=front1";
-import { createSweepPanel } from "./sweep_panel.js?v=front1";
+import { createVoice, instruction, phrases, poseCue } from "./voice.js?v=real1";
+import { cameraDenied, openCamera, release } from "./camera.js?v=real1";
+import { createSweepPanel } from "./sweep_panel.js?v=real1";
 
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value || ""; };
@@ -626,7 +626,7 @@ export function main(createSession, sweepTools) {
     $("review").scrollIntoView?.({block:"start"});
     $("modelError").hidden=true; $("back").disabled=true;
     try {
-      const {showModel}=await import("./viewer.js?v=front1");
+      const {showModel}=await import("./viewer.js?v=real1");
       dispose=await showModel($("model"),glb,stats);
     } catch {
       text("modelError","无法在本机渲染。请使用支持 WebGL 2 的浏览器，或下载 GLB 查看。");
@@ -740,7 +740,7 @@ export function main(createSession, sweepTools) {
 }
 
 if (typeof document!=="undefined") {
-  import("./backend.js?v=front1").then(({createSession})=>main(createSession)).catch(()=>{
+  import("./backend.js?v=real1").then(({createSession})=>main(createSession)).catch(()=>{
     $("studio").hidden=true; $("boot").hidden=false;
     text("boot","无法加载采集工具。请用新版浏览器刷新重试，也可先查看示例回放。");
   });

@@ -49,7 +49,7 @@ CODE = (
     "shape.js", "shape_prior.json", "generator.html", "generator.js",
     "surface.js", "photometric.js", "crop.js", "reconstruct.js", "reconstruct_worker.js",
     "sweep.js", "video.js", "sweep_panel.js", "hair.js", "hair_paint.js", "hairline.js", "hair_mask.js", "head.js", "sides.js", "side_skin.js", "eyes.js",
-    "styles.js", "wig.js", "kernel.js", "kernel.wasm", "prior.js", "face_prior.bin", "handover.js", "guide.js", "relief.js", "strands.js", "compact.js",
+    "styles.js", "wig.js", "kernel.js", "kernel.wasm", "prior.js", "face_prior.bin", "handover.js", "guide.js", "relief.js", "strands.js", "compact.js", "sheen.js", "gaze.js",
 )
 ASSETS = {
     "face_landmarker.task", "hair_segmenter.tflite", "sample.glb", "sample-views.json", "vision_bundle.mjs",

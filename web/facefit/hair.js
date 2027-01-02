@@ -5,8 +5,8 @@
 //
 // Units and cameras are the fitted face's (photometric.js): about a centimetre, x to the subject's left, y up, z out.
 // `seen` on a vertex says a view saw it; the rest, usually the back of the head, closes the shape and is a guess.
-import {paint} from "./hair_paint.js?v=front1";
-import {growStrands,strandTask} from "./strands.js?v=front1";
+import {paint} from "./hair_paint.js?v=real1";
+import {growStrands,strandTask} from "./strands.js?v=real1";
 const CELL=.45, LOW=[-20,-24,-27], HIGH=[20,26,15];
 export const SKULL={centre:[0,5,-5.6],radius:[8.3,10.5,10.8]};          // a head behind a face of the template's size
 const HOLE=36;                                        // open corners round a gap that is closed, about a walnut's width
@@ -143,7 +143,7 @@ function carve(views,face) {const TOP=.3;
     if(against+forIt>0) {target[i]=forIt/(against+forIt);weight[i]=against+forIt;}
   }
   // How thick is it, where outlines measure it: outwards from the scalp to the first air, over the crown and sides.
-  const found=[];
+  const found=[],above=[];                             // and over the crown alone, where it lies closer than at the sides
   for(let a=-100;a<=100;a+=8) for(let e=5;e<=80;e+=8) {
     const A=a*Math.PI/180,E=e*Math.PI/180,d=[Math.sin(A)*Math.cos(E),Math.sin(E),Math.cos(A)*Math.cos(E)];
     if(Math.abs(a)<60 && e<45) continue;               // the face
@@ -151,11 +151,11 @@ function carve(views,face) {const TOP=.3;
     for(let r=r0-1;r<r0+9;r+=.2) {
       const q=[0,1,2].map(k=>Math.round((centre[k]+r*d[k]-LOW[k])/CELL)),i=q[2]*nx*ny+q[1]*nx+q[0];
       if(q.some((v,k)=>v<0||v>=n[k])) break;
-      if(weight[i]>1 && target[i]<.4) {found.push(r-r0);break;}
+      if(weight[i]>1 && target[i]<.4) {found.push(r-r0);if(e>52) above.push(r-r0);break;}
     }
   }
   found.sort((a,b)=>a-b);
-  const thick=Math.max(.3,Math.min(8,found[found.length>>1] ?? 2));
+  const thick=Math.max(.3,Math.min(8,found[found.length>>1] ?? 2)), crown=above.length<8 ? thick : Math.max(.3,Math.min(thick,above.sort((a,b)=>a-b)[above.length>>1]));
   // And how wide, at each height below the crown: hair that hangs at both sides is taken to hang behind as well.
   const wide=Array.from({length:ny},(_,j)=>{
     const sides=[-1,1].map(way=>{
@@ -174,14 +174,15 @@ function carve(views,face) {const TOP=.3;
   });
   const field=new Float32Array(size), LEAN=.12, STIFF=.35;
   for(let k=0,i=0;k<nz;k++) for(let j=0;j<ny;j++) for(let h=0;h<nx;h++,i++) {
-    const x=LOW[0]+h*CELL,y=LOW[1]+j*CELL,z=LOW[2]+k*CELL, t=thick;
+    const x=LOW[0]+h*CELL,y=LOW[1]+j*CELL,z=LOW[2]+k*CELL, t=thick+(crown-thick)*ease(.3,.8,(y-centre[1])/(Math.hypot(x-centre[0],y-centre[1],z-centre[2])||1));
     const r=Math.hypot((x-centre[0])/(radius[0]+t),(y-centre[1])/(radius[1]+t),(z-centre[2])/(radius[2]+t));
-    let lean=Math.max(0,Math.min(1,.5+(1-r)*10));
+    let lean=Math.max(0,Math.min(1,.5+(1-r)*10)),out=r;
     if(y<centre[1] && z<centre[2]+3 && wide[j]>4) {
       const back=Math.min(radius[2]+t,1.2*wide[j]);
-      lean=Math.max(lean,Math.min(1,.5+(1-Math.hypot(x/wide[j],(z-centre[2])/back))*10));
+      out=Math.hypot(x/wide[j],(z-centre[2])/back);lean=Math.max(lean,Math.min(1,.5+(1-out)*10));
     }
-    const firm=insideSkull(x,y,z,-1) ? 2 : LEAN;
+    // Hair that hangs to the shoulders is hidden by them lower down. It is taken to end there, and not to spread over them.
+    const firm=insideSkull(x,y,z,-1) ? 2 : LEAN+.6*ease(-3,-6,y)*ease(.5,.05,weight[i])*ease(1.1,1.4,out);
     target[i]=(weight[i]*target[i]+firm*lean)/(weight[i]+firm);weight[i]+=firm;
     field[i]=target[i];
   }
@@ -563,7 +564,7 @@ export const hairless=masks=>!(amountOf(masks)>BALD);
 /** Views: [{yaw, pitch, cam, picture:{data,width,height,x0,y0,scale}, mask}] with `cam` as fit_geometry.js describes it for the
  * final face, `mask` one byte of hair per picture pixel. face: {positions (flat), triangles (flat)}.
  * `strands` hairs are drawn over it (strands.js), or by elsewhere(task,buffers), whose answer is passed on as it is.
- * Resolves to {positions,normals,uvs,triangles,seen,atlas:{pixels,width,height},masks (the views' own, settled together),stats}, or null for a head with too
+ * Resolves to {positions,normals,uvs,triangles,seen,atlas:{pixels,width,height},curl (0 straight to 1 coily),masks (the views' own, settled together),stats}, or null for a head with too
  * little hair to show. */
 export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   const clock=()=>performance.now(), start=clock();
@@ -623,6 +624,9 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   // lies: the skull here is a guess, and where hair was seen, or goes on over a crown that no view saw, it is the skull
   // that has to give way (head.js), not the hair.
   let level=new Float32Array(n);
+  const sector=(x,z)=>Math.floor((Math.atan2(x,z-SKULL.centre[2])/Math.PI+1)*29.999), low=new Float32Array(60).fill(99);
+  for(let i=0;i<n;i++) {const s=sector(mesh.p[3*i],mesh.p[3*i+2]);if(mesh.p[3*i+1]<low[s]) low[s]=mesh.p[3*i+1];}
+  const foot=low.map((v,s)=>Math.min(v,low[(s+1)%60],low[(s+59)%60]));
   for(let i=0;i<n;i++) {
     const x=mesh.p[3*i],y=mesh.p[3*i+1],z=mesh.p[3*i+2], o=(k,grow)=>((k===0?x:k===1?y:z)-SKULL.centre[k])/(SKULL.radius[k]+grow);
     const off=Math.hypot(o(0,.5),o(1,.5),o(2,.5))-1, up=Math.min(1,(y-5.5)/1.5,(6.5-z)/1.5), deep=Math.hypot(o(0,THIN-.6),o(1,THIN-.6),o(2,THIN-.6))-1;
@@ -630,6 +634,8 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
     // Nor is skin that many views plainly show hair, however far off the guessed skull it is.
     const bare=looks[i]>.15 ? ease(.5,.25,hairy[i]/looks[i])*ease(2,5,looks[i]) : 0;
     level[i]=Math.min(Math.max(hair[i]-.5,bare>0 ? stands*(1-bare)-.4*bare : stands),sunk>0 ? -sunk : .5);
+    // Hair that hangs is open below: it ends in its strands, not in a lid. A ledge with more hair under it is no end.
+    if(y<-3.5) level[i]=Math.min(level[i],.5-1.2*ease(-3.5,-5.5,y)*ease(-.2,-.6,normal[3*i+1])*ease(5,2.5,y-foot[sector(x,z)]));
   }
   for(let r=0;r<3;r++) {
     const next=level.slice();
@@ -646,7 +652,7 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   // A parting: skin that many views plainly show between hair, too narrow for the surface to leave open. It is painted as the skin it is, and no hair drawn over it.
   const near=rings(shell.p.length/3,shell.t), rim=fromRim(shell,near,1.2);
   const scalp=Float32Array.from(shell.from,(i,j)=>looks[i]>.15 && shell.p[3*j+1]>5 ? ease(.6,.3,hairy[i]/looks[i])*ease(2,5,looks[i])*ease(.1,.7,rim[j]) : 0);
-  const {triangles,from,uvs,atlas,tone,matt,curl}=paint(shell,views,lenses,cosines,scalp,many ? UNDER : 1), flat=facing(shell.p,shell.t), painted=clock();
+  const {triangles,from,uvs,atlas,tone,matt,curl,shine}=paint(shell,views,lenses,cosines,scalp,many ? UNDER : 1), flat=facing(shell.p,shell.t), painted=clock();
   const ringed=many ? rings(shell.p.length/3,shell.t) : null, work=many ? strandTask(shell,flat,ringed,views,cosines,tone,many,scalp,matt,curl) : null, strands=work ? (elsewhere ?? growStrands)(work.task,work.buffers) : null;
   const m=from.length, positions=new Float32Array(3*m), normals=new Float32Array(3*m), seen=new Uint8Array(m);
   from.forEach((i,j)=>{
@@ -656,6 +662,6 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   let coat={positions,normals,uvs,triangles:Uint32Array.from(triangles),seen};
   const share=seen.reduce((a,b)=>a+b,0)/m;
   if(strands) {const far=fromRim(shell,ringed,BARE+.3);coat=pared(coat,Float32Array.from(from,i=>far[i]-BARE));}
-  return {...coat,atlas,strands,masks,
+  return {...coat,atlas,strands,masks,curl,shine,
     stats:{views:views.length,thick:volume.thick,seen:share,milliseconds:{carve:carved-start,strands:clock()-painted,total:clock()-start}}};
 }

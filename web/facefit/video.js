@@ -1,9 +1,9 @@
 // Video in, views out. A file is read by seeking a hidden player to a few dozen moments; a live camera is watched as
 // the head turns. Neither is recorded, copied or sent: sweep.js keeps the face crops of the best frames in memory.
-import {createSweep,schedule,between,FAST} from "./sweep.js?v=front1";
-import {cutFace,cutHead,cutTurned} from "./crop.js?v=front1";
-import {separation} from "./policy.js?v=front1";
-import {light,pack} from "./compact.js?v=front1";
+import {createSweep,schedule,between,FAST} from "./sweep.js?v=real1";
+import {cutFace,cutHead,cutTurned} from "./crop.js?v=real1";
+import {separation} from "./policy.js?v=real1";
+import {light,pack} from "./compact.js?v=real1";
 
 const LARGE=4.5;                                      // and between two that both keep the large ones
 const HEADS=3.5;                                      // degrees between two views that both keep a picture of the head

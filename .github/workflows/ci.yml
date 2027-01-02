@@ -116,7 +116,7 @@ jobs:
       - name: Bangs, one hard lamp, blinks and an unseen crown in Chrome, with clean skin
         run: |
           python tools/face_video/render.py bangs --head hump --motion turn --seed 82 --seconds 9 --fps 12 --hair fringe --light hard --eyes --below 7 --away 520
-          node tools/face_video/browser_check.mjs --site dist --dir bangs --ways file,finest --hair --limit 200
+          node tools/face_video/browser_check.mjs --site dist --dir bangs --ways file,finest --hair --print --limit 200
           python tools/face_video/score_skin.py bangs/browser_file_skin.jpg bangs/browser_finest_skin.jpg --hair .05 --borders 24
           python tools/face_video/score.py bangs/truth.npz bangs/browser_file.json bangs/browser_finest.json --worst 1.0
           for way in file finest; do
@@ -174,7 +174,7 @@ jobs:
           if [ "${{ matrix.ways }}" = filmed ]; then cp profile/video.mp4 full/     # the pretend camera is a full HD one
           else ffmpeg -y -loglevel error -i profile/video.mp4 -vf scale=2160:3840:flags=lanczos -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p full/video.mp4; fi
       - name: From the film to the model in Chrome
-        run: node tools/face_video/browser_check.mjs --site dist --dir full --ways ${{ matrix.ways }} ${{ matrix.more }} --limit 420
+        run: node tools/face_video/browser_check.mjs --site dist --dir full --ways ${{ matrix.ways }} ${{ matrix.more }} --limit 660     # a slow runner needs 415 s only to watch the film
       - name: How close it came
         run: |
           [ ! -e full/browser_finest.json ] || python tools/face_video/score_profile.py full browser_finest --worst .6

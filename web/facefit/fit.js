@@ -1,12 +1,12 @@
 // Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=front1";
-import {encodeTexture} from "./fit_texture.js?v=front1";
-import {cutFace,releaseCanvas} from "./crop.js?v=front1";
-import {assign,helper} from "./handover.js?v=front1";
-import {findHair} from "./hair_mask.js?v=front1";
-import {flat,vertexNormals} from "./surface.js?v=front1";
-import {buffersOf} from "./compact.js?v=front1";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=real1";
+import {encodeTexture} from "./fit_texture.js?v=real1";
+import {cutFace,releaseCanvas} from "./crop.js?v=real1";
+import {assign,helper} from "./handover.js?v=real1";
+import {findHair} from "./hair_mask.js?v=real1";
+import {flat,vertexNormals} from "./surface.js?v=real1";
+import {buffersOf} from "./compact.js?v=real1";
 
 const STRANDS=20000;                                  // hairs drawn over the shell of the hair
 const padded = n=>Math.ceil(n/4)*4;
@@ -63,7 +63,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
   if(hair) {
     const mine={POSITION:place(hair.positions),NORMAL:add(hair.normals,3),TEXCOORD_0:add(hair.uvs,2),_OBSERVED:add(Float32Array.from(hair.seen),1)};
     more.nodes.push({mesh:1,name:"Hair / outline of the hair, partly guessed"});
-    more.meshes.push({name:"hair",primitives:[{attributes:mine,indices:add(hair.triangles,1,true),material:1}]});
+    more.meshes.push({name:"hair",...(hair.curl>0 || hair.shine>0) && {extras:{curl:+(hair.curl||0).toFixed(3),shine:+(hair.shine||0).toFixed(4)}},primitives:[{attributes:mine,indices:add(hair.triangles,1,true),material:1}]});
     more.materials.push({pbrMetallicRoughness:{baseColorTexture:{index:1},metallicFactor:0,roughnessFactor:.7},doubleSided:true});
     more.textures.push({source:1});more.images.push({mimeType:"image/jpeg",bufferView:put(hair.image)});
   }
@@ -75,7 +75,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
     // hair's marks; corners past `corners` are doubles at the picture's seams.
     const {map,corners}=head, tones=map ? Float32Array.from({length:head.positions.length},(_,i)=>head.colors[i]??0) : head.colors;
     more.meshes.push({name:"head",extras:{grain:head.grain.span,measured:{left,right,neck},...map && {corners,tile:k}},primitives:[{attributes:{POSITION:place(head.positions),NORMAL:add(head.normals,3),
-      TEXCOORD_0:add(map ? head.places : head.uvs,2),[map ? "_TONE" : "COLOR_0"]:add(tones,3),_OBSERVED:add(head.seen,1)},indices:add(head.triangles,1,true),material:k}]});
+      TEXCOORD_0:add(map ? head.places : head.uvs,2),[map ? "_TONE" : "COLOR_0"]:add(tones,3),_OBSERVED:add(head.seen,1),...head.hid && {_HID:add(head.hid,1)}},indices:add(head.triangles,1,true),material:k}]});
     more.materials.push({pbrMetallicRoughness:{baseColorTexture:{index:map ? k+1 : k},metallicFactor:0,roughnessFactor:.8}});
     more.textures.push({source:k,sampler:0});more.images.push({mimeType:"image/jpeg",bufferView:put(head.grain.image)});
     if(map) {more.textures.push({source:k+1});more.images.push({mimeType:"image/jpeg",bufferView:put(map.image)});}
@@ -109,7 +109,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
       synthetic:!!stats.synthetic,shapePrior:stats.synthetic||stats.usedPrior?"plasticraft.synthetic-shape.v1":null,
       simulationIncluded:false,...!stats.synthetic && {learned:!!stats.learned,compiled:!!stats.compiled},
       ...hair && {hair:"Volume inside the hair's outlines, painted from the views. _OBSERVED=0 was seen by no view and is a guess."},
-      ...head && {head:"A plain head bent to meet the face, painted with the skin the views show. _OBSERVED says how surely the views placed a corner of the ears or the neck, 0 to 1; 0 is an estimate, as the skull always is."},
+      ...head && {head:"A plain head bent to meet the face, painted with the skin the views show. _OBSERVED says how surely the views placed a corner of the ears or the neck, 0 to 1; 0 is an estimate, as the skull always is. _HID: how much of it the hair covers."},
       ...count && {strands:"Drawn along the directions in which the views show the hair to run, in its colours. No strand is a particular hair."},
       ...relief && {relief:"Skin slopes finer than the mesh, from how the light on each place changed as the head turned. An appearance, not a measured shape."},
       appearance:"_OBSERVED=1 means sampled colour, never measured shape.",purpose:"Visual preview only. Not for clinical measurements."},
@@ -125,7 +125,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
 async function compute(job,onProgress) {
   const pictures=[...job.frames,...job.beyond||[]].flatMap(f=>[...buffersOf(f.crop),f.head?.picture.data.buffer,f.head?.mask.buffer,...buffersOf(f.head?.fine),...buffersOf(f.close),...buffersOf(f.head?.light)]);
   return assign(helper(),{job},pictures,async()=>{
-    const [{reconstruct},{loadKernel},{loadPrior}]=await Promise.all([import("./reconstruct.js?v=front1"),import("./kernel.js?v=front1"),import("./prior.js?v=front1")]);
+    const [{reconstruct},{loadKernel},{loadPrior}]=await Promise.all([import("./reconstruct.js?v=real1"),import("./kernel.js?v=real1"),import("./prior.js?v=real1")]);
     const [kernel,prior]=await Promise.all([loadKernel(),loadPrior()]);
     return reconstruct({...job,kernel,prior},onProgress);
   },onProgress);

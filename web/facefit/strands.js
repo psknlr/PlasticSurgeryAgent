@@ -2,8 +2,8 @@
 // through the camera and its line in that picture; two views' planes cross in the direction it really has. That is asked of every place of the
 // shell and every view that sees it, and strands are then drawn along the answer, a little under and over the shell and past its rim, so
 // that hair ends in hair and not in an edge. Where no view looked they go on as their neighbours do. Pure, on typed arrays.
-import {lens,place} from "./hair.js?v=front1";
-import {fall} from "./hair_paint.js?v=front1";
+import {lens,place} from "./hair.js?v=real1";
+import {fall} from "./hair_paint.js?v=real1";
 
 const clamp=(v,a,b)=>v<a?a:v>b?b:v, ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
 const MIX=1.4;
@@ -71,6 +71,19 @@ function direction(shell,views,lensOf,cosines) {
     return {c,f,g:{w:g.w,cell:g.cell,mean}};
   });
   return {A,wild,looks,sights};
+}
+
+// A strand of coily hair that stands free shows its turns: the joints from `from` on become a winding line, four pieces for each one, `r` wide.
+function wind(points,colors,from,r,turn) {
+  const p=points.splice(3*from),c=colors.splice(4*from),m=p.length/3;
+  for(let b=0;b<m;b++) {
+    const i=Math.min(b,m-2),x=p[3*i+3]-p[3*i],y=p[3*i+4]-p[3*i+1],z=p[3*i+5]-p[3*i+2],l=Math.hypot(x,y,z)||1,w=Math.hypot(x,z)||1,ax=z/w,az=-x/w,bx=y*az/l,by=(z*ax-x*az)/l,bz=-y*ax/l;
+    for(let k=0;k<(b<m-1 ? 4 : 1);k++) {
+      const f=k/4,a=turn+(b+f)*5.3,s=r*Math.cos(a),t=r*Math.sin(a);
+      points.push(p[3*i]+(b-i+f)*x+s*ax+t*bx,p[3*i+1]+(b-i+f)*y+t*by,p[3*i+2]+(b-i+f)*z+s*az+t*bz);
+      for(let h=0;h<4;h++) colors.push(c[4*b+h]);
+    }
+  }
 }
 
 /** All that growStrands() needs, as plain data without the pictures' colours where their light alone is there: it can go to a worker, `buffers` with it. */
@@ -160,15 +173,15 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
     const a=(s+rnd())/many*total;let lo=0,hi=t.length/3;while(hi-lo>1) {const m=lo+hi>>1;if(area[m]<=a) lo=m;else hi=m;}
     let u=rnd(),v=rnd();if(u+v>1) {u=1-u;v=1-v;}
     const [i,j,k]=[t[3*lo],t[3*lo+1],t[3*lo+2]],seat=[0,1,2].map(c=>(1-u-v)*p[3*i+c]+u*p[3*j+c]+v*p[3*k+c]);
-    const deep=-.42*rnd()**1.4+.10,length=(.55+.45*rnd())*half,own=Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.283*rnd()),phase=6.3*rnd(),turn=6.3*rnd(),long=.5+.6*rnd(),parts=[];
+    const deep=-.42*rnd()**1.4+.10,length=(.55+.45*rnd())*half,own=Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.283*rnd()),phase=6.3*rnd(),turn=6.3*rnd(),long=.5+.6*rnd(),parts=[],free=rnd(),loose=free<.035 ? .75*(.3+rnd()) : 0,hang=seat[1]<-4 ? 3.5*(long-.5)/.6 : 0;
     for(const dir of [-1,1]) {
       let [x,y,z]=seat,past=0,under=deep;const list=[];
       for(let m=0;m<(dir<0 ? length+2 : length);m++) {
         const d=read(x,y,z);
-        if(d===Infinity || past && !near.length) {if(!list.length) break;const l=list.at(-1);if(++past>1+3*long) break;x+=STEP*l[3];y+=STEP*l[4];z+=STEP*l[5];list.push([x,y,z,...l.slice(3,9),past,...l.slice(10)]);continue;}
+        if(d===Infinity || past && !near.length) {if(!list.length) break;const l=list.at(-1);if(++past>1+3*long+hang) break;x+=STEP*l[3];y+=STEP*l[4];z+=STEP*l[5];list.push([x,y,z,...l.slice(3,9),past,...l.slice(10)]);continue;}
         const off=(x-on[0])*up[0]+(y-on[1])*up[1]+(z-on[2])*up[2],stands=flow[0]*up[0]+flow[1]*up[1]+flow[2]*up[2];
         // Lying hair keeps its depth. Hair that stands comes up from the scalp and ends a little above the shell.
-        if(d-off*off>.16) {past++;if(past>(dir>0 ? 1+3*long : 2)) break;}
+        if(d-off*off>.16) {past++;if(past>(dir>0 ? 1+3*long+hang : 2)) break;}
         else if(Math.abs(stands)<.35 || dir>0 && off>under) {const k=(under-off)*(1-ease(.35,.7,Math.abs(stands)));x+=k*up[0];y+=k*up[1];z+=k*up[2];}
         if(dir>0 && stands>.3 && off>.05+.35*long*long) break;
         if(dir<0 && off<-1.9) break;
@@ -178,13 +191,13 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
       parts.push(list);
     }
     const line=parts[0].slice(1).reverse().concat(parts[1]);if(line.length<4) continue;
-    const m=line.length;let shown=0;
+    const m=line.length,coil=winds>.5 && free<.2 && line[m>>1][10]>.5;let shown=0;
     for(let b=0;b<m;b++) {
       const [x,y,z,,,,ux,uy,uz,past,bad,...told]=line[b],f=b/(m-1),next=line[Math.min(m-1,b+1)],last=line[Math.max(0,b-1)];
       const wx=next[0]-last[0],wy=next[1]-last[1],wz=next[2]-last[2],l=Math.hypot(wx,wy,wz)||1;
       const sx=(uy*wz-uz*wy)/l,sy=(uz*wx-ux*wz)/l,sz=(ux*wy-uy*wx)/l;     // sideways
       // Hair whose pictures show no direction is curly: it winds, and stands off the outline by more.
-      const frizz=Math.max(ease(.5,.78,bad),.8*winds),curl=.02+.14*frizz,jolt=.26*frizz,stray=(.06+.5*frizz)*long*long;
+      const frizz=Math.max(ease(.5,.78,bad),.8*winds),curl=.02+.14*frizz,jolt=.26*frizz,stray=(.06+.5*frizz)*long*long+loose;
       const swing=curl*Math.sin(phase+b*STEP*2.4/long)+jolt*(rnd()-.5),lift=curl*Math.cos(turn+b*STEP*2.1/long)+jolt*(rnd()-.5)+stray*ease(.45,1,f);
       points.push(x+swing*sx+lift*ux,y+swing*sy+lift*uy,z+swing*sz+lift*uz);
       // Its colour: the hair's own there, times how much lighter or darker the picture that sees it best has it than what is round it.
@@ -205,6 +218,7 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
       const fade=Math.min(1,ease(-.02,.22,f),1-ease(.86,1.02,f))*(past>1 ? .8 : 1), none=1-ease(.25,.6,told[4]||0);
       colors.push(c[0],c[1],c[2],65535*Math.max(.12,fade)*none);
     }
+    if(coil) wind(points,colors,starts.at(-1),.07+.07*rnd(),phase);
     starts.push(points.length/3);seen.push(shown/m);
   }
   return {points:Float32Array.from(points),colors:Uint16Array.from(colors,v=>clamp(v+.5,0,65535)),starts:Uint32Array.from(starts),seen:Float32Array.from(seen)};

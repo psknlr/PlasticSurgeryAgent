@@ -1,17 +1,17 @@
 // One face from its views: the landmark fit, then the photographs' own evidence, then the texture. No canvas, no
 // network and no page: the same function runs in a worker, on the page and in Node.
-import {fitWithPrior,interpolating} from "./fit_geometry.js?v=front1";
-import {denseSurface,experiment} from "./shape.js?v=front1";
-import {refineFace} from "./photometric.js?v=front1";
-import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=front1";
-import {fromOne} from "./prior.js?v=front1";
-import {lookedAt,lookOf} from "./relief.js?v=front1";
-import {growHair,hairless,plainSkin} from "./hair.js?v=front1";
-import {hairline} from "./hairline.js?v=front1";
-import {wholeHead} from "./head.js?v=front1";
-import {measureSides,colourSides} from "./sides.js?v=front1";
-import {paintSkin} from "./side_skin.js?v=front1";
-import {unpack} from "./compact.js?v=front1";
+import {fitWithPrior,interpolating} from "./fit_geometry.js?v=real1";
+import {denseSurface,experiment} from "./shape.js?v=real1";
+import {refineFace} from "./photometric.js?v=real1";
+import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=real1";
+import {fromOne} from "./prior.js?v=real1";
+import {lookedAt,lookOf} from "./relief.js?v=real1";
+import {growHair,hairless,plainSkin} from "./hair.js?v=real1";
+import {hairline} from "./hairline.js?v=real1";
+import {wholeHead} from "./head.js?v=real1";
+import {measureSides,colourSides,underHair} from "./sides.js?v=real1";
+import {paintSkin} from "./side_skin.js?v=real1";
+import {unpack} from "./compact.js?v=real1";
 
 const threes=t=>Array.from({length:t.length/3},(_,i)=>[t[3*i],t[3*i+1],t[3*i+2]]);
 // One photograph: the template's mesh, moved to where the statistics put this face.
@@ -105,7 +105,7 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   const surface={positions:flat(dense.positions),uvs:flat(dense.uvs),triangles:flat(dense.triangles)};let film=null;
   if(hair) try {film=hairline(hair,beside,surface,texture);} catch { /* The edge of the hair stays as it is drawn. */ }
   try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),
-    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside),film});} catch {head=null;}
+    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside),film,hide:underHair(beside)});} catch {head=null;}
   // The face's picture stays clean, for other hair or none. Under their own, the forehead is shown as it was filmed: a second picture.
   let dressed=null;
   if(film) try {dressed={...texture,pixels:texture.pixels.slice()};if(!film(dressed,surface)) dressed=null;} catch {dressed=null;}

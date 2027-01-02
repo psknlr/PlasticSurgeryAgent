@@ -98,7 +98,7 @@ try {
     for(const [name,hair,mode] of [["own","own","color"],["clay","own","clay"],["bare","none","color"],["bareclay","none","clay"],["face","face","color"],["evidence","none","coverage"]]) {
       if(hair==="own" && !o.hair) continue;
       await press(`[data-hair="${hair}"]`);await press(`[data-mode="${mode}"]`);await sleep(900);
-      for(const side of ["front","left45","left"]) {await press(`[data-view="${side}"]`);await sleep(350);await shot(`head_${way}_${name}_${side}.png`);}
+      for(const side of ["front","left45","left",...name==="own" ? ["back","eyes"] : []]) {await press(`[data-view="${side}"]`);await sleep(350);await shot(`head_${way}_${name}_${side}.png`);}
     }
     await press('[data-hair="own"],[data-hair="none"]');await press('[data-mode="color"]');await press('[data-view="front"]');
   };
@@ -118,7 +118,7 @@ try {
   };
   const shows=async bytes=>{
     const picture=async(glb,mode)=>{
-      await ask(`(async()=>{const {showModel}=await import(new URL("static/facefit/viewer.js?v=front1",location.href).href),el=document.getElementById("model");
+      await ask(`(async()=>{const {showModel}=await import(new URL("static/facefit/viewer.js?v=real1",location.href).href),el=document.getElementById("model");
         await showModel(el,new Blob([Uint8Array.from(atob("${glb.toString("base64")}"),c=>c.charCodeAt(0))]),{});
         el.shadowRoot.querySelector('[data-mode="${mode}"]').click();el.shadowRoot.querySelector("canvas").scrollIntoView({block:"start"});
         for(let i=0;i<3;i++) await new Promise(requestAnimationFrame);})()`);

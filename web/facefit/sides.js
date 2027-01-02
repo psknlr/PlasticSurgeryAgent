@@ -435,7 +435,8 @@ export function seated(views,{now,T,mid,side},solid,u) {
       if(depth[o]<Infinity) say[y*W+x]=hair>.5 ? -.15 : 0;            // over the head itself: only hair speaks, and hair may hang before an ear
       else {say[y*W+x]=skin>.5 ? skin : hair>.5 ? -.25 : -.9;if(skin>.5) room++;}
     }
-    looks.push({c,x0,y0,W,H,say,deep,cm,room});
+    // More skin beside the head than an ear has is a wall of that colour: such a picture says nothing.
+    if(room<9*cm*cm) looks.push({c,x0,y0,W,H,say,deep,cm,room});
   }
   if(looks.length<4 || looks.reduce((s,l)=>s+l.room/l.cm**2,0)<1.5) return null;
   const E=new Float64Array(3*n), q=new Float32Array(3*n);
@@ -468,10 +469,11 @@ export function seated(views,{now,T,mid,side},solid,u) {
     const [out,up,back,size,turn,lean]=m;
     return -all/looks.length+.30*(out/.8)**2+.30*(up/.9)**2+.30*(back/.9)**2+.35*(size/.14)**2+.25*(turn/.35)**2+.25*(lean/.25)**2;
   };
+  const FAR=[.9,1,.9,.15,.45,.3];                      // an ear is not further than this from where ears are
   let best=[0,0,0,0,0,0],least=cost(best);const step=[.5,.6,.5,.09,.2,.16];
   for(let round=0;round<5;round++) {
     for(let twice=0;twice<2;twice++) for(let k=0;k<6;k++) for(const way of [1,-1]) for(;;) {
-      const next=best.slice();next[k]+=way*step[k];const v=cost(next);if(!(v<least-1e-4)) break;best=next;least=v;
+      const next=best.slice();next[k]+=way*step[k];if(Math.abs(next[k])>FAR[k]) break;const v=cost(next);if(!(v<least-1e-4)) break;best=next;least=v;
     }
     for(let k=0;k<6;k++) step[k]*=.55;
   }

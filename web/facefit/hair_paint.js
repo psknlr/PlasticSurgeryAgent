@@ -136,6 +136,7 @@ function lowTones(p,from,n,view,camera,cosine,veil,hue) {
     const b=a.slice();
     for(let i=0;i<a.length;i++) {let s=0;for(let q=-3;q<=3;q++) s+=b[i+q*by]||0;a[i]=s;}
   }
+  let shine=0,all=0;
   for(let i=0;i<n;i++) {
     const cos=cosine[from[i]];if(!(cos>.05)) continue;
     place(camera,p[3*i],p[3*i+1],p[3*i+2],at);
@@ -144,8 +145,9 @@ function lowTones(p,from,n,view,camera,cosine,veil,hue) {
     const o=4*(Math.min(h-1,Y>>2)*w+Math.min(w-1,X>>2));if(!(a[o+3]>200) || !on) continue;
     for(let c=0;c<3;c++) own[4*i+c]=a[o+c]/a[o+3];own[4*i+3]=on*ease(.08,.55,cos)*cos;
     const m=a[o+3];unshone(light[o]/m,light[o+1]/m,light[o+2]/m,light[o+3]/m,hue,is);for(let c=0;c<3;c++) pure[4*i+c]=shown(is[c]);pure[4*i+3]=own[4*i+3];
+    shine+=own[4*i+3]*(.3*(light[o]/m-is[0])+.59*(light[o+1]/m-is[1])+.11*(light[o+2]/m-is[2]));all+=own[4*i+3];
   }
-  return {own,pure};
+  return {own,pure,shine,all};
 }
 // One tone for every corner. The head turned under the light, so each view has the hair in another shade: a gain for each
 // view first, then a mean in which a glint or a mask's mistake counts for little.
@@ -234,6 +236,8 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
   const low=few.map((k,a)=>lowTones(p,from,n,views[k],lenses[k],cosines[k],veils[a],hue)), own=low.map(v=>v.own), tone=tones(low.map(v=>v.pure),n,ring);
   // What share of the light on the hair was its own: where much of it was shine, so is the difference between the strands.
   let told=0,was=1e-9;low.forEach(({own,pure})=>{for(let i=0;i<n;i++) {const w=own[4*i+3];if(w) {told+=w*lum(pure,4*i);was+=w*lum(own,4*i);}}});
+  // And how bright that shine was, in linear light, 0 to 1.
+  const shine=Math.max(0,low.reduce((s,v)=>s+v.shine,0)/Math.max(1e-9,low.reduce((s,v)=>s+v.all,0)));
   const matt=clamp(told/was,.3,1), most=1.15+.65*matt**2;
   // How surely a place was filmed, going down over a few corners towards what was not.
   let best=new Float32Array(n);
@@ -379,5 +383,5 @@ export function paint(shell,views,lenses,cosines,scalp=null,under=1) {
     if(j===undefined) {ids.set(key,j=out.length);out.push(i);uvs.push(uv[6*q+2*a],uv[6*q+2*a+1]);}
     triangles[3*q+a]=j;
   }}
-  return {triangles,from:out,uvs:Float32Array.from(uvs),atlas:{pixels,width:WIDTH,height},unseen:Float32Array.from(out,i=>1-sure[i]),tone,matt,curl};
+  return {triangles,from:out,uvs:Float32Array.from(uvs),atlas:{pixels,width:WIDTH,height},unseen:Float32Array.from(out,i=>1-sure[i]),tone,matt,curl,shine};
 }

@@ -652,7 +652,7 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   // A parting: skin that many views plainly show between hair, too narrow for the surface to leave open. It is painted as the skin it is, and no hair drawn over it.
   const near=rings(shell.p.length/3,shell.t), rim=fromRim(shell,near,1.2);
   const scalp=Float32Array.from(shell.from,(i,j)=>looks[i]>.15 && shell.p[3*j+1]>5 ? ease(.6,.3,hairy[i]/looks[i])*ease(2,5,looks[i])*ease(.1,.7,rim[j]) : 0);
-  const {triangles,from,uvs,atlas,tone,matt,curl}=paint(shell,views,lenses,cosines,scalp,many ? UNDER : 1), flat=facing(shell.p,shell.t), painted=clock();
+  const {triangles,from,uvs,atlas,tone,matt,curl,shine}=paint(shell,views,lenses,cosines,scalp,many ? UNDER : 1), flat=facing(shell.p,shell.t), painted=clock();
   const ringed=many ? rings(shell.p.length/3,shell.t) : null, work=many ? strandTask(shell,flat,ringed,views,cosines,tone,many,scalp,matt,curl) : null, strands=work ? (elsewhere ?? growStrands)(work.task,work.buffers) : null;
   const m=from.length, positions=new Float32Array(3*m), normals=new Float32Array(3*m), seen=new Uint8Array(m);
   from.forEach((i,j)=>{
@@ -662,6 +662,6 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   let coat={positions,normals,uvs,triangles:Uint32Array.from(triangles),seen};
   const share=seen.reduce((a,b)=>a+b,0)/m;
   if(strands) {const far=fromRim(shell,ringed,BARE+.3);coat=pared(coat,Float32Array.from(from,i=>far[i]-BARE));}
-  return {...coat,atlas,strands,masks,curl,
+  return {...coat,atlas,strands,masks,curl,shine,
     stats:{views:views.length,thick:volume.thick,seen:share,milliseconds:{carve:carved-start,strands:clock()-painted,total:clock()-start}}};
 }

@@ -54,7 +54,8 @@ export function parseTwinGlb(buf) {
   if (second?.name === "hair") {
     const p = second.primitives[0], a = p.attributes, m = json.materials[p.material];
     const hair = { positions: read(a.POSITION, 3), normals: read(a.NORMAL, 3), uvs: read(a.TEXCOORD_0, 2), indices: read(p.indices),
-      observed: read(a._OBSERVED), albedo: image(m.pbrMetallicRoughness.baseColorTexture), curl: Math.min(1, Math.max(0, Number(second.extras?.curl) || 0)) };
+      observed: read(a._OBSERVED), albedo: image(m.pbrMetallicRoughness.baseColorTexture), curl: Math.min(1, Math.max(0, Number(second.extras?.curl) || 0)),
+      shine: Math.min(1, Math.max(0, Number(second.extras?.shine) || 0)) };
     const count = hair.positions.length / 3;
     if (!count || hair.uvs?.length !== 2 * count || hair.normals?.length !== 3 * count || hair.observed?.length !== count ||
         !hair.indices?.length || hair.indices.length % 3 || hair.indices.some((v) => v >= count) || !hair.albedo ||

@@ -93,3 +93,13 @@ test("hair painted on a filmed head is told from its skin, whatever the two colo
   const alike = skinned(strip([.6, .5, .4], [.58, .49, .38]), [.58, .49, .38], [.6, .5, .4], triangles);
   assert.ok(alike.every((v) => v === 1), "too much alike to tell apart");
 });
+
+test("only single hairs take the light's own colour, and as much of it as the film showed", () => {
+  const unit=1,h=post();
+  const of=shine=>{const o=[],{mesh}=hairOf(T,{...h.hair,shine},h.strands,new T.Texture(),unit,o);return [mesh.material,mesh.children[0].material];};
+  const [shell,thread]=of(.0077);
+  assert.match(shell.fragmentShader,/shown\([^;]*vSeen,0\.\)/);      // what lies between the hairs stays its own dark colour
+  assert.match(thread.fragmentShader,/shown\([^;]*vSeen,1\.\)/);
+  const gleam=[undefined,.0077,.0156,.07].map(v=>of(v)[1].uniforms.gleam.value);
+  assert.deepEqual([gleam[0],gleam[1],gleam[3]],[.5,.5,1]);assert.ok(gleam[2]>.8 && gleam[2]<.9);
+});

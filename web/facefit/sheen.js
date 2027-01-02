@@ -47,22 +47,25 @@ export function comb(hair,strands,unit) {
 
 // Two streaks, after Kajiya and Kay: a sharp one of the light's colour and a wide one of the hair's own. And single hairs (`r`, -.5 to .5) that glint. Coils
 // (`curl`, 0 to 1) turn every way: they glint all over and have no streak. What lies under other hair shines less. The
-// light stands over the viewer's shoulder. `mean` is how light the hair is as a whole.
+// light stands over the viewer's shoulder. `mean` is how light the hair is as a whole. `gleam` is how much of the light's own colour there is: what lies
+// between the strands has none, or dark hair turns gray, and even that of a strand leans to the hair's colour.
 const shine=`
-uniform float mean,sharp,curl;
+uniform float mean,gleam,curl;
 float streak(vec3 t,vec3 n,vec3 h,float shift,float e) {float d=dot(normalize(t+shift*n),h);return pow(max(0.,1.-d*d),e);}
-vec3 lit(vec3 base,vec3 N,vec3 T,vec3 P,float r) {
+vec3 lit(vec3 base,vec3 N,vec3 T,vec3 P,float r,float own) {
   vec3 n=normalize(N),t=normalize(T),l=normalize(vec3(-.35,.75,.6)),h=normalize(normalize(-P)+l);
   float nl=dot(n,l),along=dot(t,h),front=clamp(.25+.9*nl,0.,1.),open=clamp(dot(base,vec3(.3333))/mean,.35,1.6);
-  return base*(.50+.62*clamp(.5+.5*nl,0.,1.))+front*open*(sharp*(1.-curl)*streak(t,n,h,-.10+.14*r,35.)*vec3(1.,.98,.95)+.55*(1.-.7*curl)*base*streak(t,n,h,.12+.2*r,5.)+.10*(1.+.8*curl)*pow(.5+r,3.)*sqrt(max(0.,1.-along*along))*vec3(1.,.98,.95));
+  vec3 light=mix(vec3(1.,.98,.95),base/max(max(base.r,base.g),max(base.b,1e-4)),.35)*gleam*own;
+  return base*(.50+.62*clamp(.5+.5*nl,0.,1.))+front*open*(.55*(1.-.7*curl)*base*streak(t,n,h,.12+.2*r,5.)
+    +light*(.05*(1.-curl)*streak(t,n,h,-.10+.14*r,35.)+.10*(1.+.8*curl)*pow(.5+r,3.)*sqrt(max(0.,1.-along*along))));
 }`;
 const CLAY="vec3(.353,.262,.195)";
 // how: 0 in its colours, 1 plain, 2 by whether a view saw it.
 const say=`
-vec3 shown(vec3 base,vec3 N,vec3 T,vec3 P,float r,float seen) {
+vec3 shown(vec3 base,vec3 N,vec3 T,vec3 P,float r,float seen,float own) {
   if(how>1.5) return seen>.5 ? vec3(.0024,.2122,.1812) : vec3(.7758,.3613,.0782);
   vec3 c=how>.5 ? ${CLAY}*clamp(.35+.65*dot(base,vec3(.3333))/mean,.45,1.5) : base;
-  return lit(c,N,T,P,r);
+  return lit(c,N,T,P,r,own);
 }`;
 const shellVertex=`
 attribute vec3 along; attribute float seen; varying vec3 vN,vT,vP; varying vec2 vUv; varying float vSeen;
@@ -73,7 +76,7 @@ void main() {
 const shellFragment=`
 uniform sampler2D map; uniform float how; varying vec3 vN,vT,vP; varying vec2 vUv; varying float vSeen;${shine}${say}
 void main() {
-  gl_FragColor=vec4(shown(texture2D(map,vUv).rgb,vN,vT,vP,-.1,vSeen),1.);
+  gl_FragColor=vec4(shown(texture2D(map,vUv).rgb,vN,vT,vP,-.1,vSeen,0.),1.);
   #include <colorspace_fragment>
 }`;
 // A strand is a ribbon that faces the viewer: as wide as a small lock, and never thinner than a pixel. One copy of a four-cornered piece a joint,
@@ -97,7 +100,7 @@ const strandFragment=`
 uniform float how; varying vec3 vN,vT,vP; varying vec4 vInk; varying float vR,vSeen;${shine}${say}
 void main() {
   if(vInk.a<.06) discard;
-  gl_FragColor=vec4(shown(vInk.rgb,vN,vT,vP,vR,vSeen),vInk.a);
+  gl_FragColor=vec4(shown(vInk.rgb,vN,vT,vP,vR,vSeen,1.),vInk.a);
   #include <colorspace_fragment>
 }`;
 
@@ -108,7 +111,7 @@ export function hairOf(T,hair,strands,paint,unit,owned) {
     shape.setAttribute(name,new T.BufferAttribute(data,size));
   shape.setIndex(new T.BufferAttribute(hair.indices,1));
   shape.computeBoundingSphere();
-  const both={mean:{value:.05},sharp:{value:.05},curl:{value:Math.min(1,1.6*(hair.curl||0))},how:{value:0}};
+  const both={mean:{value:.05},gleam:{value:Math.min(1,Math.max(.5,(hair.shine ?? 0)/.018))},curl:{value:Math.min(1,1.6*(hair.curl||0))},how:{value:0}};
   const look=new T.ShaderMaterial({vertexShader:shellVertex,fragmentShader:shellFragment,uniforms:{...both,map:{value:paint}},side:T.DoubleSide,
     polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-8});             // where hair and scalp all but touch, the hair is in front
   const mesh=new T.Mesh(shape,look),size={value:new T.Vector2(1,1)};owned.push(shape,look);

@@ -45,7 +45,9 @@ and now) but the way the page drew it:
 - **No perspective.** The film is taken from half a metre, and what lies 10 cm behind the face is a sixth smaller in it. The page drew both alike. It now
   looks from 58 cm (`viewer.js`), and zooming changes the lens, not the place.
 - **No shine.** Shine had been taken out of the hair's colour and never put back. Hair is now lit along its strands (`sheen.js`), which are ribbons at least a
-  pixel wide and no longer lines; the light stays with the viewer, so the shine moves as the head turns. Skin gets a soft light as well (`gaze.js`).
+  pixel wide and no longer lines; the light stays with the viewer, so the shine moves as the head turns. Only single hairs take
+  the light's own colour, between half and all of it by how much shine the film had (`extras.shine`): with it on the gaps between them too, a near-black fringe
+  came out gray in Chrome (70 of 255, against 35 in its film). Skin gets a soft light as well (`gaze.js`).
 - **Edges.** A few hairs stand off the outline, in turns where the hair is coily (`strands.js`). Long hair ended in a lid and spread over the shoulders that
   hide it; it now ends in its strands (`hair.js`). The neck fades out instead of ending in a cut.
 - **Ears half under hair.** An ordinary ear is moved, turned and sized until what is seen of it lies on what the film shows as skin (`seated` in `sides.js`),
@@ -65,15 +67,15 @@ over what shows of them (left / right), and the hair's outer surface against the
 | Head | Picture, before → now | From the front | Shown ear, before → now | Hair surface, before → now |
 |---|---|---|---|---|
 | **not tuned on** | | | | |
-| N5 African woman, curly | 12.9 → 10.7 | 14.1 → 10.4 | 7.0 / 9.0 → 6.1 / 6.7 | 2.64 → 2.64 |
-| N6 older European, gray | 10.0 → 10.1 | 11.2 → 11.9 | 4.0 / 2.4 → 3.7 / 2.3 | 3.25 → 3.25 |
-| N4 Asian man, short near black * | 13.2 → 9.9 | 15.1 → 10.5 | 3.3 / 6.4 → 2.9 / 2.4 | 2.69 → 2.69 |
+| N5 African woman, curly | 12.9 → 11.1 | 14.1 → 10.9 | 7.0 / 9.0 → 6.1 / 6.7 | 2.64 → 2.64 |
+| N6 older European, gray | 10.1 → 10.3 | 11.2 → 12.2 | 4.0 / 2.4 → 3.7 / 2.3 | 3.25 → 3.25 |
+| N4 Asian man, short near black * | 13.2 → 10.3 | 15.1 → 10.7 | 3.3 / 6.4 → 2.9 / 2.4 | 2.69 → 2.69 |
 | **tuned on** | | | | |
-| N1 Asian woman, long near black | 12.9 → 10.4 | 11.3 → 10.6 | 1.5 / 1.5 → 1.7 / 1.5 | 3.15 → 3.12 |
-| N2 African man, coily | 17.7 → 15.1 | 19.4 → 14.8 | 2.1 / 2.2 → 2.2 / 2.3 | 2.13 → 2.14 |
-| N3 European woman, long dark yellow | 10.3 → 9.4 | 9.4 → 10.0 | 2.7 / 1.4 → 2.2 / 1.6 | 2.76 → 2.75 |
-| H1 black, glossy, bob | 13.8 → 11.1 | 11.6 → 11.1 | 2.7 / 2.1 → 2.3 / 1.5 | 2.76 → 2.74 |
-| H2 black, coily | 14.1 → 11.3 | 16.3 → 11.6 | 3.0 / 2.6 → 2.4 / 2.2 | 1.97 → 1.98 |
+| N1 Asian woman, long near black | 12.9 → 10.9 | 11.3 → 10.9 | 1.5 / 1.5 → 1.7 / 1.5 | 3.15 → 3.12 |
+| N2 African man, coily | 17.7 → 15.4 | 19.4 → 15.1 | 2.1 / 2.2 → 2.2 / 2.3 | 2.13 → 2.14 |
+| N3 European woman, long dark yellow | 10.3 → 9.5 | 9.4 → 10.4 | 2.7 / 1.4 → 2.2 / 1.6 | 2.76 → 2.75 |
+| H1 black, glossy, bob | 13.8 → 11.5 | 11.6 → 11.4 | 2.7 / 2.1 → 2.3 / 1.5 | 2.76 → 2.74 |
+| H2 black, coily | 14.1 → 11.7 | 16.3 → 12.0 | 3.0 / 2.6 → 2.4 / 2.2 | 1.97 → 1.98 |
 
 \* N4 was held out, and showed an ear put on a skin-coloured wall and straight hair taken for coils. Both were mended afterwards, so its figures are not an untouched test. N6 set one weight of the view without own hair, which is not in these figures.
 

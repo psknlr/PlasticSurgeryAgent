@@ -3,6 +3,7 @@ import * as T from "../vendor/three/three.min.js";
 import { parseTwinGlb } from "../js/twin_evidence.js?v=front1";
 import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=front1";
 import { hairOf } from "./sheen.js?v=front1";
+import { findEyes, gleam, still } from "./gaze.js?v=front1";
 
 const active = new WeakMap();
 const SEAT = 58;                                       // centimetres from the eye to the head
@@ -332,6 +333,26 @@ export async function showModel(element, glb, stats = {}) {
     if (g.head?.map && !disposed) mapBitmap = await createImageBitmap(g.head.map, { premultiplyAlpha: "none" });
     if (g.relief && !disposed) reliefBitmap = await createImageBitmap(g.relief, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
     if (disposed) { bitmap.close(); dressedBitmap?.close(); hairBitmap?.close(); grainBitmap?.close(); mapBitmap?.close(); reliefBitmap?.close(); return dispose; }
+    // The light the film caught in the eyes gives way to one that moves with the view.
+    const unit = unitOf(g.positions);
+    let eyes = [];
+    if (!stats.synthetic) try {
+      const size = bitmap.width, page = Object.assign(document.createElement("canvas"), { width: size, height: size }), pen = page.getContext("2d", { willReadFrequently: true });
+      const calm = async (from, first) => {
+        pen.drawImage(from, 0, 0, size, size);
+        const picture = pen.getImageData(0, 0, size, size);
+        if (first) eyes = findEyes(g, picture.data, size, unit);
+        if (!eyes.length || !still(eyes, g, picture.data, size, unit)) return from;
+        pen.putImageData(picture, 0, 0);
+        const now = await createImageBitmap(page);
+        from.close();
+        return now;
+      };
+      bitmap = await calm(bitmap, true);
+      if (dressedBitmap) dressedBitmap = await calm(dressedBitmap, false);
+      page.width = page.height = 0;
+    } catch { eyes = []; }
+    if (disposed) return dispose;
     root.innerHTML = template;
     const $ = (selector) => root.querySelector(selector);
     const canvas = $("canvas");
@@ -355,7 +376,7 @@ export async function showModel(element, glb, stats = {}) {
     g.observed.forEach((value, i) => (value === 1 ? yes : no).toArray(colors, 3 * i));
     const source = new T.BufferAttribute(colors, 3);
     // Over its last centimetre the face gives way to the head under it, so that the skin runs on without a line.
-    const unit = unitOf(g.positions), soft = new Float32Array(4 * g.positions.length / 3).fill(1);
+    const soft = new Float32Array(4 * g.positions.length / 3).fill(1);
     if (g.head) edgeFade(g.positions, g.indices, .95 * unit).forEach((v, i) => { soft[4 * i + 3] = v; });
     const fade = new T.BufferAttribute(soft, 4), firm = new T.BufferAttribute(new Float32Array(soft.length).fill(1), 4);
     let bare = false, look = "color";                    // the face alone keeps its edge
@@ -426,6 +447,7 @@ export async function showModel(element, glb, stats = {}) {
       coverage: new T.MeshBasicMaterial({ vertexColors: true }),
     };
     owned.push(...Object.values(materials));
+    if (eyes.length) materials.color.onBeforeCompile = gleam(T, eyes, unit);
     // Under their own hair the forehead is as it was filmed, single hairs and all; for another style, or none, it is clean.
     let dressed = null;
     if (dressedBitmap) {

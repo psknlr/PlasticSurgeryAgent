@@ -420,12 +420,19 @@ export async function showModel(element, glb, stats = {}) {
       }
       owned.push(...Object.values(looks));
       // What the film shows under hair is left out while that hair is on: an ear then ends where its hair begins.
-      if (h.hid) {
-        shape.setAttribute("hid", new T.BufferAttribute(h.hid, 1));
-        for (const one of Object.values(looks)) one.onBeforeCompile = (s) => {
-          s.uniforms.worn = worn;
-          s.vertexShader = s.vertexShader.replace("void main() {", "attribute float hid; varying float vHid;\nvoid main() {\nvHid=hid;");
-          s.fragmentShader = s.fragmentShader.replace("void main() {", "uniform float worn; varying float vHid;\nvoid main() {\nif(worn*vHid>.5) discard;");
+      // And the neck, of which only the upper part is known, fades away downwards where it is shown in colour.
+      if (h.hid) shape.setAttribute("hid", new T.BufferAttribute(h.hid, 1));
+      let low = Infinity;
+      for (let i = 1; i < h.positions.length; i += 3) low = Math.min(low, h.positions[i]);
+      const ends = { value: new T.Vector2(low + .1 * unit, low + 2.4 * unit) };
+      for (const one of new Set([plain, ...Object.values(looks)])) {
+        const fades = one !== looks.clay && one !== looks.coverage;
+        one.transparent = fades;
+        one.onBeforeCompile = (s) => {
+          Object.assign(s.uniforms, { worn, ends });
+          s.vertexShader = s.vertexShader.replace("void main() {", "attribute float hid; varying vec2 vEnd;\nvoid main() {\nvEnd=vec2(hid,position.y);");
+          s.fragmentShader = s.fragmentShader.replace("void main() {", "uniform float worn; uniform vec2 ends; varying vec2 vEnd;\nvoid main() {\nif(worn*vEnd.x>.5) discard;");
+          if (fades) s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a*=smoothstep(ends.x,ends.y,vEnd.y);");
         };
       }
       // Blue where the video placed it, grey where it is a guess.
@@ -434,6 +441,7 @@ export async function showModel(element, glb, stats = {}) {
       const own = shape.attributes.color, evidence = new T.BufferAttribute(sure, 3);
       const show = (id) => shape.setAttribute("color", id === "coverage" ? evidence : own);
       head = { mesh: new T.Mesh(shape, looks.color), looks, plain, show, sure, grain: h.grain, shape: h, measured: h.measured };
+      head.mesh.renderOrder = -2;                       // under the face, whose edge fades into it
       follows(shape);
       shape.computeBoundingSphere();
       whole.union(shape.boundingSphere);

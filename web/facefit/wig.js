@@ -68,7 +68,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,own
     geometry.computeBoundingSphere();
     disposables.push(geometry);
     bust={mesh:new T.Mesh(geometry,skin),made};
-    bust.mesh.visible=false;scene.add(bust.mesh);follows(geometry);
+    bust.mesh.visible=false;bust.mesh.renderOrder=-2;scene.add(bust.mesh);follows(geometry);
     if(head?.looks.color.map && made.own) bust.skin=filmed(made);
   }
   // Where the views show skin it is the photographs' own here as well: the file's head over this one, fading out at the hairline.
@@ -80,6 +80,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,own
     for(const [name,data,size] of [["position",Float32Array.from(shape.positions),3],["normal",shape.normals,3],["uv",shape.uvs,2],["color",tint,4]]) geometry.setAttribute(name,new T.BufferAttribute(data,size));
     geometry.setIndex(new T.BufferAttribute(shape.indices,1));
     const look=new T.MeshBasicMaterial({map:head.looks.color.map,vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),mesh=new T.Mesh(geometry,look);
+    look.onBeforeCompile=head.looks.color.onBeforeCompile;
     mesh.visible=false;mesh.renderOrder=-1;disposables.push(geometry,look);scene.add(mesh);follows(geometry);
     return mesh;
   }

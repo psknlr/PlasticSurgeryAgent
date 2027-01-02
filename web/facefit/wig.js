@@ -77,6 +77,8 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,own
     for(let k=0;k<shape.corners;k++) {tint[4*k+3]=0;same.set(key(k),k);}
     for(const [i,k] of made.seat) tint[4*k+3]=made.own[4*i+3];
     for(let k=shape.corners;k<count;k++) tint[4*k+3]=tint[4*(same.get(key(k))??0)+3];
+    // What their own hair covers of an ear was filmed with that hair on it: there it is the plain ear.
+    if(shape.hid) for(let k=0;k<count;k++) tint[4*k+3]*=1-Math.min(1,Math.max(0,(shape.hid[k]-.06)/.14));
     for(const [name,data,size] of [["position",Float32Array.from(shape.positions),3],["normal",shape.normals,3],["uv",shape.uvs,2],["color",tint,4]]) geometry.setAttribute(name,new T.BufferAttribute(data,size));
     geometry.setIndex(new T.BufferAttribute(shape.indices,1));
     const look=new T.MeshBasicMaterial({map:head.looks.color.map,vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),mesh=new T.Mesh(geometry,look);

@@ -423,7 +423,7 @@ export async function showModel(element, glb, stats = {}) {
       // And the neck, of which only the upper part is known, fades away downwards where it is shown in colour.
       if (h.hid) shape.setAttribute("hid", new T.BufferAttribute(h.hid, 1));
       let low = Infinity;
-      for (let i = 1; i < h.positions.length; i += 3) low = Math.min(low, h.positions[i]);
+      for (const i of h.indices) low = Math.min(low, h.positions[3 * i + 1]);
       const ends = { value: new T.Vector2(low + .1 * unit, low + 2.4 * unit) };
       for (const one of new Set([plain, ...Object.values(looks)])) {
         const fades = one !== looks.clay && one !== looks.coverage;

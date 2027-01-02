@@ -63,7 +63,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
   if(hair) {
     const mine={POSITION:place(hair.positions),NORMAL:add(hair.normals,3),TEXCOORD_0:add(hair.uvs,2),_OBSERVED:add(Float32Array.from(hair.seen),1)};
     more.nodes.push({mesh:1,name:"Hair / outline of the hair, partly guessed"});
-    more.meshes.push({name:"hair",primitives:[{attributes:mine,indices:add(hair.triangles,1,true),material:1}]});
+    more.meshes.push({name:"hair",...hair.curl>0 && {extras:{curl:+hair.curl.toFixed(3)}},primitives:[{attributes:mine,indices:add(hair.triangles,1,true),material:1}]});
     more.materials.push({pbrMetallicRoughness:{baseColorTexture:{index:1},metallicFactor:0,roughnessFactor:.7},doubleSided:true});
     more.textures.push({source:1});more.images.push({mimeType:"image/jpeg",bufferView:put(hair.image)});
   }

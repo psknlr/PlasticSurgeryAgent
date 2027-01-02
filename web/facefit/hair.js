@@ -564,7 +564,7 @@ export const hairless=masks=>!(amountOf(masks)>BALD);
 /** Views: [{yaw, pitch, cam, picture:{data,width,height,x0,y0,scale}, mask}] with `cam` as fit_geometry.js describes it for the
  * final face, `mask` one byte of hair per picture pixel. face: {positions (flat), triangles (flat)}.
  * `strands` hairs are drawn over it (strands.js), or by elsewhere(task,buffers), whose answer is passed on as it is.
- * Resolves to {positions,normals,uvs,triangles,seen,atlas:{pixels,width,height},masks (the views' own, settled together),stats}, or null for a head with too
+ * Resolves to {positions,normals,uvs,triangles,seen,atlas:{pixels,width,height},curl (0 straight to 1 coily),masks (the views' own, settled together),stats}, or null for a head with too
  * little hair to show. */
 export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   const clock=()=>performance.now(), start=clock();
@@ -662,6 +662,6 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   let coat={positions,normals,uvs,triangles:Uint32Array.from(triangles),seen};
   const share=seen.reduce((a,b)=>a+b,0)/m;
   if(strands) {const far=fromRim(shell,ringed,BARE+.3);coat=pared(coat,Float32Array.from(from,i=>far[i]-BARE));}
-  return {...coat,atlas,strands,masks,
+  return {...coat,atlas,strands,masks,curl,
     stats:{views:views.length,thick:volume.thick,seen:share,milliseconds:{carve:carved-start,strands:clock()-painted,total:clock()-start}}};
 }

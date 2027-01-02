@@ -45,15 +45,16 @@ export function comb(hair,strands,unit) {
   return {along,normals,tangents,first};
 }
 
-// Two streaks, after Kajiya and Kay: a sharp one of the light's colour and a wide one of the hair's own. And single hairs (`r`, -.5 to .5) that glint. What lies under other hair shines less. The
+// Two streaks, after Kajiya and Kay: a sharp one of the light's colour and a wide one of the hair's own. And single hairs (`r`, -.5 to .5) that glint. Coils
+// (`curl`, 0 to 1) turn every way: they glint all over and have no streak. What lies under other hair shines less. The
 // light stands over the viewer's shoulder. `mean` is how light the hair is as a whole.
 const shine=`
-uniform float mean; uniform float sharp;
+uniform float mean,sharp,curl;
 float streak(vec3 t,vec3 n,vec3 h,float shift,float e) {float d=dot(normalize(t+shift*n),h);return pow(max(0.,1.-d*d),e);}
 vec3 lit(vec3 base,vec3 N,vec3 T,vec3 P,float r) {
   vec3 n=normalize(N),t=normalize(T),l=normalize(vec3(-.35,.75,.6)),h=normalize(normalize(-P)+l);
   float nl=dot(n,l),along=dot(t,h),front=clamp(.25+.9*nl,0.,1.),open=clamp(dot(base,vec3(.3333))/mean,.35,1.6);
-  return base*(.50+.62*clamp(.5+.5*nl,0.,1.))+front*open*(sharp*streak(t,n,h,-.10+.14*r,35.)*vec3(1.,.98,.95)+.55*base*streak(t,n,h,.12+.2*r,5.)+.10*pow(.5+r,3.)*sqrt(max(0.,1.-along*along))*vec3(1.,.98,.95));
+  return base*(.50+.62*clamp(.5+.5*nl,0.,1.))+front*open*(sharp*(1.-curl)*streak(t,n,h,-.10+.14*r,35.)*vec3(1.,.98,.95)+.55*(1.-.7*curl)*base*streak(t,n,h,.12+.2*r,5.)+.10*(1.+.8*curl)*pow(.5+r,3.)*sqrt(max(0.,1.-along*along))*vec3(1.,.98,.95));
 }`;
 const CLAY="vec3(.353,.262,.195)";
 // how: 0 in its colours, 1 plain, 2 by whether a view saw it.
@@ -107,7 +108,7 @@ export function hairOf(T,hair,strands,paint,unit,owned) {
     shape.setAttribute(name,new T.BufferAttribute(data,size));
   shape.setIndex(new T.BufferAttribute(hair.indices,1));
   shape.computeBoundingSphere();
-  const both={mean:{value:.05},sharp:{value:.05},how:{value:0}};
+  const both={mean:{value:.05},sharp:{value:.05},curl:{value:Math.min(1,1.6*(hair.curl||0))},how:{value:0}};
   const look=new T.ShaderMaterial({vertexShader:shellVertex,fragmentShader:shellFragment,uniforms:{...both,map:{value:paint}},side:T.DoubleSide,
     polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-8});             // where hair and scalp all but touch, the hair is in front
   const mesh=new T.Mesh(shape,look),size={value:new T.Vector2(1,1)};owned.push(shape,look);

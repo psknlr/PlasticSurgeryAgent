@@ -143,7 +143,7 @@ function carve(views,face) {const TOP=.3;
     if(against+forIt>0) {target[i]=forIt/(against+forIt);weight[i]=against+forIt;}
   }
   // How thick is it, where outlines measure it: outwards from the scalp to the first air, over the crown and sides.
-  const found=[];
+  const found=[],above=[];                             // and over the crown alone, where it lies closer than at the sides
   for(let a=-100;a<=100;a+=8) for(let e=5;e<=80;e+=8) {
     const A=a*Math.PI/180,E=e*Math.PI/180,d=[Math.sin(A)*Math.cos(E),Math.sin(E),Math.cos(A)*Math.cos(E)];
     if(Math.abs(a)<60 && e<45) continue;               // the face
@@ -151,11 +151,11 @@ function carve(views,face) {const TOP=.3;
     for(let r=r0-1;r<r0+9;r+=.2) {
       const q=[0,1,2].map(k=>Math.round((centre[k]+r*d[k]-LOW[k])/CELL)),i=q[2]*nx*ny+q[1]*nx+q[0];
       if(q.some((v,k)=>v<0||v>=n[k])) break;
-      if(weight[i]>1 && target[i]<.4) {found.push(r-r0);break;}
+      if(weight[i]>1 && target[i]<.4) {found.push(r-r0);if(e>52) above.push(r-r0);break;}
     }
   }
   found.sort((a,b)=>a-b);
-  const thick=Math.max(.3,Math.min(8,found[found.length>>1] ?? 2));
+  const thick=Math.max(.3,Math.min(8,found[found.length>>1] ?? 2)), crown=above.length<8 ? thick : Math.max(.3,Math.min(thick,above.sort((a,b)=>a-b)[above.length>>1]));
   // And how wide, at each height below the crown: hair that hangs at both sides is taken to hang behind as well.
   const wide=Array.from({length:ny},(_,j)=>{
     const sides=[-1,1].map(way=>{
@@ -174,15 +174,15 @@ function carve(views,face) {const TOP=.3;
   });
   const field=new Float32Array(size), LEAN=.12, STIFF=.35;
   for(let k=0,i=0;k<nz;k++) for(let j=0;j<ny;j++) for(let h=0;h<nx;h++,i++) {
-    const x=LOW[0]+h*CELL,y=LOW[1]+j*CELL,z=LOW[2]+k*CELL, t=thick;
+    const x=LOW[0]+h*CELL,y=LOW[1]+j*CELL,z=LOW[2]+k*CELL, t=thick+(crown-thick)*ease(.3,.8,(y-centre[1])/(Math.hypot(x-centre[0],y-centre[1],z-centre[2])||1));
     const r=Math.hypot((x-centre[0])/(radius[0]+t),(y-centre[1])/(radius[1]+t),(z-centre[2])/(radius[2]+t));
-    let lean=Math.max(0,Math.min(1,.5+(1-r)*10));
+    let lean=Math.max(0,Math.min(1,.5+(1-r)*10)),out=r;
     if(y<centre[1] && z<centre[2]+3 && wide[j]>4) {
       const back=Math.min(radius[2]+t,1.2*wide[j]);
-      lean=Math.max(lean,Math.min(1,.5+(1-Math.hypot(x/wide[j],(z-centre[2])/back))*10));
+      out=Math.hypot(x/wide[j],(z-centre[2])/back);lean=Math.max(lean,Math.min(1,.5+(1-out)*10));
     }
     // Hair that hangs to the shoulders is hidden by them lower down. It is taken to end there, and not to spread over them.
-    const firm=insideSkull(x,y,z,-1) ? 2 : LEAN+(.6)*ease(-3,-6,y)*ease(.5,.05,weight[i]);
+    const firm=insideSkull(x,y,z,-1) ? 2 : LEAN+.6*ease(-3,-6,y)*ease(.5,.05,weight[i])*ease(1.1,1.4,out);
     target[i]=(weight[i]*target[i]+firm*lean)/(weight[i]+firm);weight[i]+=firm;
     field[i]=target[i];
   }

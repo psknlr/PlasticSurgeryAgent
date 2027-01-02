@@ -606,7 +606,7 @@ export async function showModel(element, glb, stats = {}) {
       (head ? "。" + headNote(head.measured) : "");
     if (stats?.experiment) attachMorph($, geometry, stats.experiment, reshaped);
     light.oninput();
-    if (styling) wig = styling.attachWig({ T, $, g, bitmap, scene, hair: hair?.mesh, head, follows, reframe, draw, ownHair, alive: () => !disposed,
+    if (styling) wig = styling.attachWig({ T, $, g, bitmap, prints: { hair: hairBitmap, head: mapBitmap }, scene, hair: hair?.mesh, head, follows, reframe, draw, ownHair, alive: () => !disposed,
       template: () => fetch(new URL("./canonical_face.json", import.meta.url), { mode: "same-origin", redirect: "error" }).then(r => {
         if (!r.ok) throw new Error("template"); return r.json(); }) });
     reframe(null);

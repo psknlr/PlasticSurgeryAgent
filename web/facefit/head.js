@@ -536,6 +536,25 @@ export const inside=(x,y,z)=>{
 export const thick=(x,y,z)=>.05+.95*ease(-.1,2.3,inside(x,y,z));
 
 
+/** How much of each corner of a filmed head is skin and not hair, 0 to 1, by its colour: colours, hair and skin (0 to 1
+ * each) as on screen. Where the two are much alike nothing is told apart. What hair covers was filmed with that hair on it. */
+export function skinned(colours,hair,skin,triangles) {
+  const as=c=>{const s=c[0]+c[1]+c[2]+.03;return [Math.log(s/3+.02),7*c[0]/s,7*c[2]/s];}, apart=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]), h=as(hair), s=as(skin), n=colours.length/3;
+  let now=new Float32Array(n).fill(1);if(apart(h,s)<.5) return now;
+  for(let i=0;i<n;i++) {const c=as(colours.subarray(3*i,3*i+3)), a=apart(c,h);now[i]=ease(.34,.52,a/(a+apart(c,s)));}
+  // Its rim goes as well, and softly.
+  const near=rim=>{
+    const next=now.slice(), sum=new Float32Array(2*n);
+    for(let t=0;t<triangles.length;t+=3) for(let k=0;k<3;k++) {
+      const a=triangles[t+k], b=triangles[t+(k+1)%3];for(const [i,j] of [[a,b],[b,a]]) {if(rim) next[i]=Math.min(next[i],now[j]);else {sum[2*i]+=now[j];sum[2*i+1]++;}}
+    }
+    if(!rim) for(let i=0;i<n;i++) if(sum[2*i+1]) next[i]=Math.min(now[i],.5*now[i]+.5*sum[2*i]/sum[2*i+1]);
+    now=next;
+  };
+  near(true);near(false);
+  return now;
+}
+
 /** Gives a plain head (makeBust's, on the same face) the ears and neck of the one in a file, and resolves to a warp that
  * takes hair along. shape: the file's head {positions, normals}. A file with another set of corners changes nothing. */
 export function asMeasured(bust,warp,shape) {

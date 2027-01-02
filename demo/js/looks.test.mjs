@@ -79,3 +79,17 @@ test("the eyes' light finds its places in the face's shader",()=>{
   assert.ok(both.fragmentShader.indexOf("=glow(diffuseColor")>0 && both.fragmentShader.indexOf("=glow(diffuseColor")<both.fragmentShader.indexOf("=wet(wet("));
   assert.ok(shader.vertexShader.includes("vAt=position;") && shader.fragmentShader.includes("wet(wet(diffuseColor.rgb") && shader.uniforms.eyes.value.length===2);
 });
+
+test("hair painted on a filmed head is told from its skin, whatever the two colours", async () => {
+  const {skinned} = await import("../../web/facefit/head.js");
+  // A strip of corners: skin, then skin in the shade, then hair.
+  const strip = (skin, hair) => Float32Array.from({ length: 90 }, (_, i) => i < 30 ? skin[i % 3] : i < 60 ? .6 * skin[i % 3] : hair[i % 3]);
+  const triangles = Uint32Array.from({ length: 84 }, (_, i) => Math.floor(i / 3) + i % 3);
+  for (const [skin, hair] of [[[.81, .60, .55], [.17, .15, .12]], [[.74, .60, .63], [.44, .49, .53]], [[.87, .70, .68], [.54, .41, .26]], [[.45, .30, .24], [.12, .10, .10]]]) {
+    const is = skinned(strip(skin, hair), hair, skin, triangles);
+    assert.ok(is.subarray(0, 16).every((v) => v > .9), `skin stays, ${[...is]}`);
+    assert.ok(is.subarray(21).every((v) => v < .05), "hair goes");
+  }
+  const alike = skinned(strip([.6, .5, .4], [.58, .49, .38]), [.58, .49, .38], [.6, .5, .4], triangles);
+  assert.ok(alike.every((v) => v === 1), "too much alike to tell apart");
+});

@@ -1,7 +1,7 @@
 // Trying a hairstyle on in the preview: the buttons, the strands' look, and the plain head under them.
 // Nothing here changes the reconstruction or the download.
 import {STYLES,COLORS,groom,wear} from "./styles.js?v=real1";
-import {asMeasured,fitHead,headNote,makeBust,mixed} from "./head.js?v=real1";
+import {asMeasured,fitHead,headNote,makeBust,mixed,skinned} from "./head.js?v=real1";
 
 const vertex=`
 attribute vec4 along; attribute vec4 tone; varying vec3 vN,vT; varying vec2 vTone;
@@ -25,8 +25,8 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-const toneAt=(T,bitmap,uvs)=>{                        // the face's own colour at a landmark, softened
-  const size=128, canvas=document.createElement("canvas");
+const toneAt=(T,bitmap,uvs,size=128)=>{               // the face's own colour at a landmark, softened
+  const canvas=document.createElement("canvas");
   canvas.width=canvas.height=size;
   const pen=canvas.getContext("2d",{willReadFrequently:true});
   pen.drawImage(bitmap,0,0,size,size);
@@ -39,7 +39,7 @@ const toneAt=(T,bitmap,uvs)=>{                        // the face's own colour a
 
 /** hair: the reconstructed hair, to show or hide; head: the file's generic head, {mesh,looks,grain}, which gives way to one
  * without the hair's marks; `reframe` tells the view what it has to hold; `follows` ties a head to the face's edge. */
-export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,ownHair=()=>{},alive,template}) {
+export function attachWig({T,$,g,bitmap,prints={},scene,hair,head,follows,reframe,draw,ownHair=()=>{},alive,template}) {
   const disposables=[], small=Math.min(screen.width,screen.height)<700;
   let bust=null, warp=null, worn=null, current=hair ? "own" : "none", dressed=null, tint=null, look="color", turn=0;
   const buttons=new Map(), tints=new Map();
@@ -79,6 +79,14 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,own
     for(let k=shape.corners;k<count;k++) tint[4*k+3]=tint[4*(same.get(key(k))??0)+3];
     // What their own hair covers of an ear was filmed with that hair on it: there it is the plain ear.
     if(shape.hid) for(let k=0;k<count;k++) tint[4*k+3]*=1-Math.min(1,Math.max(0,(shape.hid[k]-.06)/.14));
+    // Nor is hair painted on the head behind it skin.
+    if(prints.hair && prints.head) {
+      const mean=(at,list)=>{const c=[0,0,0];for(const i of list) at(i).forEach((v,r)=>{c[r]+=v/list.length;});return c;}, every=Array.from({length:500},(_,i)=>Math.floor(i*g.hair.uvs.length/1000));
+      const at=toneAt(T,prints.head,shape.uvs,1024), colours=new Float32Array(3*count);
+      for(let k=0;k<count;k++) colours.set(at(k),3*k);
+      const joined=Uint32Array.from(shape.indices,k=>k<shape.corners ? k : same.get(key(k))??k), is=skinned(colours,mean(toneAt(T,prints.hair,g.hair.uvs),every),mean(toneAt(T,bitmap,g.uvs),[50,280,205,425]),joined);
+      for(let k=0;k<count;k++) tint[4*k+3]*=is[k<shape.corners ? k : same.get(key(k))??k];
+    }
     for(const [name,data,size] of [["position",Float32Array.from(shape.positions),3],["normal",shape.normals,3],["uv",shape.uvs,2],["color",tint,4]]) geometry.setAttribute(name,new T.BufferAttribute(data,size));
     geometry.setIndex(new T.BufferAttribute(shape.indices,1));
     const look=new T.MeshBasicMaterial({map:head.looks.color.map,vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),mesh=new T.Mesh(geometry,look);

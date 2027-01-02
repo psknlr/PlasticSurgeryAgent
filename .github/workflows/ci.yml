@@ -116,7 +116,7 @@ jobs:
       - name: Bangs, one hard lamp, blinks and an unseen crown in Chrome, with clean skin
         run: |
           python tools/face_video/render.py bangs --head hump --motion turn --seed 82 --seconds 9 --fps 12 --hair fringe --light hard --eyes --below 7 --away 520
-          node tools/face_video/browser_check.mjs --site dist --dir bangs --ways file,finest --hair --limit 200
+          node tools/face_video/browser_check.mjs --site dist --dir bangs --ways file,finest --hair --print --limit 200
           python tools/face_video/score_skin.py bangs/browser_file_skin.jpg bangs/browser_finest_skin.jpg --hair .05 --borders 24
           python tools/face_video/score.py bangs/truth.npz bangs/browser_file.json bangs/browser_finest.json --worst 1.0
           for way in file finest; do

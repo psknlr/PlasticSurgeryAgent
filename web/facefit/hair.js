@@ -624,6 +624,9 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
   // lies: the skull here is a guess, and where hair was seen, or goes on over a crown that no view saw, it is the skull
   // that has to give way (head.js), not the hair.
   let level=new Float32Array(n);
+  const sector=(x,z)=>Math.floor((Math.atan2(x,z-SKULL.centre[2])/Math.PI+1)*29.999), low=new Float32Array(60).fill(99);
+  for(let i=0;i<n;i++) {const s=sector(mesh.p[3*i],mesh.p[3*i+2]);if(mesh.p[3*i+1]<low[s]) low[s]=mesh.p[3*i+1];}
+  const foot=low.map((v,s)=>Math.min(v,low[(s+1)%60],low[(s+59)%60]));
   for(let i=0;i<n;i++) {
     const x=mesh.p[3*i],y=mesh.p[3*i+1],z=mesh.p[3*i+2], o=(k,grow)=>((k===0?x:k===1?y:z)-SKULL.centre[k])/(SKULL.radius[k]+grow);
     const off=Math.hypot(o(0,.5),o(1,.5),o(2,.5))-1, up=Math.min(1,(y-5.5)/1.5,(6.5-z)/1.5), deep=Math.hypot(o(0,THIN-.6),o(1,THIN-.6),o(2,THIN-.6))-1;
@@ -631,8 +634,8 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
     // Nor is skin that many views plainly show hair, however far off the guessed skull it is.
     const bare=looks[i]>.15 ? ease(.5,.25,hairy[i]/looks[i])*ease(2,5,looks[i]) : 0;
     level[i]=Math.min(Math.max(hair[i]-.5,bare>0 ? stands*(1-bare)-.4*bare : stands),sunk>0 ? -sunk : .5);
-    // Hair that hangs is open below: it ends in its strands, not in a lid.
-    if(y<-3.5) level[i]=Math.min(level[i],.5-1.2*ease(-3.5,-5.5,y)*ease(-.2,-.6,normal[3*i+1]));
+    // Hair that hangs is open below: it ends in its strands, not in a lid. A ledge with more hair under it is no end.
+    if(y<-3.5) level[i]=Math.min(level[i],.5-1.2*ease(-3.5,-5.5,y)*ease(-.2,-.6,normal[3*i+1])*ease(5,2.5,y-foot[sector(x,z)]));
   }
   for(let r=0;r<3;r++) {
     const next=level.slice();

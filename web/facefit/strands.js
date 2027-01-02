@@ -173,7 +173,7 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
     const a=(s+rnd())/many*total;let lo=0,hi=t.length/3;while(hi-lo>1) {const m=lo+hi>>1;if(area[m]<=a) lo=m;else hi=m;}
     let u=rnd(),v=rnd();if(u+v>1) {u=1-u;v=1-v;}
     const [i,j,k]=[t[3*lo],t[3*lo+1],t[3*lo+2]],seat=[0,1,2].map(c=>(1-u-v)*p[3*i+c]+u*p[3*j+c]+v*p[3*k+c]);
-    const deep=-.42*rnd()**1.4+.10,length=(.55+.45*rnd())*half,own=Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.283*rnd()),phase=6.3*rnd(),turn=6.3*rnd(),long=.5+.6*rnd(),parts=[],free=rnd(),loose=free<.06 ? .55*(.4+rnd()) : 0,hang=seat[1]<-4 ? 3.5*(long-.5)/.6 : 0;
+    const deep=-.42*rnd()**1.4+.10,length=(.55+.45*rnd())*half,own=Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.283*rnd()),phase=6.3*rnd(),turn=6.3*rnd(),long=.5+.6*rnd(),parts=[],free=rnd(),loose=free<.035 ? .75*(.3+rnd()) : 0,hang=seat[1]<-4 ? 3.5*(long-.5)/.6 : 0;
     for(const dir of [-1,1]) {
       let [x,y,z]=seat,past=0,under=deep;const list=[];
       for(let m=0;m<(dir<0 ? length+2 : length);m++) {

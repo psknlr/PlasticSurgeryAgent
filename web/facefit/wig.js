@@ -80,7 +80,7 @@ export function attachWig({T,$,g,bitmap,scene,hair,head,follows,reframe,draw,own
     for(const [name,data,size] of [["position",Float32Array.from(shape.positions),3],["normal",shape.normals,3],["uv",shape.uvs,2],["color",tint,4]]) geometry.setAttribute(name,new T.BufferAttribute(data,size));
     geometry.setIndex(new T.BufferAttribute(shape.indices,1));
     const look=new T.MeshBasicMaterial({map:head.looks.color.map,vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),mesh=new T.Mesh(geometry,look);
-    look.onBeforeCompile=head.looks.color.onBeforeCompile;
+    look.onBeforeCompile=head.looks.color.onBeforeCompile;look.customProgramCacheKey=head.looks.color.customProgramCacheKey;
     mesh.visible=false;mesh.renderOrder=-1;disposables.push(geometry,look);scene.add(mesh);follows(geometry);
     return mesh;
   }

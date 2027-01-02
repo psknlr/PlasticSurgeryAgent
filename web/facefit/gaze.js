@@ -1,4 +1,4 @@
-// The eyes in the preview. The film's picture of an eye is flat and keeps the light of one moment on it; an eye is wet and round, and its light moves as the
+// The light on eyes and skin in the preview. The film's picture of an eye is flat and keeps the light of one moment on it; an eye is wet and round, and its light moves as the
 // head does. Here each eye is found in the finished face: where its iris is and how wide, and where the lids end. The light the film left on the iris
 // is taken out, and the viewer puts a moving one in. Only the preview's look: neither the shape nor the file changes. Pure, on typed arrays.
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
@@ -156,4 +156,29 @@ export function gleam(T,eyes,unit) {
     shader.vertexShader=shader.vertexShader.replace("void main() {","varying vec3 vAt;\nvoid main() {\nvAt=position;");
     shader.fragmentShader=shader.fragmentShader.replace("void main() {",code+"\nvoid main() {").replace("#include <color_fragment>","#include <color_fragment>\ndiffuseColor.rgb=wet(wet(diffuseColor.rgb,eyes[0]),eyes[1]);");
   };
+}
+
+// Skin shines a little where it turns the light to the viewer: broadly, and in the small on what stands between the pores. `relief` holds its fine slopes.
+const skinLight=`
+uniform sampler2D relief; uniform float fine; varying vec3 vSkinN,vSkinP; varying vec2 vSkinUv;
+vec3 glow(vec3 c) {
+  vec3 n=normalize(vSkinN);
+  if(fine>0.) {
+    vec3 a=cross(dFdy(vSkinP),n),b=cross(n,dFdx(vSkinP));vec2 s=dFdx(vSkinUv),t=dFdy(vSkinUv);
+    vec3 x=a*s.x+b*t.x,y=a*s.y+b*t.y,m=texture2D(relief,vSkinUv).xyz*2.-1.;float d=max(dot(x,x),dot(y,y));
+    if(d>0.) n=normalize((x*m.x-y*m.y)*fine*inversesqrt(d)+n*m.z);
+  }
+  vec3 l=normalize(vec3(-.35,.75,.6));float nl=dot(n,l),h=max(0.,dot(n,normalize(l+normalize(-vSkinP)))),broad=pow(h,14.);
+  return c*(.92+.15*nl)+.10*clamp(nl,0.,1.)*(.25*broad+.75*broad*broad*broad*broad);
+}`;
+/** The light on skin: a hook for a material's onBeforeCompile, after the one it has. relief: a texture, or nothing. */
+export function glow(material,relief=null) {
+  const first=material.onBeforeCompile;
+  material.onBeforeCompile=(shader,renderer)=>{
+    first?.(shader,renderer);
+    Object.assign(shader.uniforms,{relief:{value:relief},fine:{value:relief ? 1 : 0}});
+    shader.vertexShader=shader.vertexShader.replace("void main() {","varying vec3 vSkinN,vSkinP; varying vec2 vSkinUv;\nvoid main() {\nvSkinN=normalMatrix*normal;vSkinP=(modelViewMatrix*vec4(position,1.)).xyz;vSkinUv=uv;");
+    shader.fragmentShader=shader.fragmentShader.replace("void main() {",skinLight+"\nvoid main() {").replace("#include <color_fragment>","#include <color_fragment>\ndiffuseColor.rgb=glow(diffuseColor.rgb);");
+  };
+  const key=relief ? "skin+relief" : "skin";material.customProgramCacheKey=()=>key+(first ? first.toString() : "");
 }

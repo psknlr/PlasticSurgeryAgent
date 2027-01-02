@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as T from "../../plasticraft/api/static/vendor/three/three.min.js";
 import {comb,hairOf} from "../../web/facefit/sheen.js";
-import {findEyes,gleam,still} from "../../web/facefit/gaze.js";
+import {findEyes,gleam,glow,still} from "../../web/facefit/gaze.js";
 
 // Hair round an upright post: a shell, and strands that run down it.
 function post() {
@@ -74,5 +74,8 @@ test("the film's light is taken off the iris and nothing else is touched",()=>{
 test("the eyes' light finds its places in the face's shader",()=>{
   const shader={uniforms:{},vertexShader:T.ShaderLib.basic.vertexShader,fragmentShader:T.ShaderLib.basic.fragmentShader};
   gleam(T,[],1)(shader);
+  const material={onBeforeCompile:gleam(T,[],1)},both={uniforms:{},vertexShader:T.ShaderLib.basic.vertexShader,fragmentShader:T.ShaderLib.basic.fragmentShader};
+  glow(material);material.onBeforeCompile(both);       // the skin's light first, then the eyes'
+  assert.ok(both.fragmentShader.indexOf("=glow(diffuseColor")>0 && both.fragmentShader.indexOf("=glow(diffuseColor")<both.fragmentShader.indexOf("=wet(wet("));
   assert.ok(shader.vertexShader.includes("vAt=position;") && shader.fragmentShader.includes("wet(wet(diffuseColor.rgb") && shader.uniforms.eyes.value.length===2);
 });

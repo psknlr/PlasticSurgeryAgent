@@ -3,7 +3,7 @@ import * as T from "../vendor/three/three.min.js";
 import { parseTwinGlb } from "../js/twin_evidence.js?v=front1";
 import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=front1";
 import { hairOf } from "./sheen.js?v=front1";
-import { findEyes, gleam, still } from "./gaze.js?v=front1";
+import { findEyes, gleam, glow, still } from "./gaze.js?v=front1";
 
 const active = new WeakMap();
 const SEAT = 58;                                       // centimetres from the eye to the head
@@ -20,7 +20,7 @@ const views = {
   lips: ["口唇", 0, 0, 2.56, [61, 291]],
 };
 const modes = {
-  color: ["融合原色", "直接查看融合贴图。拍摄时的光影和色差可能保留在纹理中。"],
+  color: ["融合原色", "照片融合的颜色，预览时加上随视角移动的柔光。拍摄时的光影和色差可能保留在纹理中。"],
   clay: ["素模", "关闭贴图，通过模拟光照检查推断的表面起伏。皮肤细纹由转头时的明暗变化推得，仅供观看。"],
   coverage: ["纹理来源", "颜色覆盖仅表示顶点附近是否有照片取样，不能证明几何精度。蓝色为视频测得形状的耳朵和颈部，灰色为估计的通用头颈。"],
 };
@@ -434,6 +434,7 @@ export async function showModel(element, glb, stats = {}) {
           s.fragmentShader = s.fragmentShader.replace("void main() {", "uniform float worn; uniform vec2 ends; varying vec2 vEnd;\nvoid main() {\nif(worn*vEnd.x>.5) discard;");
           if (fades) s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a*=smoothstep(ends.x,ends.y,vEnd.y);");
         };
+        if (fades) glow(one);
       }
       // Blue where the video placed it, grey where it is a guess.
       const found = new T.Color(0x3f7fc4), guess = new T.Color(0x9aa5a2), mixed = new T.Color(), sure = new Float32Array(h.positions.length);
@@ -465,12 +466,14 @@ export async function showModel(element, glb, stats = {}) {
       materials.color.map = dressed;
     }
     const ownHair = (on) => { materials.color.map = on && dressed || texture; worn.value = on ? 1 : 0; };
+    let relief = null;
     if (reliefBitmap) {                                  // slopes finer than the mesh, for the plain model under its light
-      const relief = new T.Texture(reliefBitmap);
+      relief = new T.Texture(reliefBitmap);
       owned.push(relief);
       Object.assign(relief, { flipY: false, anisotropy: texture.anisotropy, needsUpdate: true });
       Object.assign(materials.clay, { normalMap: relief, normalScale: new T.Vector2(1, -1) });
     }
+    glow(materials.color, relief);
     const scene = new T.Scene(), face = new T.Mesh(geometry, materials.color);
     const key = new T.DirectionalLight(0xfffaf5, 2.25);
     const rim = new T.DirectionalLight(0xe3f2ff, 1.4);

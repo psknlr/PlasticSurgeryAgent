@@ -2,8 +2,10 @@
 import * as T from "../vendor/three/three.min.js";
 import { parseTwinGlb } from "../js/twin_evidence.js?v=front1";
 import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=front1";
+import { hairOf } from "./sheen.js?v=front1";
 
 const active = new WeakMap();
+const SEAT = 58;                                       // centimetres from the eye to the head
 const views = {
   right45: ["右斜面", -45, 0, 1],
   front: ["正面", 0, 0, 1],
@@ -127,31 +129,6 @@ const template = `
     <div class="limits"><div id="facts"></div>面部表面由照片和模板拟合，未经尺寸标定，不能用于测量或手术规划。</div>
   </aside>
 </div>`;
-
-// Hairs as lines a pixel wide, over the shell: in their own colours, plain, or by whether a view saw them.
-function strandsOf({ positions, colors, indices, observed }, owned) {
-  const shape = new T.BufferGeometry(), n = positions.length / 3, plain = colors.slice(), sure = colors.slice();
-  const yes = new T.Color(0x087f76), no = new T.Color(0xe4a24f), clay = new T.Color(0xa08c7a);
-  let mean = 0;
-  for (let i = 0; i < n; i++) mean += colors[4 * i] + colors[4 * i + 1] + colors[4 * i + 2];
-  mean /= n;
-  for (let i = 0; i < n; i++) {
-    const light = Math.max(.45, Math.min(1.5, .35 + .65 * (colors[4 * i] + colors[4 * i + 1] + colors[4 * i + 2]) / mean));
-    [clay.r, clay.g, clay.b].forEach((v, k) => { plain[4 * i + k] = v * light; });
-    (observed[i] ? yes : no).toArray(sure, 4 * i);
-  }
-  const looks = Object.fromEntries(Object.entries({ color: colors, clay: plain, coverage: sure }).map(([k, v]) => [k, new T.BufferAttribute(v, 4)]));
-  shape.setAttribute("position", new T.BufferAttribute(positions, 3));
-  shape.setAttribute("color", looks.color);
-  shape.setIndex(new T.BufferAttribute(indices, 1));
-  const ink = new T.LineBasicMaterial({ vertexColors: true, transparent: true, alphaTest: .06 });
-  // A line cannot be offset as a surface can: it is drawn a hair's breadth nearer, or the shell it lies on would cut it to pieces.
-  ink.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\ngl_Position.z-=.0012*gl_Position.w;"); };
-  owned.push(shape, ink);
-  const lines = new T.LineSegments(shape, ink);
-  lines.renderOrder = 1;
-  return { lines, show: (id) => shape.setAttribute("color", looks[id]) };
-}
 
 function controlsFor(root, group, choices, callback) {
   const buttons = new Map();
@@ -389,34 +366,17 @@ export async function showModel(element, glb, stats = {}) {
     const face0 = geometry.boundingSphere.clone(), whole = face0.clone();
     let hair = null;
     if (g.hair) {
-      const h = g.hair, shape = new T.BufferGeometry(), paint = new T.Texture(hairBitmap);
-      owned.push(shape, paint);
+      const paint = new T.Texture(hairBitmap);
+      owned.push(paint);
       Object.assign(paint, { colorSpace: T.SRGBColorSpace, flipY: false, anisotropy: texture.anisotropy, needsUpdate: true });
-      shape.setAttribute("position", new T.BufferAttribute(h.positions, 3));
-      shape.setAttribute("normal", new T.BufferAttribute(h.normals, 3));
-      shape.setAttribute("uv", new T.BufferAttribute(h.uvs, 2));
-      shape.setIndex(new T.BufferAttribute(h.indices, 1));
-      const tint = new Float32Array(h.positions.length);
-      h.observed.forEach((value, i) => (value === 1 ? yes : no).toArray(tint, 3 * i));
-      shape.setAttribute("color", new T.BufferAttribute(tint, 3));
-      const looks = {
-        color: new T.MeshBasicMaterial({ map: paint, side: T.DoubleSide }),
-        clay: new T.MeshStandardMaterial({ color: 0xa08c7a, roughness: .9, side: T.DoubleSide }),
-        coverage: new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
-      };
-      // Where hair and scalp all but touch, the hair is in front.
-      for (const look of Object.values(looks)) Object.assign(look, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -8 });
-      owned.push(...Object.values(looks));
-      hair = { mesh: new T.Mesh(shape, looks.color), looks };
-      shape.computeBoundingSphere();
-      whole.union(shape.boundingSphere);
-      if (g.strands) hair.strands = strandsOf(g.strands, owned);
-      if (hair.strands) hair.mesh.add(hair.strands.lines);
+      hair = hairOf(T, g.hair, g.strands, paint, unit, owned);
+      whole.union(hair.mesh.geometry.boundingSphere);
     }
     // What moves with the face's edge when the face is reshaped: the head, and the one a style is tried on.
     const followers = new Map();
     const follows = (shape) => followers.set(shape, { points: shape.attributes.position, move: carrier(g.positions, shape.attributes.position.array, unit) });
     let head = null;
+    const worn = { value: hair ? 1 : 0 };                // whether their own hair is on
     if (g.head) {
       const h = g.head, shape = new T.BufferGeometry(), grain = new T.Texture(grainBitmap);
       owned.push(shape, grain);
@@ -438,6 +398,15 @@ export async function showModel(element, glb, stats = {}) {
         looks.color = new T.MeshBasicMaterial({ map: skin });
       }
       owned.push(...Object.values(looks));
+      // What the film shows under hair is left out while that hair is on: an ear then ends where its hair begins.
+      if (h.hid) {
+        shape.setAttribute("hid", new T.BufferAttribute(h.hid, 1));
+        for (const one of Object.values(looks)) one.onBeforeCompile = (s) => {
+          s.uniforms.worn = worn;
+          s.vertexShader = s.vertexShader.replace("void main() {", "attribute float hid; varying float vHid;\nvoid main() {\nvHid=hid;");
+          s.fragmentShader = s.fragmentShader.replace("void main() {", "uniform float worn; varying float vHid;\nvoid main() {\nif(worn*vHid>.5) discard;");
+        };
+      }
       // Blue where the video placed it, grey where it is a guess.
       const found = new T.Color(0x3f7fc4), guess = new T.Color(0x9aa5a2), mixed = new T.Color(), sure = new Float32Array(h.positions.length);
       for (let i = 0; i < sure.length / 3; i++) mixed.lerpColors(guess, found, h.observed?.[i] || 0).toArray(sure, 3 * i);
@@ -465,7 +434,7 @@ export async function showModel(element, glb, stats = {}) {
       Object.assign(dressed, { colorSpace: T.SRGBColorSpace, flipY: false, anisotropy: texture.anisotropy, needsUpdate: true });
       materials.color.map = dressed;
     }
-    const ownHair = (on) => { materials.color.map = on && dressed || texture; };
+    const ownHair = (on) => { materials.color.map = on && dressed || texture; worn.value = on ? 1 : 0; };
     if (reliefBitmap) {                                  // slopes finer than the mesh, for the plain model under its light
       const relief = new T.Texture(reliefBitmap);
       owned.push(relief);
@@ -479,7 +448,14 @@ export async function showModel(element, glb, stats = {}) {
     if (hair) scene.add(hair.mesh);
     if (head) scene.add(head.mesh);
     scene.add(face, key, rim, new T.HemisphereLight(0xfffaf5, 0xcadcf9, 1.02));
-    const camera = new T.OrthographicCamera(-1, 1, 1, -1, .01 * radius, 12 * radius);
+    // Seen from where one person looks at another: nearer parts are larger, as in the film. What lies at the target keeps its size when the
+    // view is zoomed, so the lens changes and not the place.
+    const camera = new T.OrthographicCamera(-1, 1, 1, -1), eye = () => Math.max(SEAT * unit, 1.9 * radius);
+    camera.updateProjectionMatrix = () => {
+      const far = eye(), near = Math.max(.04 * far, far - 2.3 * radius), k = near / far / camera.zoom;
+      camera.projectionMatrix.makePerspective(k * camera.left, k * camera.right, k * camera.top, k * camera.bottom, near, far + 2.3 * radius, camera.coordinateSystem);
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    };
     controls = new T.OrbitControls(camera, canvas);
     Object.assign(controls, {
       enablePan: false, rotateSpeed: .54, zoomSpeed: .86, minZoom: .65, maxZoom: 5 * radius / face0.radius,
@@ -495,8 +471,9 @@ export async function showModel(element, glb, stats = {}) {
     function resize() {
       const w = canvas.clientWidth, h = canvas.clientHeight;
       if (disposed || !w || !h) return;
-      const u = 1.05 * radius / Math.min(w, h - Math.min(86, .29 * h));
+      const u = 1.05 * radius / Math.sqrt(1 - (radius / eye()) ** 2) / Math.min(w, h - Math.min(86, .29 * h));
       renderer.setSize(w, h, false);
+      hair?.resize(canvas.width, canvas.height);
       camera.left = -(camera.right = w * u);
       camera.bottom = -(camera.top = h * u);
       camera.updateProjectionMatrix();
@@ -517,7 +494,7 @@ export async function showModel(element, glb, stats = {}) {
       draw();
     }
     function orbit(az, el) {
-      camera.position.setFromSphericalCoords(5 * radius, Math.PI / 2 - el, az).add(controls.target);
+      camera.position.setFromSphericalCoords(eye(), Math.PI / 2 - el, az).add(controls.target);
       controls.update();
       draw();
     }
@@ -538,7 +515,7 @@ export async function showModel(element, glb, stats = {}) {
       look = id; edge();
       face.material = materials[id];
       if (head) { head.show(id); head.mesh.material = head.looks[id]; }
-      if (hair) { hair.mesh.material = hair.looks[id]; hair.strands?.show(id); }
+      if (hair) { hair.show(id); }
       wig?.mode(id);
       $("#legend").hidden = id !== "coverage";
       $("#light").hidden = id !== "clay";
@@ -577,7 +554,6 @@ export async function showModel(element, glb, stats = {}) {
       const round = !alone && !!(hair || head || sphere);
       Object.assign(controls, { maxZoom: 5 * radius / face0.radius,
         minAzimuthAngle: round ? -Infinity : -Math.PI / 2, maxAzimuthAngle: round ? Infinity : Math.PI / 2 });
-      camera.near = .01 * radius; camera.far = 12 * radius;
       $('[data-view="back"]')?.toggleAttribute("hidden", !round);
       resize();
       select(!round && seen === "back" ? "front" : seen);

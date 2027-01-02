@@ -69,13 +69,13 @@ export function parseTwinGlb(buf) {
     const p = third.primitives[0], a = p.attributes, m = json.materials[p.material], tile = third.extras?.tile, own = m.pbrMetallicRoughness.baseColorTexture;
     const head = { positions: read(a.POSITION, 3), normals: read(a.NORMAL, 3), uvs: read(a.TEXCOORD_0, 2), colors: read(a._TONE ?? a.COLOR_0, 3),
       indices: read(p.indices), albedo: image(tile === undefined ? own : { index: tile }), map: tile === undefined ? null : image(own), corners: third.extras?.corners, grain: third.extras?.grain,
-      observed: read(a._OBSERVED), measured: third.extras?.measured || null };
+      observed: read(a._OBSERVED), hid: read(a._HID), measured: third.extras?.measured || null };
     const count = head.positions.length / 3;
     if (!count || head.uvs?.length !== 2 * count || head.normals?.length !== 3 * count || head.colors?.length !== 3 * count ||
         !head.indices?.length || head.indices.length % 3 || head.indices.some((v) => v >= count) || !head.albedo || !(head.grain > 0) ||
         tile !== undefined && !(head.map && head.corners > 0 && head.corners <= count) ||
         ![head.positions, head.normals, head.uvs, head.colors].every((v) => v.every(Number.isFinite)) ||
-        head.observed && (head.observed.length !== count || !head.observed.every((v) => v >= 0 && v <= 1)))
+        ![head.observed, head.hid].every((o) => !o || o.length === count && o.every((v) => v >= 0 && v <= 1)))
       throw new Error("Invalid head geometry");
     mesh.head = head;
   }

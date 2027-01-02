@@ -9,7 +9,7 @@ import {lookedAt,lookOf} from "./relief.js?v=front1";
 import {growHair,hairless,plainSkin} from "./hair.js?v=front1";
 import {hairline} from "./hairline.js?v=front1";
 import {wholeHead} from "./head.js?v=front1";
-import {measureSides,colourSides} from "./sides.js?v=front1";
+import {measureSides,colourSides,underHair} from "./sides.js?v=front1";
 import {paintSkin} from "./side_skin.js?v=front1";
 import {unpack} from "./compact.js?v=front1";
 
@@ -105,7 +105,7 @@ export async function reconstruct({model,weights,frames,beyond=[],usePrior,prior
   const surface={positions:flat(dense.positions),uvs:flat(dense.uvs),triangles:flat(dense.triangles)};let film=null;
   if(hair) try {film=hairline(hair,beside,surface,texture);} catch { /* The edge of the hair stays as it is drawn. */ }
   try {head=wholeHead({model:model.positions.flat(),positions:flat(dense.positions),uvs:dense.uvs.slice(0,468).flat(),
-    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside),film});} catch {head=null;}
+    triangles:Uint32Array.from(dense.triangles.flat()),texture,hair,measure:measureSides(beside,!!hair,kernel),colour:colourSides(beside),paint:paintSkin(beside),film,hide:underHair(beside)});} catch {head=null;}
   // The face's picture stays clean, for other hair or none. Under their own, the forehead is shown as it was filmed: a second picture.
   let dressed=null;
   if(film) try {dressed={...texture,pixels:texture.pixels.slice()};if(!film(dressed,surface)) dressed=null;} catch {dressed=null;}

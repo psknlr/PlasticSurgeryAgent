@@ -19,6 +19,7 @@ import subprocess
 import cv2
 import numba as nb
 import numpy as np
+from scipy.spatial import cKDTree
 
 import render as base
 import hair as strands
@@ -317,9 +318,12 @@ def bunches(P, each, seed):
 
 def setup(a, W, H, focal):
     V, F, uv, tip = base.load_head(a.head, a.parts)
+    plain, N0 = V - tip, base.normals(V, F)                 # where brows, eyes and hair are laid out, before the head becomes another person's
+    other = np.load(Path(__file__).with_name("people.npz"))[a.people].astype(float) if a.people else np.zeros_like(V)
+    grown, tip0, V, tip = V, tip, V + other, tip + other[np.linalg.norm(plain, axis=1).argmin()]
     N = base.normals(V, F)
     rng = np.random.default_rng(a.seed + 999)
-    tone = np.array(base.TONE[a.head], np.float32)
+    tone = np.array([float(v) for v in a.tone.split(",")] if a.tone else base.TONE[a.head], np.float32)
     tex = lambda name: cv2.imread(str(base.HEAD / name)).astype(np.float32) / 255
     up = lambda im, n: np.ascontiguousarray(cv2.resize(im, (n, n), interpolation=cv2.INTER_CUBIC))
     colour = up(np.clip(isp.srgb_to_linear(tex("Map-COL.jpg") * tone), 0, 1).astype(np.float32), 4096)
@@ -334,14 +338,24 @@ def setup(a, W, H, focal):
     d1, d2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
     det = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
     det = np.where(abs(det) < 1e-12, 1e-12, det)[:, None]
-    S.update(a=a, W=W, H=H, V=V, F=F, uv=uv, tip=tip, N=N, tone=tone, Tu=(e1 * d2[:, 1:] - e2 * d1[:, 1:]) / det, Tv=(e2 * d1[:, :1] - e1 * d2[:, :1]) / det,
+    S.update(a=a, plain=plain.astype(np.float32), W=W, H=H, V=V, F=F, uv=uv, tip=tip, N=N, tone=tone, Tu=(e1 * d2[:, 1:] - e2 * d1[:, 1:]) / det, Tv=(e2 * d1[:, :1] - e1 * d2[:, :1]) / det,
              colour=colour, bump=up(tex("Infinite-Level_02_Tangent_SmoothUV.jpg")[..., ::-1] * 2 - 1, 2048), spec=up(tex("Map-SPEC.jpg")[..., :1], 2048).reshape(2048, 2048, 1),
              fine=fine, tones=tones, relief=m["relief"], wall=room(rng, W, H, a.clutter, a.light == "window"), cam=Camera(W, H, focal, W / 2 + 8, H / 2 - 14), rig=rig(a.light),
              maps=isp.distort_maps(W, H, focal, W / 2 + 8, H / 2 - 14, a.k1), noise=np.random.default_rng(a.seed).normal(0, 1, (H + 512, W + 512, 3)).astype(np.float32), hair=None)
     if a.hair:
-        P = strands.grow(a.hair, V, F, N, tip, a.seed)
-        S["base"] = P
+        P = strands.grow(a.hair, grown, F, N0, tip0, a.seed)
         q, shade = bunches(P, 3, a.seed)
+        if a.people:                                          # the hair goes with the head it grew on
+            tree = cKDTree(grown)
+            def carried(x):
+                out = x.reshape(-1, 3).astype(np.float32)
+                for part in np.array_split(np.arange(len(out)), len(out) // 300000 + 1):
+                    d, i = tree.query(out[part], k=12, workers=-1)
+                    w = np.exp(-(d / (6 + d[:, :1])) ** 2)
+                    out[part] += ((w / w.sum(1, keepdims=True))[..., None] * other[i]).sum(1)
+                return out.reshape(x.shape)
+            P, q = carried(P), carried(q)
+        S["base"] = P
         colour = np.array(strands.STYLES[a.hair]["color"], float) if not a.dye else np.array([float(v) for v in a.dye.split(",")])
         S["hair"] = q, shade, colour
 
@@ -361,7 +375,8 @@ def frame(job):
     C = -R.T @ t
     here, big, small, albedo, gloss = surface(xs, ys, tri, bu, bv, depth, F, V, s["N"], s["Tu"], s["Tv"], s["uv"], s["colour"], s["bump"], s["spec"],
                                               *s["fine"], *s["tones"], 1 / cam.f, C)
-    d = here - s["tip"]
+    u, v, f = bu[ys, xs][:, None], bv[ys, xs][:, None], F[tri[ys, xs]]
+    d = (1 - u - v) * s["plain"][f[:, 0]] + u * s["plain"][f[:, 1]] + v * s["plain"][f[:, 2]]
     if a.brows != "scan":
         on = np.flatnonzero((np.abs(d[:, 0]) < 66) & (d[:, 1] > 26) & (d[:, 1] < 70) & (d[:, 2] > -60))
         albedo[on] = base.thin_brows(albedo[on], d[on], a.brows, s["tone"])
@@ -447,6 +462,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("out", type=Path)
     p.add_argument("--head", choices=base.VARIANTS, default="original")
+    p.add_argument("--people", choices=("asian_f", "asian_m", "african_m", "african_f", "european_f", "european_old"), help="another person's head and face: people.npz")
+    p.add_argument("--tone", help="the skin's colour as blue,green,red times the scan's")
     p.add_argument("--parts", choices=base.PARTS, default="scan")
     p.add_argument("--motion", choices=("turn", "orbit"), default="turn")
     p.add_argument("--seed", type=int, default=1)

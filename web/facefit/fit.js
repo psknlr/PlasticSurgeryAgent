@@ -75,7 +75,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
     // hair's marks; corners past `corners` are doubles at the picture's seams.
     const {map,corners}=head, tones=map ? Float32Array.from({length:head.positions.length},(_,i)=>head.colors[i]??0) : head.colors;
     more.meshes.push({name:"head",extras:{grain:head.grain.span,measured:{left,right,neck},...map && {corners,tile:k}},primitives:[{attributes:{POSITION:place(head.positions),NORMAL:add(head.normals,3),
-      TEXCOORD_0:add(map ? head.places : head.uvs,2),[map ? "_TONE" : "COLOR_0"]:add(tones,3),_OBSERVED:add(head.seen,1)},indices:add(head.triangles,1,true),material:k}]});
+      TEXCOORD_0:add(map ? head.places : head.uvs,2),[map ? "_TONE" : "COLOR_0"]:add(tones,3),_OBSERVED:add(head.seen,1),...head.hid && {_HID:add(head.hid,1)}},indices:add(head.triangles,1,true),material:k}]});
     more.materials.push({pbrMetallicRoughness:{baseColorTexture:{index:map ? k+1 : k},metallicFactor:0,roughnessFactor:.8}});
     more.textures.push({source:k,sampler:0});more.images.push({mimeType:"image/jpeg",bufferView:put(head.grain.image)});
     if(map) {more.textures.push({source:k+1});more.images.push({mimeType:"image/jpeg",bufferView:put(map.image)});}
@@ -109,7 +109,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
       synthetic:!!stats.synthetic,shapePrior:stats.synthetic||stats.usedPrior?"plasticraft.synthetic-shape.v1":null,
       simulationIncluded:false,...!stats.synthetic && {learned:!!stats.learned,compiled:!!stats.compiled},
       ...hair && {hair:"Volume inside the hair's outlines, painted from the views. _OBSERVED=0 was seen by no view and is a guess."},
-      ...head && {head:"A plain head bent to meet the face, painted with the skin the views show. _OBSERVED says how surely the views placed a corner of the ears or the neck, 0 to 1; 0 is an estimate, as the skull always is."},
+      ...head && {head:"A plain head bent to meet the face, painted with the skin the views show. _OBSERVED says how surely the views placed a corner of the ears or the neck, 0 to 1; 0 is an estimate, as the skull always is. _HID: how much of it the hair covers."},
       ...count && {strands:"Drawn along the directions in which the views show the hair to run, in its colours. No strand is a particular hair."},
       ...relief && {relief:"Skin slopes finer than the mesh, from how the light on each place changed as the head turned. An appearance, not a measured shape."},
       appearance:"_OBSERVED=1 means sampled colour, never measured shape.",purpose:"Visual preview only. Not for clinical measurements."},

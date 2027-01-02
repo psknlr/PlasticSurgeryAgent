@@ -199,7 +199,7 @@ function winding(film,trust,width,height) {
     for(let b=0;b<B;b++) for(let a=0;a<B;a++) {const o=(y+b)*width+x+a,gx=light(o+1)-light(o-1),gy=light(o+width)-light(o-width);xx+=gx*gx;xy+=gx*gy;yy+=gy*gy;}
     const all=xx+yy;if(all<1e-4) continue;s+=Math.hypot(xx-yy,2*xy)/all;m++;
   }
-  return m>40 ? ease(.50,.38,s/m) : 0;
+  return m>40 ? ease(.405,.365,s/m) : 0;             // coils give .35 to .37; short, near-black straight hair .39 and up
 }
 
 // Curls have no direction to draw: a piece of the filmed ones is laid side by side with its mirror image, twice over at two sizes of step, so that it

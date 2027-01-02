@@ -158,21 +158,40 @@ test("matching along eight ways with two rows in hand gives, bit for bit, what w
   }
 });
 
-test("an ear half under hair: from the front its lobe says how far it stands out and how low it ends",async()=>{
-  const {flare}=await import("../../web/facefit/sides.js");
-  // The guessed ear, a flat oval beside the head at x 7 to 8; in the pictures it reaches .8 further and .6 lower, and hair is all round it and over its top.
-  const now=[];for(let a=0;a<40;a++) for(let r=0;r<=8;r++) now.push(7.5+.5*r/8*Math.cos(a*Math.PI/20),1+3*r/8*Math.sin(a*Math.PI/20),-5.6);
-  const W=400,H=400,F=600,far=60, mid=[7.5,1,-5.6], views=[-9,-6,-3,0,3,6,9,12].map(yaw=>{
-    const a=yaw*Math.PI/180,right=[Math.cos(a),0,-Math.sin(a)],view=[Math.sin(a),0,Math.cos(a)],mask=new Uint8Array(W*H).fill(255);
+// A plate for a head, and an oval ear beside it at x 7 to 9 whose upper half is under hair. In the pictures the ear sits elsewhere than was guessed.
+function besideAPlate({out=0,up=0}={}) {
+  const now=[],T=[],turns=40,rings=8;
+  for(let a=0;a<turns;a++) for(let r=0;r<=rings;r++) now.push(8+r/rings*Math.cos(a*Math.PI/20),1+3*r/rings*Math.sin(a*Math.PI/20),-5.6);
+  for(let a=0;a<turns;a++) for(let r=0;r<rings;r++) {const i=a*(rings+1)+r,j=(a+1)%turns*(rings+1)+r;T.push(i,i+1,j,i+1,j+1,j);}
+  const solid={p:Float32Array.from([-7,-9,-5.6, 7,-9,-5.6, 7,12,-5.6, -7,12,-5.6]),t:Uint32Array.from([0,1,2,0,2,3])};
+  const W=400,H=400,F=600,far=60,views=[-9,-6,-3,0,3,6,9,12,15,18].map(yaw=>{
+    const a=yaw*Math.PI/180,right=[Math.cos(a),0,-Math.sin(a)],view=[Math.sin(a),0,Math.cos(a)],mask=new Uint8Array(W*H),data=new Uint8ClampedArray(4*W*H);
     for(let y=0;y<H;y++) for(let x=0;x<W;x++) {
       const d=far+5.6*view[2]-7.5*view[0],X=((x+.5-W/2)/F*d+5.6*right[2])/right[0],Y=(H/2-y-.5)/F*d;
-      if(Math.abs(X)<7 && Y>-9 || X>0 && Y<2 && ((X-7.5)/1.3)**2+((Y-.7)/3.3)**2<1) mask[y*W+x]=0;
+      const skin=Math.abs(X)<7 && Y>-9 && Y<12 || Y<1 && (X-8-out)**2+((Y-1-up)/3)**2<1;
+      data.set(skin ? [196,150,128,255] : [40,34,30,255],4*(y*W+x));mask[y*W+x]=skin ? 0 : 255;
     }
-    return {yaw,pitch:0,cam:{f:F,right,up:[0,1,0],view,tx:0,ty:0,d:far,frame:{width:W,height:H}},picture:{width:W,height:H,x0:0,y0:0,scale:1},mask};
+    return {yaw,pitch:0,cam:{f:F,right,up:[0,1,0],view,tx:0,ty:0,d:far,frame:{width:W,height:H}},picture:{data,width:W,height:H,x0:0,y0:0,scale:1},mask};
   });
-  const [out,down]=flare(views,{now,e:now,mid,side:0},()=>1,1);
-  assert.ok(Math.abs(out-.8)<.35,`${out} cm out`);assert.ok(Math.abs(down-.6)<.3,`${down} cm down`);
-  assert.deepEqual(flare(views.map(v=>({...v,mask:new Uint8Array(W*H).fill(255)})),{now,e:now,mid,side:0},()=>1,1),[0,0]);   // all hair: nothing to say
+  return {views,ear:{now,T,mid:[8,1,-5.6],side:0},solid};
+}
+test("an ear half under hair is set where the skin seen of it lies",async()=>{
+  const {seated}=await import("../../web/facefit/sides.js"),{views,ear,solid}=besideAPlate({out:.5,up:-.6}),to=seated(views,ear,solid,1);
+  const mean=(p,k)=>p.reduce((s,v,i)=>i%3===k ? s+v : s,0)/(p.length/3);
+  const x=mean(to,0)-mean(ear.now,0),y=mean(to,1)-mean(ear.now,1);
+  assert.ok(Math.abs(x-.5)<.3,`${x} cm out`);assert.ok(Math.abs(y+.6)<.45,`${y} cm up`);
+  const still=besideAPlate(),same=seated(still.views,still.ear,still.solid,1);
+  assert.ok(Math.abs(mean(same,0)-mean(still.ear.now,0))<.25 && Math.abs(mean(same,1)-mean(still.ear.now,1))<.35);
+  // All hair: nothing to say.
+  assert.equal(seated(views.map(v=>({...v,mask:new Uint8Array(v.mask.length).fill(255)})),ear,solid,1),null);
+});
+test("what of an ear the film shows under hair is known corner by corner",async()=>{
+  const {underHair}=await import("../../web/facefit/sides.js"),{views,ear,solid}=besideAPlate();
+  const first=4,positions=Float32Array.from([...solid.p,...ear.now]),all=Uint32Array.from([...solid.t,...ear.T.map(i=>i+first)]),normals=new Float32Array(positions.length);for(let i=2;i<normals.length;i+=3) normals[i]=1;
+  const plate={positions:solid.p.map((v,k)=>k%3===2 ? v+.01 : v),triangles:solid.t},hid=underHair(views)({positions,normals,all,first},plate,1);
+  let over=[0,0],under=[0,0];for(let i=first;i<hid.length;i++) {const y=positions[3*i+1];if(y>2) {over[0]+=hid[i];over[1]++;}else if(y<0) {under[0]+=hid[i];under[1]++;}}
+  assert.ok(over[0]/over[1]>.85,String(over[0]/over[1]));assert.ok(under[0]/under[1]<.15,String(under[0]/under[1]));
+  assert.ok(hid.subarray(0,first).every(v=>v===0));assert.ok(underHair([])({positions,normals,all,first},plate,1).every(v=>v===0));
 });
 
 test("the skin's grain has a width at every size of the face's picture, or the finished head could not be opened",async()=>{

@@ -166,6 +166,9 @@ test("the file carries hair as a second mesh in the face's units, and reads back
   assert.deepEqual([worn.dressed.size,worn.albedo.size,worn.relief.size,all.dressed],[long.length,jpg.length,3,null]);
   assert.equal(all.relief.type,"image/jpeg");assert.equal(all.head.grain,1);assert.ok(!g.relief && !g.strands);
   assert.equal(all.head.map,null);
+  // How much of an ear the hair covers goes along, for a page that shows that hair.
+  const half=parseTwinGlb(await encodeFace(mesh,texture,{},hair,{...head,hid:Float32Array.of(0,.5,1)},null).arrayBuffer());
+  assert.deepEqual([Array.from(half.head.hid),all.head.hid],[[0,.5,1],null]);
   // A head painted from the views: its own picture, and beside it the tones and the grain of one without the hair's marks.
   const four=a=>Float32Array.from([...a,...a.subarray(0,a.length/3)]), skin=new Uint8Array([255,216,1,255,217]);
   const painted=parseTwinGlb(await encodeFace(mesh,texture,{},hair,{...head,colors:new Float32Array(9).fill(.5),positions:four(head.positions),normals:four(head.normals),seen:four(head.seen),places:new Float32Array(8).fill(.25),corners:3,map:{image:skin}}).arrayBuffer()).head;

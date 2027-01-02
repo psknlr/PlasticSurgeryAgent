@@ -413,48 +413,10 @@ function hug(views,{now,T,e,mid,B,u,high,held,lost=false}) {
   return {share,hidden,top};
 }
 
-/** How much further out (below 0: less far) than `now` an ear half under hair shows from the front, and how much lower its lobe ends, [out, down] in centimetres: in each picture
- * from about the front, row by row, the skin beside the face ends where the hair behind the ear begins. Hair may also hang before an ear, so the larger
- * answers count. */
-export function flare(views,{now,e,mid,side},high,u) {
-  const BINS=7, said=Array.from({length:BINS},()=>[]), lows=[], at=[0,0,0], n=now.length/3;
-  for(const v of views) {
-    const show=side ? -v.yaw : v.yaw;if(!(show>-12 && show<40) || Math.abs(v.pitch)>16) continue;
-    const {picture:{width:w,height:h},mask}=v,c=lens(v), cos=Math.cos(show*Math.PI/180), far=new Map(), near=new Map(), foot=new Map();
-    let sum=0,depth=0;for(let a=0;a<n;a+=5) {place(c,now[3*a],now[3*a+1],now[3*a+2],at);sum+=at[0];depth+=at[2];}
-    place(c,0,mid[1],mid[2],at);const o=Math.sign(sum/Math.ceil(n/5)-at[0]), cm=c.g*u/(depth/Math.ceil(n/5));
-    for(let a=0;a<n;a++) {
-      place(c,now[3*a],now[3*a+1],now[3*a+2],at);const y=Math.round(at[1]),x=o*at[0];
-      if(!near.has(y) || x<near.get(y)) near.set(y,x);
-      if(high(a)>.3) {const X=Math.round(x);if(!(foot.get(X)>at[1])) foot.set(X,at[1]);const was=far.get(y);if(!was || x>was[0]) far.set(y,[x,(e[3*a+1]-mid[1])/u]);}
-    }
-    for(const [y,[x,up]] of far) {
-      const bin=Math.floor((up+3)/6*BINS);if(y<2||y>=h-2||bin<0||bin>=BINS) continue;
-      const on=x=>{const q=Math.round(o*x);return q<2||q>=w-2 ? -1 : mask[y*w+q];};
-      let t=near.get(y)+.15*cm;const most=x+2.6*cm;if(!(on(t)>=0 && on(t)<90)) continue;
-      while(t<most && on(t)>=0 && on(t)<128) t+=.5;
-      if(t>=most || on(t)<0 || Math.min(on(t+1),on(t+2),on(t+3))<140) continue;
-      said[bin].push((t-.5-x)/cm/cos);
-    }
-    // Down from the outer half of the lobe, clear of the jaw.
-    const end=Math.max(...foot.values());
-    for(const [x,y] of foot) {
-      if(y<end-.8*cm) continue;const row=Math.round(y-.5*cm),X=Math.round(o*x);if(!near.has(row) || !far.has(row) || x<.5*(near.get(row)+far.get(row)[0]) || X<2||X>=w-2||row<2) continue;
-      let t=row;if(!(mask[t*w+X]<90)) continue;const most=Math.min(h-4,y+2.6*cm);while(t<most && mask[t*w+X]<128) t++;
-      if(t<most && Math.min(mask[(t+1)*w+X],mask[(t+2)*w+X])>140) lows.push((t-.5-y)/cm);
-    }
-  }
-  // Higher up the hair lies over the ear's rim: the lobe and what is next to it say most.
-  const rest=said.filter(l=>l.length>=5).map(l=>l.sort((a,b)=>a-b)), most=q=>{const l=rest.map(l=>l[Math.floor(q*l.length)]).sort((a,b)=>b-a);return (l[0]+l[1])/2;};
-  const out=rest.length<2 ? 0 : most(.7)>0 ? most(.7) : lows.length<12 ? 0 : most(.5);        // drawn in only where the lobe itself is clear of hair
-  lows.sort((a,b)=>a-b);
-  return [Math.max(-1.2,Math.min(1.8,out)),lows.length<12 ? 0 : Math.max(-.5,Math.min(2,lows[lows.length*.6|0]))];
-}
-
 /** Where an ear that hair half hides sits: the ordinary ear `now` (`T` its triangles), moved, turned and sized until what is seen of it lies on what
  * the pictures show as skin beside the head, and not on hair or on the room. Seen skin that no ear explains counts against it, and so does a place
  * or size that is far from the ordinary. solid: the head and face without ears, {p,t}. Resolves to the ear's corners, or null where too little is seen. */
-export function seated(views,{now,T,mid,side},solid,u,tried=null) {
+export function seated(views,{now,T,mid,side},solid,u) {
   const way=side ? -1 : 1, n=now.length/3, at=[0,0,0], c2=[0,0], looks=[];
   const able=views.filter(v=>Math.abs(v.pitch)<14 && way*v.yaw>-16 && way*v.yaw<80);
   let root=Infinity;for(let a=0;a<n;a++) root=Math.min(root,way*now[3*a]);
@@ -470,8 +432,8 @@ export function seated(views,{now,T,mid,side},solid,u,tried=null) {
     for(let y=0;y<H;y++) for(let x=0;x<W;x++) {
       const o=(y+y0)*w+x+x0,lum=cast(data,4*o,c2),off=Math.hypot(c2[0]-face[0],c2[1]-face[1]),hair=v.mask[o]/255;
       const skin=(1-ease(.25,.6,hair))*ease(1.9*OFF,1.1*OFF,off);deep[y*W+x]=depth[o];
-      if(depth[o]<Infinity) say[y*W+x]=hair>.5 ? -(globalThis.HH??.15) : 0;            // over the head itself: only hair speaks, and hair may hang before an ear
-      else {say[y*W+x]=skin>.5 ? skin : hair>.5 ? -(globalThis.HO??.25) : -.9;if(skin>.5) room++;}
+      if(depth[o]<Infinity) say[y*W+x]=hair>.5 ? -.15 : 0;            // over the head itself: only hair speaks, and hair may hang before an ear
+      else {say[y*W+x]=skin>.5 ? skin : hair>.5 ? -.25 : -.9;if(skin>.5) room++;}
     }
     looks.push({c,x0,y0,W,H,say,deep,cm,room});
   }
@@ -506,14 +468,13 @@ export function seated(views,{now,T,mid,side},solid,u,tried=null) {
     const [out,up,back,size,turn,lean]=m;
     return -all/looks.length+.30*(out/.8)**2+.30*(up/.9)**2+.30*(back/.9)**2+.35*(size/.14)**2+.25*(turn/.35)**2+.25*(lean/.25)**2;
   };
-  let best=[0,0,0,0,0,0],least=cost(best);const first=least, step=[.5,.6,.5,.09,.2,.16];
+  let best=[0,0,0,0,0,0],least=cost(best);const step=[.5,.6,.5,.09,.2,.16];
   for(let round=0;round<5;round++) {
     for(let twice=0;twice<2;twice++) for(let k=0;k<6;k++) for(const way of [1,-1]) for(;;) {
       const next=best.slice();next[k]+=way*step[k];const v=cost(next);if(!(v<least-1e-4)) break;best=next;least=v;
     }
     for(let k=0;k<6;k++) step[k]*=.55;
   }
-  tried?.(best,first,least);
   return Float64Array.from(put(best));
 }
 
@@ -659,7 +620,7 @@ export function bend(bust,cloud,u,haired=false,views=[],face=null) {
   // An ear that hair half hides is set where the skin that is seen of it lies.
   if(haired && views.length && face) {
     const solid={p:Float32Array.from([...p,...face.positions]),t:Uint32Array.from([...skinT,...Array.from(face.triangles,i=>i+first)])};
-    for(const s of shapes) if(!ears[s.side]) {const to=seated(views,s,solid,u,globalThis.FL && ((...a)=>globalThis.FL.push(s.side+" "+a[0].map(v=>v.toFixed(2))+" cost "+a[1].toFixed(2)+" > "+a[2].toFixed(2))));if(to) {s.now=to;for(let a=0;a<half;a++) seen[s.from+a]=.3;}}
+    for(const s of shapes) if(!ears[s.side]) {const to=seated(views,s,solid,u);if(to) {s.now=to;for(let a=0;a<half;a++) seen[s.from+a]=.3;}}
   }
   // Now that the ears have their place, the skin close to them is looked at as well.
   const bits=[];for(const s of shapes) for(let a=0;a<half;a++) bits.push(s.now[3*a],s.now[3*a+1],s.now[3*a+2]);

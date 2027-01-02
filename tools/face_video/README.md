@@ -59,7 +59,32 @@ None of this changes the face's shape or the picture in the file.
 another person's head: `people.npz` holds how far each of its corners moves, taken from the shapes of MakeHuman (CC0; read from the data of
 the package `anny` 0.6.2, `data/mpfb2`). They share nothing with the face model the page fits with. The skin's picture is still the one scan's, in another tone.
 
-@@TABLE@@
+Distance of the drawn picture to the film (mean difference in CIE Lab over seven sides; before is the page of 1 January as it drew its own file), ears in mm
+over what shows of them (left / right), and the hair's outer surface against the true one where a view saw it. 326 photos each.
+
+| Head | Picture, before → now | From the front | Shown ear, before → now | Hair surface, before → now |
+|---|---|---|---|---|
+| **not tuned on** | | | | |
+| N5 African woman, curly | 12.9 → 10.7 | 14.1 → 10.4 | 7.0 / 9.0 → 6.1 / 6.7 | 2.64 → 2.64 |
+| N6 older European, gray | 10.0 → 10.1 | 11.2 → 11.9 | 4.0 / 2.4 → 3.7 / 2.3 | 3.25 → 3.25 |
+| N4 Asian man, short near black * | 13.2 → 9.9 | 15.1 → 10.5 | 3.3 / 6.4 → 2.9 / 2.4 | 2.69 → 2.69 |
+| **tuned on** | | | | |
+| N1 Asian woman, long near black | 12.9 → 10.4 | 11.3 → 10.6 | 1.5 / 1.5 → 1.7 / 1.5 | 3.15 → 3.12 |
+| N2 African man, coily | 17.7 → 15.1 | 19.4 → 14.8 | 2.1 / 2.2 → 2.2 / 2.3 | 2.13 → 2.14 |
+| N3 European woman, long dark yellow | 10.3 → 9.4 | 9.4 → 10.0 | 2.7 / 1.4 → 2.2 / 1.6 | 2.76 → 2.75 |
+| H1 black, glossy, bob | 13.8 → 11.1 | 11.6 → 11.1 | 2.7 / 2.1 → 2.3 / 1.5 | 2.76 → 2.74 |
+| H2 black, coily | 14.1 → 11.3 | 16.3 → 11.6 | 3.0 / 2.6 → 2.4 / 2.2 | 1.97 → 1.98 |
+
+\* N4 was held out, and showed an ear put on a skin-coloured wall and straight hair taken for coils. Both were mended afterwards, so its figures are not an untouched test. N6 set one weight of the view without own hair, which is not in these figures.
+
+- **The face is unchanged** (0.20 to 0.32 mm), and so, by these figures, is the hair's surface: what is new is how it is drawn, its ends, its single hairs and its ears.
+- **Worse:** gray hair from the front (N6) and dark yellow hair from the front (N3) lie a little further from the film. An ear's hidden part, now an ordinary ear's, can lie further off
+  than before (whole ear, right: H1 4.7 → 8.0 mm, H2 3.3 → 5.3; left: N5 3.5 → 5.6; but N4 right 11.2 → 6.0); it does not show while the own hair is on, and does when it is off. The back of the hair is covered a little less (N4 .67 → .63, H1 .57 → .54), because the ends are strands.
+- **Still weak:** spiky outlines (N6) stay a smooth shape; long hair has a step high at the back that no film shows; fringes have a thick lower edge;
+  ears of which only a lobe shows (N5) are a guess; black hair is drawn darker than a pale film shows it; the eye's shape; no shoulders.
+- **Not tried:** a real person, or this on a real phone. Drawing in the pictures above is a program's copy of the page's; Chrome in CI draws the page itself.
+- **Tried and dropped:** smoothing the unseen back over a longer way, and giving it the thickness of the last place seen, to be rid of the step
+  (the guessed part went from 7.97 to 8.25 and 9.83 mm off on N1). A first way to keep own hair off the plain ear, in the picture itself, gave way to fading it in the page.
 
 ## Hair of every colour, and the front view, 1 January 2027
 

@@ -43,7 +43,7 @@ function iris({data,w,h}) {
     for(let y=Y0;y<=Y1;y+=step) for(let x=X0;x<=X1;x+=step) for(let r=R0;r<=R1;r+=step) {
       const side=[0,0];rays.forEach(([a,b],k)=>{side[k<rays.length/2 ? 0 : 1]+=clamp(read(x+a*(r+3),y+b*(r+3))-read(x+a*(r-3),y+b*(r-3)),-10,60);});
       // Both edges count, and the inside is dark.
-      const s=2*Math.min(...side)+Math.max(...side)-.25*rays.length*(read(x-.5*r,y+.1*r)+read(x+.5*r,y+.1*r))/2;
+      const s=2*Math.min(...side)+Math.max(...side)-.06*rays.length*(read(x-.5*r,y+.1*r)+read(x+.5*r,y+.1*r))/2;
       if(s>most) {most=s;best=[x,y,r];}
     }
     if(!best) return null;
@@ -91,11 +91,15 @@ function lids({data,w,h},[cx,cy,r]) {
 /** The eyes of a face {positions,uvs,indices} with its picture (RGBA, size x size): of each that is found, {at: the middle of its iris, right, up, out: its own
  * directions, r: the iris's radius, top, low: the lids' edges as parabolas}, lengths in centimetres but `at` in the face's. unit: a centimetre. */
 export function findEyes(face,pixels,size,unit) {
+  const seen=EYES.map(ids=>{
+    const tile=flat(face,pixels,size,ids,unit),ring=iris(tile);return ring && ring[2]>.45*PER ? {ids,tile,ring,edge:lids(tile,ring)} : null;});
+  // Hair across one eye can hide its lids: then they are taken to be the other's, mirrored, if the two irises are alike.
+  const [a,b]=seen,turned=({top,low})=>({top:[top[0],-top[1],top[2]],low:[low[0],-low[1],low[2]]});
+  if(a && b && Math.abs(a.ring[2]-b.ring[2])<.15*a.ring[2]) {if(a.edge && !b.edge) b.edge=turned(a.edge);else if(b.edge && !a.edge) a.edge=turned(b.edge);}
   const found=[];
-  for(const ids of EYES) {
-    const tile=flat(face,pixels,size,ids,unit),ring=iris(tile);if(!ring) continue;
-    const edge=ring[2]>.5*PER && lids(tile,ring);if(!edge) continue;
-    const [x,y,r]=ring,sx=(x-tile.w/2)/PER*unit,sy=(tile.h/2-y)/PER*unit;
+  for(const eye of seen) {
+    if(!eye?.edge) continue;
+    const {ids,tile,ring,edge}=eye,[x,y,r]=ring,sx=(x-tile.w/2)/PER*unit,sy=(tile.h/2-y)/PER*unit;
     found.push({at:tile.at.map((v,k)=>v+sx*tile.right[k]+sy*tile.up[k]),right:tile.right,up:tile.up,out:tile.out,r:r/PER,...edge,ids,ring});
   }
   return found;

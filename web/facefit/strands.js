@@ -160,15 +160,15 @@ export function growStrands({shell,normal:N,ring,views,cosines,tone,many=16000,s
     const a=(s+rnd())/many*total;let lo=0,hi=t.length/3;while(hi-lo>1) {const m=lo+hi>>1;if(area[m]<=a) lo=m;else hi=m;}
     let u=rnd(),v=rnd();if(u+v>1) {u=1-u;v=1-v;}
     const [i,j,k]=[t[3*lo],t[3*lo+1],t[3*lo+2]],seat=[0,1,2].map(c=>(1-u-v)*p[3*i+c]+u*p[3*j+c]+v*p[3*k+c]);
-    const deep=-.42*rnd()**1.4+.10,length=(.55+.45*rnd())*half,own=Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.283*rnd()),phase=6.3*rnd(),turn=6.3*rnd(),long=.5+.6*rnd(),parts=[];
+    const deep=-.42*rnd()**1.4+.10,length=(.55+.45*rnd())*half,own=Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.283*rnd()),phase=6.3*rnd(),turn=6.3*rnd(),long=.5+.6*rnd(),parts=[],hang=seat[1]<-4 ? 3.5*(long-.5)/.6 : 0;
     for(const dir of [-1,1]) {
       let [x,y,z]=seat,past=0,under=deep;const list=[];
       for(let m=0;m<(dir<0 ? length+2 : length);m++) {
         const d=read(x,y,z);
-        if(d===Infinity || past && !near.length) {if(!list.length) break;const l=list.at(-1);if(++past>1+3*long) break;x+=STEP*l[3];y+=STEP*l[4];z+=STEP*l[5];list.push([x,y,z,...l.slice(3,9),past,...l.slice(10)]);continue;}
+        if(d===Infinity || past && !near.length) {if(!list.length) break;const l=list.at(-1);if(++past>1+3*long+hang) break;x+=STEP*l[3];y+=STEP*l[4];z+=STEP*l[5];list.push([x,y,z,...l.slice(3,9),past,...l.slice(10)]);continue;}
         const off=(x-on[0])*up[0]+(y-on[1])*up[1]+(z-on[2])*up[2],stands=flow[0]*up[0]+flow[1]*up[1]+flow[2]*up[2];
         // Lying hair keeps its depth. Hair that stands comes up from the scalp and ends a little above the shell.
-        if(d-off*off>.16) {past++;if(past>(dir>0 ? 1+3*long : 2)) break;}
+        if(d-off*off>.16) {past++;if(past>(dir>0 ? 1+3*long+hang : 2)) break;}
         else if(Math.abs(stands)<.35 || dir>0 && off>under) {const k=(under-off)*(1-ease(.35,.7,Math.abs(stands)));x+=k*up[0];y+=k*up[1];z+=k*up[2];}
         if(dir>0 && stands>.3 && off>.05+.35*long*long) break;
         if(dir<0 && off<-1.9) break;

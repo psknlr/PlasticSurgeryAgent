@@ -181,7 +181,8 @@ function carve(views,face) {const TOP=.3;
       const back=Math.min(radius[2]+t,1.2*wide[j]);
       lean=Math.max(lean,Math.min(1,.5+(1-Math.hypot(x/wide[j],(z-centre[2])/back))*10));
     }
-    const firm=insideSkull(x,y,z,-1) ? 2 : LEAN;
+    // Hair that hangs to the shoulders is hidden by them lower down. It is taken to end there, and not to spread over them.
+    const firm=insideSkull(x,y,z,-1) ? 2 : LEAN+(.6)*ease(-3,-6,y)*ease(.5,.05,weight[i]);
     target[i]=(weight[i]*target[i]+firm*lean)/(weight[i]+firm);weight[i]+=firm;
     field[i]=target[i];
   }
@@ -630,6 +631,8 @@ export function growHair(face,views,{strands:many=0,elsewhere=null}={}) {
     // Nor is skin that many views plainly show hair, however far off the guessed skull it is.
     const bare=looks[i]>.15 ? ease(.5,.25,hairy[i]/looks[i])*ease(2,5,looks[i]) : 0;
     level[i]=Math.min(Math.max(hair[i]-.5,bare>0 ? stands*(1-bare)-.4*bare : stands),sunk>0 ? -sunk : .5);
+    // Hair that hangs is open below: it ends in its strands, not in a lid.
+    if(y<-3.5) level[i]=Math.min(level[i],.5-1.2*ease(-3.5,-5.5,y)*ease(-.2,-.6,normal[3*i+1]));
   }
   for(let r=0;r<3;r++) {
     const next=level.slice();

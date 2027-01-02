@@ -2,8 +2,8 @@
 // through the camera and its line in that picture; two views' planes cross in the direction it really has. That is asked of every place of the
 // shell and every view that sees it, and strands are then drawn along the answer, a little under and over the shell and past its rim, so
 // that hair ends in hair and not in an edge. Where no view looked they go on as their neighbours do. Pure, on typed arrays.
-import {lens,place} from "./hair.js?v=front1";
-import {fall} from "./hair_paint.js?v=front1";
+import {lens,place} from "./hair.js?v=real1";
+import {fall} from "./hair_paint.js?v=real1";
 
 const clamp=(v,a,b)=>v<a?a:v>b?b:v, ease=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
 const MIX=1.4;

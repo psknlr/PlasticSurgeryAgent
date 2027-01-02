@@ -1,9 +1,9 @@
 // Local-only review of a normalized face. No ruler, diagnostic overlays or device storage.
 import * as T from "../vendor/three/three.min.js";
-import { parseTwinGlb } from "../js/twin_evidence.js?v=front1";
-import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=front1";
-import { hairOf } from "./sheen.js?v=front1";
-import { findEyes, gleam, glow, still } from "./gaze.js?v=front1";
+import { parseTwinGlb } from "../js/twin_evidence.js?v=real1";
+import { carrier, edgeFade, headNote, unitOf } from "./head.js?v=real1";
+import { hairOf } from "./sheen.js?v=real1";
+import { findEyes, gleam, glow, still } from "./gaze.js?v=real1";
 
 const active = new WeakMap();
 const SEAT = 58;                                       // centimetres from the eye to the head
@@ -358,7 +358,7 @@ export async function showModel(element, glb, stats = {}) {
     const canvas = $("canvas");
     renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     // The styles come with the page's own code; a preview works without them.
-    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=front1", import.meta.url)).catch(() => null);
+    const styling = stats.synthetic ? null : await import(new URL("./wig.js?v=real1", import.meta.url)).catch(() => null);
     if (disposed) return dispose;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     const geometry = new T.BufferGeometry(), texture = new T.Texture(bitmap);

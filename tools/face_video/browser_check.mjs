@@ -118,7 +118,7 @@ try {
   };
   const shows=async bytes=>{
     const picture=async(glb,mode)=>{
-      await ask(`(async()=>{const {showModel}=await import(new URL("static/facefit/viewer.js?v=front1",location.href).href),el=document.getElementById("model");
+      await ask(`(async()=>{const {showModel}=await import(new URL("static/facefit/viewer.js?v=real1",location.href).href),el=document.getElementById("model");
         await showModel(el,new Blob([Uint8Array.from(atob("${glb.toString("base64")}"),c=>c.charCodeAt(0))]),{});
         el.shadowRoot.querySelector('[data-mode="${mode}"]').click();el.shadowRoot.querySelector("canvas").scrollIntoView({block:"start"});
         for(let i=0;i<3;i++) await new Promise(requestAnimationFrame);})()`);

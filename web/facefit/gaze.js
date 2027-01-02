@@ -129,7 +129,7 @@ export function still(eyes,face,pixels,size,unit) {
   return changed;
 }
 
-// In the shader of the face: over the open eye the light of a lamp over the viewer's shoulder, on a clear dome over the iris and a flatter ball round it; the
+// In the shader of the face: over the open eye the light of a lamp over the viewer's shoulder, on a clear dome over the iris (steeper than a real one, so that it keeps its light as the head turns) and a flatter ball round it; the
 // upper lid's shade; and the far side of the iris lit through the dome. Lengths in centimetres from the middle of the iris.
 const code=`
 struct Eye {vec3 at,right,up,front,top,low; float r;};
@@ -139,9 +139,9 @@ vec3 wet(vec3 c,Eye e) {
   vec3 q=(vAt-e.at)/cm;float x=dot(q,e.right),y=dot(q,e.up);if(abs(x)>2.3||abs(y)>1.4) return c;
   float above=e.top.x+e.top.y*x+e.top.z*x*x-y,below=y-e.low.x-e.low.y*x-e.low.z*x*x,open=smoothstep(.01,.07,min(above,below));if(open<=0.) return c;
   float d2=x*x+y*y,d=sqrt(d2)/e.r;
-  vec3 dome=e.front*sqrt(max(.64-d2,.02))+e.right*x+e.up*y,ball=e.front*sqrt(max(2.2-d2,.1))+e.right*x+e.up*y,n=normalize(mix(normalize(dome),normalize(ball),smoothstep(.88,1.15,d)));
-  vec3 v=normalize(cameraPosition-vAt),l=normalize((vec4(-.42,.52,.75,0.)*viewMatrix).xyz),k=normalize((vec4(.6,-.25,.75,0.)*viewMatrix).xyz);
-  float lamp=smoothstep(.9945,.9975,dot(n,normalize(l+v))),second=.16*smoothstep(.996,.9995,dot(n,normalize(k+v))),rim=.25*pow(1.-clamp(dot(n,v),0.,1.),4.);
+  vec3 dome=e.front*sqrt(max(.27-d2,.02))+e.right*x+e.up*y,ball=e.front*sqrt(max(2.2-d2,.1))+e.right*x+e.up*y,n=normalize(mix(normalize(dome),normalize(ball),smoothstep(.88,1.15,d)));
+  vec3 v=normalize(cameraPosition-vAt),l=normalize((vec4(-.55,.70,.46,0.)*viewMatrix).xyz),k=normalize((vec4(.6,-.25,.75,0.)*viewMatrix).xyz);
+  float on=1.-smoothstep(.85,1.05,d),gloss=dot(n,normalize(l+v)),lamp=on*smoothstep(.983,.989,gloss)+.10*(1.-on)*pow(max(gloss,0.),60.),second=.12*on*smoothstep(.992,.998,dot(n,normalize(k+v))),rim=.25*pow(1.-clamp(dot(n,v),0.,1.),4.);
   vec3 s=c*mix(.74,1.,smoothstep(0.,.34,above))*mix(.84,1.,smoothstep(1.9,.9,abs(x)));
   float far=clamp(-dot(vec2(x,y)/max(sqrt(d2),.01),normalize(vec2(dot(l,e.right),dot(l,e.up)))),0.,1.);
   s*=1.+.55*far*smoothstep(.40,.62,d)*(1.-smoothstep(.86,1.,d));

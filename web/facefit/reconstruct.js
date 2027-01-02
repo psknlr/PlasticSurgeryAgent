@@ -1,17 +1,17 @@
 // One face from its views: the landmark fit, then the photographs' own evidence, then the texture. No canvas, no
 // network and no page: the same function runs in a worker, on the page and in Node.
-import {fitWithPrior,interpolating} from "./fit_geometry.js?v=front1";
-import {denseSurface,experiment} from "./shape.js?v=front1";
-import {refineFace} from "./photometric.js?v=front1";
-import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=front1";
-import {fromOne} from "./prior.js?v=front1";
-import {lookedAt,lookOf} from "./relief.js?v=front1";
-import {growHair,hairless,plainSkin} from "./hair.js?v=front1";
-import {hairline} from "./hairline.js?v=front1";
-import {wholeHead} from "./head.js?v=front1";
-import {measureSides,colourSides,underHair} from "./sides.js?v=front1";
-import {paintSkin} from "./side_skin.js?v=front1";
-import {unpack} from "./compact.js?v=front1";
+import {fitWithPrior,interpolating} from "./fit_geometry.js?v=real1";
+import {denseSurface,experiment} from "./shape.js?v=real1";
+import {refineFace} from "./photometric.js?v=real1";
+import {flat,unflat,hierarchy,refineTo} from "./surface.js?v=real1";
+import {fromOne} from "./prior.js?v=real1";
+import {lookedAt,lookOf} from "./relief.js?v=real1";
+import {growHair,hairless,plainSkin} from "./hair.js?v=real1";
+import {hairline} from "./hairline.js?v=real1";
+import {wholeHead} from "./head.js?v=real1";
+import {measureSides,colourSides,underHair} from "./sides.js?v=real1";
+import {paintSkin} from "./side_skin.js?v=real1";
+import {unpack} from "./compact.js?v=real1";
 
 const threes=t=>Array.from({length:t.length/3},(_,i)=>[t[3*i],t[3*i+1],t[3*i+2]]);
 // One photograph: the template's mesh, moved to where the statistics put this face.

@@ -195,7 +195,7 @@ test("what of an ear the film shows under hair is known corner by corner",async(
 });
 
 test("the skin's grain has a width at every size of the face's picture, or the finished head could not be opened",async()=>{
-  const {skinGrain}=await import("../../web/facefit/head.js?v=front1"), {readFileSync}=await import("node:fs");
+  const {skinGrain}=await import("../../web/facefit/head.js?v=real1"), {readFileSync}=await import("node:fs");
   const face=JSON.parse(readFileSync(new URL("../../plasticraft/twin/data/canonical_face.json",import.meta.url)));
   const uvs=face.uvs.slice(0,468).flat(), points=face.positions.slice(0,468).flat();
   const widths=[1024,1536,2048].map(size=>size*skinGrain(new Uint8ClampedArray(4*size*size).fill(128),size,uvs,points).span);

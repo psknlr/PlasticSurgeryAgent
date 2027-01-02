@@ -2,10 +2,10 @@
 // face, so a point beside it can be found where several pictures agree about it. In some pictures taken from evenly
 // spread directions, every pixel is tried at a range of depths about a plain head; at the right one, the neighbouring
 // pictures look the same there. Depths that a second direction confirms are kept as points with a normal and a colour.
-import {lens,place,depthMap} from "./hair.js?v=front1";
-import {head,finder,ease,mix,skin} from "./head.js?v=front1";
-import {follow,neighbours,vertexNormals} from "./surface.js?v=front1";
-import {refineBeside} from "./photometric.js?v=front1";
+import {lens,place,depthMap} from "./hair.js?v=real1";
+import {head,finder,ease,mix,skin} from "./head.js?v=real1";
+import {follow,neighbours,vertexNormals} from "./surface.js?v=real1";
+import {refineBeside} from "./photometric.js?v=real1";
 
 export const OFF=.07;                                         // how far in cast from the face something may be and still be skin
 const LOOK=[-84,-66,-46,-24,0,24,46,66,84];                 // directions, degrees, whose nearest picture is searched

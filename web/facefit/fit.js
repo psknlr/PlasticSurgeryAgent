@@ -1,12 +1,12 @@
 // Browser-local normalized preview. Only static geometry and shape weights are fetched.
 // Landmark tuples, input images and face models never leave this context here.
-import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=front1";
-import {encodeTexture} from "./fit_texture.js?v=front1";
-import {cutFace,releaseCanvas} from "./crop.js?v=front1";
-import {assign,helper} from "./handover.js?v=front1";
-import {findHair} from "./hair_mask.js?v=front1";
-import {flat,vertexNormals} from "./surface.js?v=front1";
-import {buffersOf} from "./compact.js?v=front1";
+import {weights,denseSurface,experiment,sampleShape} from "./shape.js?v=real1";
+import {encodeTexture} from "./fit_texture.js?v=real1";
+import {cutFace,releaseCanvas} from "./crop.js?v=real1";
+import {assign,helper} from "./handover.js?v=real1";
+import {findHair} from "./hair_mask.js?v=real1";
+import {flat,vertexNormals} from "./surface.js?v=real1";
+import {buffersOf} from "./compact.js?v=real1";
 
 const STRANDS=20000;                                  // hairs drawn over the shell of the hair
 const padded = n=>Math.ceil(n/4)*4;
@@ -125,7 +125,7 @@ export function encodeFace(mesh,texture,stats,hair=null,head=null,relief=null) {
 async function compute(job,onProgress) {
   const pictures=[...job.frames,...job.beyond||[]].flatMap(f=>[...buffersOf(f.crop),f.head?.picture.data.buffer,f.head?.mask.buffer,...buffersOf(f.head?.fine),...buffersOf(f.close),...buffersOf(f.head?.light)]);
   return assign(helper(),{job},pictures,async()=>{
-    const [{reconstruct},{loadKernel},{loadPrior}]=await Promise.all([import("./reconstruct.js?v=front1"),import("./kernel.js?v=front1"),import("./prior.js?v=front1")]);
+    const [{reconstruct},{loadKernel},{loadPrior}]=await Promise.all([import("./reconstruct.js?v=real1"),import("./kernel.js?v=real1"),import("./prior.js?v=real1")]);
     const [kernel,prior]=await Promise.all([loadKernel(),loadPrior()]);
     return reconstruct({...job,kernel,prior},onProgress);
   },onProgress);

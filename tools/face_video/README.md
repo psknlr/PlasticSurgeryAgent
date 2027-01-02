@@ -37,6 +37,30 @@ aside, and `--below DEGREES` keeps the camera under the face, so that no picture
 `--light side` puts a window beside the head and a lamp behind it, `--shine 3` makes the skin oily enough to clip to
 white, and `--brows light|thin` gives fairer or thinner eyebrows.
 
+## Hair that looks like hair, half-hidden ears, eyes, and other people, 2 January 2027
+
+Beside the film, the model's hair looked like a helmet. Most of that was not its shape (it is within 3 mm of the true hair where the film shows it, then
+and now) but the way the page drew it:
+
+- **No perspective.** The film is taken from half a metre, and what lies 10 cm behind the face is a sixth smaller in it. The page drew both alike. It now
+  looks from 58 cm (`viewer.js`), and zooming changes the lens, not the place.
+- **No shine.** Shine had been taken out of the hair's colour and never put back. Hair is now lit along its strands (`sheen.js`), which are ribbons at least a
+  pixel wide and no longer lines; the light stays with the viewer, so the shine moves as the head turns. Skin gets a soft light as well (`gaze.js`).
+- **Edges.** A few hairs stand off the outline, in turns where the hair is coily (`strands.js`). Long hair ended in a lid and spread over the shoulders that
+  hide it; it now ends in its strands (`hair.js`). The neck fades out instead of ending in a cut.
+- **Ears half under hair.** An ordinary ear is moved, turned and sized until what is seen of it lies on what the film shows as skin (`seated` in `sides.js`),
+  and what the film shows under hair is left out while that hair is on (`underHair`, `_HID` in the file). It carries the filmed skin.
+- **Eyes.** The page finds each iris and the lids' edges in the finished picture, takes out the highlight the film froze there and puts in one that moves
+  (`gaze.js`). Where it does not find them, the eye stays as it is. The eye's shape is not changed.
+
+None of this changes the face's shape or the picture in the file.
+
+**Other people.** Every head so far was made from one scan. `studio.py --people asian_f|asian_m|african_m|african_f|european_f|european_old` gives the scan
+another person's head: `people.npz` holds how far each of its corners moves, taken from the shapes of MakeHuman (CC0; read from the data of
+the package `anny` 0.6.2, `data/mpfb2`). They share nothing with the face model the page fits with. The skin's picture is still the one scan's, in another tone.
+
+@@TABLE@@
+
 ## Hair of every colour, and the front view, 1 January 2027
 
 Black hair came out charcoal or silver-gray, and dark yellow hair drab. Two causes:

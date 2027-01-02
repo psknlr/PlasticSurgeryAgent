@@ -1,7 +1,7 @@
 // The hairline on the skin. The face's picture leaves hair out and the hair's own surface ends at the skin; between the two lie the ends of the
 // strands. Close to where hair lies on the skin they are painted on it just as they were filmed. Pure, on typed arrays.
-import {lens,place} from "./hair.js?v=front1";
-import {unpack} from "./compact.js?v=front1";
+import {lens,place} from "./hair.js?v=real1";
+import {unpack} from "./compact.js?v=real1";
 
 const ease=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
 const NEAR=1.1, FAR=1.9;                              // cm from the hair up to which the film is shown, and where it has gone over into the skin

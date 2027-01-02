@@ -174,7 +174,7 @@ jobs:
           if [ "${{ matrix.ways }}" = filmed ]; then cp profile/video.mp4 full/     # the pretend camera is a full HD one
           else ffmpeg -y -loglevel error -i profile/video.mp4 -vf scale=2160:3840:flags=lanczos -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p full/video.mp4; fi
       - name: From the film to the model in Chrome
-        run: node tools/face_video/browser_check.mjs --site dist --dir full --ways ${{ matrix.ways }} ${{ matrix.more }} --limit 420
+        run: node tools/face_video/browser_check.mjs --site dist --dir full --ways ${{ matrix.ways }} ${{ matrix.more }} --limit 660     # a slow runner needs 415 s only to watch the film
       - name: How close it came
         run: |
           [ ! -e full/browser_finest.json ] || python tools/face_video/score_profile.py full browser_finest --worst .6
